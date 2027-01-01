@@ -15,6 +15,7 @@ from ..core.evidence_json import evidence_json
 from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ._coverage import (
+    absent_source_record,
     collect_homes,
     failed_source_record,
     isolated_rows,
@@ -28,7 +29,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, system_units, timer_details
 from .windows.system_extras.ssh import b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v2"
+PARSER_VERSION = "linux-system-v3"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
@@ -59,6 +60,10 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 SSHD_RESULT = re.compile(
     r"(?P<result>Accepted|Failed) \S+ for (?P<invalid>invalid user )?(?P<user>.*) from (?P<src_ip>\S+) port (?P<src_port>\d+)"
 )
+# WHY: format of sudo's log line (sudoers(5), "LOG FORMAT"; sudo logging.c new_logline): fields in this order. A refusal
+# reason is sudo's own text and never starts with a field, so " ; TTY=" in the command cannot become the reason.
+SUDO_HEAD = re.compile(r"(?:(?P<reason>(?![A-Z]+=).*?) ; )?TTY=(?P<tty>[^ ;]*) ; PWD=")
+SUDO_AFTER_PWD = re.compile(r"USER=(?P<user>[^ ;]*)(?: ; GROUP=[^ ;]*)?(?: ; TSID=[^ ;]*)?(?: ; ENV=.*)?")
 NEW_USER = re.compile(r"new user: name=(?P<user>[^,]+)")
 CRON_COMMAND = re.compile(r"\((?P<user>[^)]*)\) CMD \((?P<command>.*)\)\s*$")
 SUSPICIOUS_COMMAND_TOKENS = (
@@ -102,7 +107,7 @@ class LinuxSystemArtifactsProvider:
         yield from isolated_rows(
             self.name, root / "etc" / "passwd", lambda: collect_linux_users(root), subject_ko="계정 목록(passwd)을"
         )
-        yield from collect_linux_homes(root, collect_home_artifacts)
+        yield from collect_linux_homes(root, lambda home: collect_home_artifacts(root, home))
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -188,8 +193,9 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
         if len(parts) < 7:
             continue
         user, password, uid, gid, gecos, home, shell = parts[:7]
-        # WHY: a system account that can log on or holds uid 0 is evidence of tampering, not noise.
-        if user.lower() in SKIP_USERS and uid != "0" and not is_login_shell(shell):
+        # WHY: a system account that can log on or holds uid 0 is evidence of tampering, not noise. An empty shell field
+        # is /bin/sh (passwd(5)), a shell that logs on.
+        if user.lower() in SKIP_USERS and uid != "0" and not is_login_shell(shell or "/bin/sh"):
             continue
         yield linux_user_record(
             user,
@@ -235,6 +241,8 @@ def linux_user_record(
     }
     if details.get("password_status") == "empty":
         details["risk_flags"].append("login-without-password")
+    if details.get("shadow_duplicate_lines"):
+        details["risk_flags"].append("duplicate-shadow-entry")
     if source_hashes:
         details["source_hashes"] = source_hashes
     if source_index is not None:
@@ -275,14 +283,14 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path], Iterable[Arti
     yield from collect_homes(provider, root, lambda: (root / "root",), collect_home)
 
 
-def collect_home_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_home_artifacts(root: Path, user_root: Path) -> Iterable[ArtifactRecord]:
     provider = LinuxSystemArtifactsProvider.name
     yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root), subject_ko="셸 명령 기록을")
     yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root), subject_ko="SSH 파일을")
     yield from isolated_rows(
         provider,
         user_root,
-        lambda: unit_records("user", user_root.name, home_units(user_root)),
+        lambda: unit_records("user", user_root.name, home_units(root, user_root)),
         subject_ko="사용자 systemd 설정을",
     )
 
@@ -727,14 +735,22 @@ def container_risk_flags(details: dict[str, object]) -> list[str]:
 def years_before_last_line(lines: list[str]) -> list[int]:
     """For each line, how many year changes follow it in the file: a BSD syslog time has no year of its own."""
     left = [0] * len(lines)
-    years, later = 0, 0
+    years, later = 0, ""
     for index in range(len(lines) - 1, -1, -1):
         if lines[index][:3] in MONTHS:
-            month = MONTHS.index(lines[index][:3]) + 1
+            stamp = lines[index][:15]
+            if later.startswith("Dec 31 ") and stamp[:6] in {"Jan  1", "Jan 01"}:
+                # WHY: evidence order: a short delay across midnight or the same December stamp on both sides
+                # supports a late write. Sparse logs can otherwise span a full year between these dates.
+                repeated = index > 0 and lines[index - 1][:15] == later
+                near_midnight = "23:55:00" <= later[7:] <= "23:59:59" and "00:00:00" <= stamp[7:] < "00:05:00"
+                if repeated or near_midnight:
+                    left[index] = years - 1
+                    continue
             # WHY: evidence order: lines of neighbouring months can change places without a new year.
-            if later and month - later > 1:
+            if later and MONTHS.index(stamp[:3]) - MONTHS.index(later[:3]) > 1:
                 years += 1
-            later = month
+            later = stamp
         left[index] = years
     return left
 
@@ -780,22 +796,68 @@ def auth_event(program: str, message: str) -> dict[str, object]:
     return {}
 
 
+def _sudo_cwd(path: str) -> bool:
+    """A folder as getcwd(3) names it: absolute, no empty, "." or ".." part, no slash at the end; sudo logs that."""
+    if path in {"/", "unknown"}:
+        return True
+    return path.startswith("/") and not path.endswith("/") and not set(path[1:].split("/")) & {"", ".", ".."}
+
+
+def sudo_field_splits(rest: str) -> list[tuple[str, str, str]]:
+    """Every (PWD, USER, COMMAND) that the text after "PWD=" can be read as, in sudo's field order."""
+    users = [match.start() for match in re.finditer(" ; USER=", rest)]
+    commands = [match.start() for match in re.finditer(" ; COMMAND=", rest)]
+    splits = []
+    for at_user in users:
+        for at_command in commands:
+            if at_command > at_user and (after := SUDO_AFTER_PWD.fullmatch(rest, at_user + 3, at_command)):
+                splits.append((rest[:at_user], after["user"], rest[at_command + len(" ; COMMAND="):]))
+    # WHY: evidence attribution: a split whose PWD getcwd could not have given is no reading of the line; when none
+    # is such a folder (a hand-made line) all of them stay.
+    return [split for split in splits if _sudo_cwd(split[0])] or splits
+
+
 def sudo_event(message: str) -> dict[str, object]:
-    """sudoers(5), LOG FORMAT: ``user : [reason ;] TTY=… ; PWD=… ; USER=… ; COMMAND=…``; a reason means it was refused."""
+    """sudoers(5), LOG FORMAT: ``user : [reason ;] TTY=… ; PWD=… ; USER=… ; COMMAND=…``; a reason means it was refused.
+
+    The working folder and the command are named by the user and can hold " ; USER=" and " ; COMMAND=": the fields are
+    taken in the order sudo writes them, a user name (USER=) holds no space and the folder is one getcwd gives. When the
+    line can still be read in more than one way, a field the readings disagree on is left empty and its readings are
+    listed (``run_as_candidates``, ``cwd_candidates``); the command keeps the longest reading, which holds the others."""
     user, separator, entry = message.strip().partition(" : ")
-    match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
-    if not separator or match is None:
+    if not separator:
         return {}
-    fields = dict(part.split("=", 1) for part in entry[: match.start()].split(" ; ") if re.match(r"[A-Z]+=", part))
-    refused = "" if re.match(r"[A-Z]+=", entry) else entry.split(" ; ", 1)[0]
+    head = SUDO_HEAD.match(entry)
+    splits = sudo_field_splits(entry[head.end():]) if head else []
+    extra: dict[str, object] = {}
+    if splits:
+        tty, refused = head["tty"], head["reason"] or ""
+        cwds, run_as, commands = (list(dict.fromkeys(values)) for values in zip(*splits))
+        cwd = cwds[0] if len(cwds) == 1 else ""
+        command = max(commands, key=len)
+        if len(splits) > 1:
+            extra["sudo_fields_ambiguous"] = True
+            if len(run_as) > 1:
+                extra["run_as_candidates"] = run_as
+            if len(cwds) > 1:
+                extra["cwd_candidates"] = cwds
+        run_as_value = run_as[0] if len(run_as) == 1 else ""
+    else:
+        match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
+        if match is None:
+            return {}
+        fields = dict(part.split("=", 1) for part in entry[: match.start()].split(" ; ") if re.match(r"[A-Z]+=", part))
+        command, refused = match["command"], "" if re.match(r"[A-Z]+=", entry) else entry.split(" ; ", 1)[0]
+        tty, cwd, run_as_value = fields.get("TTY", ""), fields.get("PWD", ""), fields.get("USER", "")
     return {
         "event_type": "sudo-denied" if refused else "sudo-command",
         "user": user,
-        "run_as": fields.get("USER", ""),
-        "cwd": fields.get("PWD", ""),
-        "tty": fields.get("TTY", ""),
-        "command": match["command"],
+        "run_as": run_as_value,
+        "cwd": cwd,
+        "tty": tty,
+        "command": command,
         "denied_reason": refused,
+        **extra,
     }
 
 
@@ -819,6 +881,8 @@ def auth_log_risk_flags(parsed: dict[str, object]) -> list[str]:
     if event_type == "sudo-command":
         flags.append("sudo-command")
         flags.extend(command_risk_flags(str(parsed.get("command") or "")))
+    if parsed.get("sudo_fields_ambiguous"):
+        flags.append("sudo-fields-ambiguous")
     if event_type == "user-added":
         flags.append("account-created")
     if event_type == "cron-command":
@@ -833,6 +897,7 @@ def auth_log_risk_score(flags: list[str]) -> int:
         "remote-login": 20,
         "sudo-command": 20,
         "sudo-denied": 20,
+        "sudo-fields-ambiguous": 10,
         "account-created": 25,
         "cron-execution": 10,
         "suspicious-command-token": 25,
@@ -895,6 +960,19 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
 def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactRecord]:
     services: dict[str, dict[str, object]] = {}
     for unit in sorted(units, key=lambda unit: (not unit.name.endswith(".service"), unit.name.lower(), str(unit.path).lower())):
+        for link, target in unit.missing:
+            yield absent_source_record(
+                LinuxSystemArtifactsProvider.name,
+                link,
+                f"링크 대상이 증거에 없음: systemd 유닛 링크 {link.name}이(가) 가리키는 {target}을(를) 읽지 않았습니다. "
+                "분석 컴퓨터의 같은 경로는 증거가 아니므로 쓰지 않았습니다. 원본 시스템에서 링크 대상을 확인하세요.",
+                reason="link-target-missing",
+                unit_name=unit.name,
+                unit_scope=scope,
+                link_target=target,
+            )
+        if unit.file is None and not unit.drop_ins:
+            continue
         lines: list[str] = []
         hashes: dict[str, str] = {}
         for path in (unit.file, *unit.drop_ins):
@@ -910,6 +988,7 @@ def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactR
             "drop_in_files": [str(path.resolve()) for path in unit.drop_ins],
             "unit_file_found": unit.file is not None,
             "overridden_by": str(unit.overridden_by.resolve()) if unit.overridden_by else "",
+            **({"unit_link_path": str(unit.link.absolute()), "unit_link_target": unit.link_target} if unit.link else {}),
         }
         if unit.name.endswith(".timer"):
             details = timer_details(unit.name, unit_lines(lines))
@@ -982,7 +1061,8 @@ USER_WRITABLE_EXEC_DIRS = ("/tmp/", "/dev/shm/", "/var/tmp/", "/home/")
 def systemd_risk_flags(details: dict[str, object], unit_path: Path, *, drop_ins: Iterable[Path] = ()) -> list[str]:
     flags: list[str] = []
     command = " ".join(line for name in EXEC_KEYS.values() for line in details.get(name) or [])
-    if str(details.get("user") or "") in {"", "root"}:
+    # WHY: format rule (systemd.exec(5), User=): a numeric UID is accepted; UID 0 is root.
+    if str(details.get("user") or "").strip() in {"", "root", "0"}:
         flags.append("runs-as-root")
     if any(("etc", "systemd") in zip(path.parts, path.parts[1:]) for path in (unit_path, *drop_ins)):
         flags.append("local-systemd-unit")

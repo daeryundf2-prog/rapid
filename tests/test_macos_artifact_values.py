@@ -51,7 +51,7 @@ class FseventsTests(TemporaryRoot):
         cases = {
             "truncated-page": gzip.compress(whole[:-3]),
             "damaged-compression": gzip.compress(whole)[:-8],
-            "unsupported-page": gzip.compress(whole + b"3SLD" + bytes(12)),
+            "unsupported-page": gzip.compress(whole + b"4SLD" + bytes(12)),
         }
         for status, data in cases.items():
             fields, _paths = decode_fsevents(data, limit=1 << 20)
@@ -59,6 +59,13 @@ class FseventsTests(TemporaryRoot):
             self.assertGreater(fields["fsevents_record_count"], 0)
         self.assertEqual(decode_fsevents(gzip.compress(whole), limit=1000)[0]["fsevents_status"], "size-limit")
         self.assertIsNone(decode_fsevents(b"plain text", limit=1000))
+
+    def test_truncated_page_ending_exactly_after_a_record(self) -> None:
+        first = ("kept", 12, 1)
+        data = page(1, first, ("missing", 13, 2))[:len(page(1, first))]
+        fields, paths = decode_fsevents(gzip.compress(data), limit=1 << 20)
+        self.assertEqual(fields["fsevents_status"], "truncated-page")
+        self.assertEqual((fields["fsevents_record_count"], paths), (1, ["/kept"]))
 
 
 class MacHomeTests(TemporaryRoot):

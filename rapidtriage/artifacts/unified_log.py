@@ -40,6 +40,8 @@ class _Budget:
         self.visits = MAX_DIRECTORY_ENTRIES
         self.files = MAX_FILES
         self.bytes = MAX_BYTES
+        # WHY: an evidence folder that a walk could not list is reported by whoever reads the walk; the walk goes on with the next one.
+        self.unreadable: list[tuple[Path, OSError]] = []
 
     def walk(self, root: Path, descend: Callable[[Path], bool]) -> Iterator[tuple[Path, bool]]:
         """Sort bounded directory batches and never follow evidence symlinks."""
@@ -47,8 +49,13 @@ class _Budget:
         while pending:
             directory = pending.pop()
             children = []
-            with os.scandir(directory) as entries:
-                batch = list(islice(entries, self.visits + 1))
+            try:
+                with os.scandir(directory) as entries:
+                    batch = list(islice(entries, self.visits + 1))
+            except OSError as exc:
+                # WHY: evidence completeness: one unreadable folder must not hide the folders after it.
+                self.unreadable.append((directory, exc))
+                continue
             if len(batch) > self.visits:
                 raise _Issue("directory-entry-limit", directory)
             self.visits -= len(batch)
@@ -118,12 +125,20 @@ def _record(path: Path, fields: dict) -> ArtifactRecord:
     if diagnostic:
         details["reason"] = diagnostic
         details["format_reference"] = FORMAT_REFERENCE
-    details.update(parser="macos-unified-log", parser_version="unified-log-v1",
+    details.update(parser="macos-unified-log", parser_version="unified-log-v2",
                    coverage_status="partial", reportability="triage", source_path=str(path),
                    source_offset=details.pop("offset", 0), source_offset_unit="byte")
     kind = "diagnostic" if diagnostic else "event"
     return ArtifactRecord("macos-unified-log", "macos-unified-log-" + kind, str(path),
                           not diagnostic, details)
+
+
+def _unreadable(budget: _Budget) -> Iterator[ArtifactRecord]:
+    while budget.unreadable:
+        path, exc = budget.unreadable.pop(0)
+        row = _read_error(path, exc)
+        row.details["unread_directory"] = True
+        yield row
 
 
 def _read_error(path: Path, exc: Exception) -> ArtifactRecord:
@@ -215,6 +230,7 @@ class _Archive:
                         yield _read_error(path, exc)
         except (OSError, _Issue) as exc:
             yield _read_error(self.store, exc)
+        yield from _unreadable(self.budget)
 
         traces.sort(key=_newest_first)
         for self.traces_left, path in zip(range(len(traces) - 1, -1, -1), traces, strict=True):
@@ -267,6 +283,7 @@ class UnifiedLogProvider:
         first = last = ""
         try:
             for store in _stores(root, budget):
+                yield from _unreadable(budget)
                 archive = _Archive(store, root, budget)
                 try:
                     for row in archive.records():
@@ -283,5 +300,6 @@ class UnifiedLogProvider:
                 finally:
                     for mapped in archive.maps:
                         mapped.close()
+            yield from _unreadable(budget)
         except (OSError, _Issue) as exc:
             yield _read_error(root, exc)

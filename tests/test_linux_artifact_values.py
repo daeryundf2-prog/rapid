@@ -92,11 +92,12 @@ class AuthLogTests(LinuxTests):
         self.assertEqual(event["timestamp"], "2024-03-31T16:02:03.250000+00:00")
 
     def test_a_year_change_inside_a_log_is_told(self) -> None:
-        """RFC 3164: the time has no year; December before January belongs to the year before."""
+        """RFC 3164: the time has no year; December before January belongs to the year before. A Dec 31 line written
+        late after a Jan 1 line is of the old year, not a second year change."""
         login = "host sshd[7]: Accepted password for kim from 192.0.2.7 port 50000 ssh2"
         self.write("var/log/auth.log", "".join(f"{day} 10:00:00 {login}\n" for day in ("Nov 30", "Dec 31", "Jan  1", "Dec 31", "Jan  2")))
         rows = self.records("linux-auth-log-event")
-        self.assertEqual([row["years_before_last_line"] for row in rows], [2, 2, 1, 1, 0])
+        self.assertEqual([row["years_before_last_line"] for row in rows], [1, 1, 0, 1, 0])
         self.assertEqual({row["timestamp"] for row in rows}, {""})
 
     def test_rotated_and_cut_logs(self) -> None:
