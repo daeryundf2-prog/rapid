@@ -19,7 +19,7 @@ from collections.abc import Set as AbstractSet
 from functools import lru_cache
 from typing import NamedTuple
 
-from ..evidence_text import stored_path
+from ..evidence_text import json_text, stored_path
 from .helpers import (
     SHARED_DETAILS_KEY,
     normalize_path_for_db,
@@ -125,9 +125,10 @@ _KEY_LEVELS = {"file_record": 2, "indexed_document": 2, "artifact": 3, "event": 
 
 
 def _rows(
-    connection: sqlite3.Connection, table: str, source_id: int, artifact_types: set[str], titles: Collection[str] | None = None
+    connection: sqlite3.Connection, table: str, source_id: int, artifact_types: set[str],
+    *, titles: Collection[str] | None = None, ids: Collection[int] | None = None,
 ) -> Iterator[sqlite3.Row]:
-    """The rows of an import; of artifacts those of ``artifact_types``, and of ``titles`` besides the indicators."""
+    """The rows of an import, or those of ``ids``; of artifacts those of ``artifact_types``, and of ``titles`` besides the indicators."""
     where, params = "r.evidence_source_id = ?", [source_id]
     columns = "r.*"
     join = ""
@@ -141,6 +142,9 @@ def _rows(
     elif table in ("indexed_document", "event"):
         columns = "r.*, COALESCE(f.path, '') AS file_path, COALESCE(f.normalized_path, '') AS file_key"
         join = " LEFT JOIN file_record f ON f.id = r.file_record_id"
+    if ids is not None:
+        where += " AND r.id IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps([*ids]))  # type: ignore[arg-type]
     return connection.execute(f"SELECT {columns} FROM {table} r{join} WHERE {where} ORDER BY r.id", params)
 
 
@@ -211,15 +215,24 @@ def follow_rows(
         texts = folders[row["evidence_source_id"]] if moved else ()
         return stable_payload_sha256([level, _without_folder(key() if callable(key) else key, texts)])
 
-    marked = [row for row in _rows(connection, table, previous, artifact_types) if int(row["id"]) in targets]
+    marked: list[int] = []
+    titles: set[str] = set()
+    named: set[str | None] = set()
+    digests: dict[int, str] = {}
+    for row in _rows(connection, table, previous, artifact_types, ids=targets):
+        marked.append(int(row["id"]))
+        digests[marked[-1]] = str(digest_of(row, 0))
+        if table == "artifact" and row["parser_name"] != _INDICATOR_PARSER:
+            titles.add(row["title"])
+            path = json.loads(artifact_row_data_json(row)).get("path")
+            named.add(path if isinstance(path, str) else None)
     # WHY: provenance: a title or a path can name the folder of the run, so after a move the rows are not chosen by them.
     chosen = table == "artifact" and not moved
-    titles = {row["title"] for row in marked} if chosen else None
-    paths = _written_paths(json.loads(artifact_row_data_json(row)).get("path") for row in marked) if chosen else None
+    paths = _written_paths(named) if chosen else None
 
-    def holders(source_id: int, level: int, wanted: Collection[str | None]) -> dict[str, list[int]]:
+    def holders(source_id: int, level: int, wanted: Collection[str]) -> dict[str, list[int]]:
         held: dict[str, list[int]] = {}
-        for row in _rows(connection, table, source_id, artifact_types, titles):
+        for row in _rows(connection, table, source_id, artifact_types, titles=titles if chosen else None):
             if paths is not None and row["parser_name"] != _INDICATOR_PARSER and not _names_a_path(artifact_row_data_json(row), paths):
                 continue
             digest = digest_of(row, level)
@@ -229,18 +242,20 @@ def follow_rows(
 
     found: dict[int, int] = {}
     for level in range(_KEY_LEVELS[table]):
-        digests = {int(row["id"]): digest for row in marked if int(row["id"]) not in found and (digest := digest_of(row, level)) is not None}
+        if level:
+            left = _rows(connection, table, previous, artifact_types, ids=[row_id for row_id in marked if row_id not in found])
+            digests = {int(row["id"]): digest for row in left if (digest := digest_of(row, level)) is not None}
         if not digests:
-            continue
+            break
         wanted = set(digests.values())
         before, after = holders(previous, level, wanted), holders(current, level, wanted)
         for row_id, digest in digests.items():
             old, new = before[digest], after.get(digest, [])
             if new and len(old) == len(new):
                 found[row_id] = new[old.index(row_id)]
+    found = {row_id: found[row_id] for row_id in marked if row_id in found}
     if table == "artifact" and len(found) < len(marked):
-        rest = {int(row["id"]) for row in marked} - found.keys()
-        found.update(_follow_reread_rows(connection, rest, previous, current, artifact_types))
+        found.update(_follow_reread_rows(connection, [row_id for row_id in marked if row_id not in found], previous, current, artifact_types))
     return found
 
 
@@ -301,7 +316,7 @@ def _written_paths(paths: Iterable[object]) -> set[str] | None:
     known = set(paths)
     if not all(isinstance(path, str) and path != "None" for path in known):
         return None
-    return {json.dumps(path, ensure_ascii=ascii_only) for path in known for ascii_only in (True, False)}
+    return {text for path in known for text in (json.dumps(path), json_text(path))}
 
 
 def _names_a_path(text: str, paths: AbstractSet[str]) -> bool:
@@ -413,8 +428,8 @@ def _follow_reread_rows(
     a file with more than ``REREAD_GROUP_ROWS_MAX`` rows. The position of a row in its file never decides."""
     wanted = {
         int(row["id"]): record
-        for row in _rows(connection, "artifact", previous, artifact_types)
-        if int(row["id"]) in targets and (record := _record(row)) is not None
+        for row in _rows(connection, "artifact", previous, artifact_types, ids=targets)
+        if (record := _record(row)) is not None
     }
     after, rows_after = _candidates(connection, current, artifact_types, wanted, wanted_is_old=True)
     single = {row_id: next(iter(rows.items())) for row_id, rows in after.items() if len(rows) == 1}
