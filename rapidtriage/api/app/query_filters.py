@@ -10,6 +10,8 @@ answer with every row.
 
 from __future__ import annotations
 
+from typing import get_origin
+
 from fastapi import HTTPException, Request
 from fastapi.dependencies.models import Dependant
 
@@ -24,6 +26,17 @@ def _query_names(dependant: Dependant) -> list[str]:
     names = [str(field.alias) for field in dependant.query_params]
     for sub in dependant.dependencies:
         names.extend(_query_names(sub))
+    return names
+
+
+def _repeatable(dependant: Dependant) -> set[str]:
+    names = {
+        str(field.alias) for field in dependant.query_params
+        if get_origin(getattr(field.field_info, "annotation", None)) in (list, set, tuple)
+        or isinstance(field.default, (list, set, tuple))
+    }
+    for sub in dependant.dependencies:
+        names.update(_repeatable(sub))
     return names
 
 
@@ -64,7 +77,10 @@ def strict_query_filters(request: Request) -> dict[str, list[str]]:
     for name in present:
         if name in PAGING_PARAMETERS:
             continue
-        values = [value.strip() for value in request.query_params.getlist(name) if value.strip()]
+        raw = request.query_params.getlist(name)
+        if len(raw) > 1 and name not in _repeatable(route.dependant):
+            raise HTTPException(status_code=422, detail=f"조회 조건 {name}은 한 번만 지정할 수 있습니다")
+        values = [value.strip() for value in raw if value.strip()]
         if not values and name in BLANK_IS_A_VALUE:
             continue
         if not values:
