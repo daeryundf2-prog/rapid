@@ -421,9 +421,9 @@ def test_ticked_files_of_a_received_run_are_its_own_and_never_those_of_this_pc(p
     inside = json.dumps(str(tmp_path / "run" / "_disk_image" / "filesystem"), ensure_ascii=False)[1:-1].encode()
 
     def point_out(files: dict[str, bytes]) -> None:
-        for name in files:
+        for name, data in files.items():
             if name.startswith("runs/1/rapidtriage-") and name.endswith((".json", ".jsonl")):
-                files[name] = files[name].replace(inside, json.dumps(str(secret), ensure_ascii=False)[1:-1].encode())
+                files[name] = data.replace(inside, json.dumps(str(secret), ensure_ascii=False)[1:-1].encode())
 
     [bad] = _import(there, _changed(path, tmp_path / "bad.rapidcase", point_out))["result"]["run_ids"]
     assert str(secret) in json.dumps(_ok(there.get(f"/api/runs/{bad}/files")), ensure_ascii=False).replace("\\\\", "\\")
