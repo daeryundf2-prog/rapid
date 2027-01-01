@@ -18,13 +18,23 @@ pytest.importorskip("fastapi")
 from openpyxl import load_workbook
 
 from rapidtriage.api.app.analyses import runner
+from rapidtriage.core.artifact_export import infer_header_pairs
 from rapidtriage.core.source_file_info import (
     COMPUTED_FIELDS,
     NOT_APPLICABLE,
     NOT_RECORDED,
     SOURCE_FILE_FIELDS,
+    UNREADABLE,
 )
-from tests.test_selection_export import FORMULA, SI_TEXT, Run, read_table, sha256
+from tests.test_selection_export import (
+    FORMULA,
+    SI_TEXT,
+    Run,
+    add_files,
+    read_table,
+    record,
+    sha256,
+)
 
 NAMES = {"xlsx": "rapidtriage-artifact-export.xlsx", "csv": "rapidtriage-artifact-export.csv", "json": "rapidtriage-artifact-export.json"}
 
@@ -77,6 +87,56 @@ def test_the_three_formats_give_the_same_values_and_the_information_of_the_origi
     assert no_path["원본 전체 경로"] == unlisted["원본 크기(byte)"] == NOT_RECORDED
     assert {header for key, header in SOURCE_FILE_FIELDS.items() if key not in COMPUTED_FIELDS} <= hive.keys()
     assert not [header for header in hive if header.startswith("내보낼 때")]
+
+
+@pytest.mark.parametrize("name", ["C:\\사건\\kim\ud800.txt", "C:\\a\x00b", "가" * 300, "c/" * 2500])
+def test_a_place_that_this_system_cannot_open_does_not_stop_an_export(run: Run, name: str) -> None:
+    path = name if name.startswith("C:") else str(run.root / name)
+    add_files(run, {}, [{"artifact_type": "x", "path": path, "details": {"name": "n"}}])
+    rows = whole_rows(whole_export(run, "json")[1], "json")
+    assert len(rows) == len(run.records) and rows[-1]["원본 크기(byte)"] == NOT_RECORDED
+    (row,) = run.table([record(len(run.records) - 1)], include_files=True)
+    assert row["내보낼 때 계산한 SHA-256"] == UNREADABLE
+
+
+def test_a_folder_without_permission_does_not_stop_an_export(run: Run) -> None:
+    from rapidtriage.api.app.runops import file_records, selection_export
+
+    def refuse(*_args: object, **_options: object) -> Path:
+        raise PermissionError(13, "Permission denied")
+
+    with patch.object(file_records, "resolve_allowed_source_file", refuse), patch.object(selection_export, "resolve_allowed_source_file", refuse):
+        assert len(whole_rows(whole_export(run, "json")[1], "json")) == len(run.records)
+        (row,) = run.table([record(4)], include_files=True)
+    assert "권한이 없음" in row["ZIP에 넣은 원본 파일"]
+
+
+def test_an_earlier_export_that_is_open_in_another_program_does_not_fail_the_new_one(run: Run) -> None:
+    whole_export(run, "xlsx")
+    unlink = Path.unlink
+
+    def held(path: Path, missing_ok: bool = False) -> None:
+        if path == run.output / NAMES["xlsx"]:
+            raise PermissionError(13, "used by another process")
+        unlink(path, missing_ok=missing_ok)
+
+    with patch.object(Path, "unlink", held):
+        disposition, _data = whole_export(run, "json")
+    assert NAMES["json"] in disposition
+
+
+def test_one_kind_as_csv_comes_with_the_cover_when_evidence_could_not_be_read(run: Run) -> None:
+    with patch("rapidtriage.core.report_sections.lacking_evidence", lambda _summary: ["파티션 2"]):
+        disposition, data = whole_export(run, "csv")
+    assert ".zip" in disposition
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert "파티션 2" in archive.read("표지.csv").decode("utf-8-sig")
+
+
+def test_a_flag_of_a_shortened_text_has_one_column() -> None:
+    counts = {**{f"k{number}": 9 for number in range(254)}, "body": 9, "body_preview": 9, "body_truncated": 1}
+    keys = [key for key, _header in infer_header_pairs({}, counts)]
+    assert keys.count("details.body_truncated") == 1
 
 
 def test_an_export_in_another_format_replaces_the_earlier_one_which_stays_in_the_history(run: Run) -> None:

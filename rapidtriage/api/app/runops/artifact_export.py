@@ -6,7 +6,7 @@ import datetime as dt
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import closing
+from contextlib import closing, suppress
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
@@ -156,6 +156,7 @@ def _build(
         resolve_records_path,
     )
     from ....core.json_stream import JsonStreamError
+    from ....core.report_sections import lacking_evidence
     from ....core.run_summary_file import OUTPUTS_LEFT_OUT
     from ..analyses import run_scope
     from ..helpers import default_artifact_export_path
@@ -222,7 +223,7 @@ def _build(
     cover["원본 파일의 해시"] = "처리할 때 기록한 값만 넣었으며 내보낼 때 다시 계산하지 않았습니다."
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
     previous = default_artifact_export_path(store, run_id)
-    output_path = previous.with_suffix(export_suffix(format_name, type_sources, unread))
+    output_path = previous.with_suffix(export_suffix(format_name, type_sources, [*unread, *lacking_evidence(job.summary)]))
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
     # WHY: a cancelled or failed export must leave the earlier evidence workbook with its own hash list.
     with staged_files([output_path, manifest_path]) as (staged_export, staged_manifest):
@@ -242,7 +243,9 @@ def _build(
     if previous != output_path:
         # WHY: provenance: the hash list names one export; the earlier one in another format is kept in the history folder.
         for path in (previous, audit_path_for(previous)):
-            path.unlink(missing_ok=True)
+            # WHY: provenance: another program can have it open; the hash list already names the new export.
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
     return {
         "output": str(output_path),
         "manifest": str(manifest_path),

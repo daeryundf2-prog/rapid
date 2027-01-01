@@ -103,6 +103,7 @@
               "size": { "type": "integer" },
               "entry_type": { "enum": ["folder"], "description": "WHY: a folder of the evidence has no content to hash and no size" },
               "item_path": { "type": "string" },
+              "recorded_path": { "type": "string", "description": "WHY: provenance: the path the run recorded for the file of an indicator, when the file is at another place now" },
               "modified_at": { "type": "string", "format": "date-time" },
               "modified_at_source": { "type": "string" },
               "modified_at_subject": { "enum": ["acquisition-copy", "original-filesystem", "unrecorded"] },

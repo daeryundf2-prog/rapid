@@ -480,7 +480,7 @@ def infer_header_pairs(
     keys = [key for key in sample_row.keys() if not key.startswith("_")]
     split = [key for key, _ in Counter(detail_rows or {}).most_common(MAX_DETAIL_COLUMNS)]
     # WHY: evidence: a text that the collector stored in part is marked only when its flag is in the row beside it.
-    split += [flag for key in split if (flag := f"{key.removesuffix('_preview')}{_CUT_FLAG}") in (detail_rows or {}) and flag not in split]
+    split += dict.fromkeys(flag for key in [*split] if (flag := f"{key.removesuffix('_preview')}{_CUT_FLAG}") in (detail_rows or {}) and flag not in split)
     if len(split) < len(detail_rows or {}) and DETAILS_KEY not in keys:
         keys.append(DETAILS_KEY)
     # WHY: format: a detail can have the name of a field of the row itself ("path", "artifact_type"); its header then says which it is.

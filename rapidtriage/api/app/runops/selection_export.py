@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -91,7 +91,12 @@ from ....core.source_file_info import (
     ComputedHashes,
     exact_time,
 )
-from ....core.submission import indicator_file
+from ....core.submission import (
+    indicator_file,
+    indicator_source_row,
+    is_readable_place,
+    remember_row,
+)
 from ....core.triage_rules.catalog import load_catalog
 from ....core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from ..analyses import (
@@ -133,6 +138,7 @@ _SELF_CHECK = re.compile(
     r"|^recommended_validation|^artifact_record_contract$|_ready$|^ready_for_|_assessment$|^required_before_report$|^next_validation_step$"
 )
 _RECORD = "record."
+_NO_ACCESS = "다른 프로그램이 쓰는 중이거나 권한이 없음"
 _LEFT_OUT = {
     "max-file-count": "처리할 때 정한 추출 파일 수 한도를 넘음",
     "max-extract-size": "추출 크기 한도를 넘음",
@@ -338,16 +344,45 @@ class _Export:
     def _name_a_file_that_is_there(self, numbers: Sequence[int]) -> None:
         """Let an indicator whose first file is gone name the next one that is still there, as the report does."""
         cache: dict[str, object] = {}
+        gone: list[tuple[int, dict[str, str]]] = []
+        wanted: defaultdict[str, set[int]] = defaultdict(set)
         for number in numbers:
             self.ctx.check_cancel()
-            (stored,) = self.db.execute("SELECT path FROM source WHERE n = ?", (number,)).fetchone()
-            if stored and Path(self.files.locate(holders(json.loads(stored))[-1])).is_file():
+            stored, record = self.db.execute("SELECT path, record FROM source WHERE n = ?", (number,)).fetchone()
+            if stored and is_readable_place(self.files.locate(holders(json.loads(stored))[-1])):
                 continue
             reference = {"command": "indicators", "file": str(self.scope.store.output_path(self.scope.run_id, "indicators")), "pointer": self.selected[number - 1][2]}
+            row = json.loads(record)
+            remember_row(reference, {"sources": row["sources"]}, cache)
+            gone.append((number, reference))
+            for item in row["sources"]:
+                source = indicator_source_row(reference, item) if isinstance(item, Mapping) else {"file": "", "pointer": ""}
+                member, at = source["pointer"].rpartition("/")[::2]
+                if source["file"] and member == "/artifacts" and (index := parse_ordinal(at)) is not None:
+                    wanted[source["file"]].add(index)
+        for file, indexes in wanted.items():
+            self._remember_places(file, indexes, cache)
+        for number, reference in gone:
+            self.ctx.check_cancel()
             path, _row = indicator_file(reference, cache, self.files.locate)
             if path:
                 self.files.want(path)
                 self.db.execute("UPDATE source SET path = ? WHERE n = ?", (_db_text(path), number))
+
+    def _remember_places(self, file: str, indexes: set[int], cache: dict[str, object]) -> None:
+        """Read the paths in the rows ``indexes`` of an artifacts output in one pass."""
+        for index in indexes:
+            remember_row({"file": file, "pointer": f"/artifacts/{index}"}, None, cache)
+        last = max(indexes)
+        with suppress(JsonStreamError, UnicodeDecodeError, OSError):
+            for index, row, _varying in iter_artifact_output_row_views(Path(file)):
+                if index % 5000 == 0:
+                    self.ctx.check_cancel()
+                if index in indexes:
+                    places = {"path": row.get("path"), "details": {"source_path": mapping(row.get("details")).get("source_path")}}
+                    remember_row({"file": file, "pointer": f"/artifacts/{index}"}, places, cache)
+                if index >= last:
+                    return
 
     def _row_label(self, collection: str, kind: str, member: str, index: int) -> str:
         if collection != "analysis":
@@ -475,7 +510,13 @@ class _Export:
 
     def _resolve(self, path: str, collection: str, kind: str, locator: str) -> Path:
         row = {"analysis_id": kind, "locator": locator} if collection == "analysis" else {}
-        return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, **row)
+        try:
+            return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, **row)
+        except PermissionError as exc:
+            raise HTTPException(status_code=423, detail=str(exc)) from exc
+        except (OSError, ValueError) as exc:
+            # WHY: evidence: a record can name a place that this system has no way to open; its row stays in the list.
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     def _original(self, path: str, file_row: Mapping[str, object], collection: str, kind: str, locator: str) -> tuple[ComputedHashes, str]:
         """The digests of the file at ``path`` as it is now, and its copy in the ZIP or why there is none; read once per file."""
@@ -500,7 +541,7 @@ class _Export:
             except HTTPException:
                 source = None
             if source is None:
-                why = {403: "이 처리 작업의 증거 밖에 있는 경로라 읽지 않음", 409: "같은 경로의 파일이 두 곳에 있어 읽지 않음"}
+                why = {403: "이 처리 작업의 증거 밖에 있는 경로라 읽지 않음", 409: "같은 경로의 파일이 두 곳에 있어 읽지 않음", 423: _NO_ACCESS}
                 return self._left_out(path, why.get(exc.status_code, "증거에서 파일을 찾지 못함"), unread=True)
         if source not in self.read_sources:
             self.read_sources[source] = self._read_source(path, source)
@@ -517,7 +558,7 @@ class _Export:
             if copy:
                 (self.work / copy).unlink(missing_ok=True)
             refused = classify_collector_error(exc.__cause__ or exc) in (REASON_LOCKED, REASON_PERMISSION)  # type: ignore[arg-type]
-            return self._left_out(path, "다른 프로그램이 쓰는 중이거나 권한이 없음" if refused else "파일을 끝까지 읽지 못함", unread=True)
+            return self._left_out(path, _NO_ACCESS if refused else "파일을 끝까지 읽지 못함", unread=True)
         self.read_files.append({"label": "exported-original" if copy else "hashed-original", "path": str(source), "size": size, "sha256": digests["sha256"]})
         computed = ComputedHashes(digests)
         if copy is None:

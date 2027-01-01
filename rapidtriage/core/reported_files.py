@@ -91,6 +91,7 @@ def reported_files(items: Sequence[ReportItem], manifest: Mapping[str, object], 
     file_rows, missing = look_up([(path, item.row if item.command == "files" and item.row else None) for path, item in zip(paths, items, strict=True)])
     for item, path, file_row in zip(items, paths, file_rows, strict=True):
         item.file_info = _info(item, path, file_row, evidence, missing)
+        item.file_listed = file_row is not None
 
     shown = evidence_side_text(evidence.display)
 
@@ -138,7 +139,7 @@ def list_bytes(table: SelectionTable, format_name: str, folder: Path) -> bytes:
 
 def _path_of(item: ReportItem) -> str:
     evidence = mapping(item.entry.get("evidence"))
-    return row_path(item.row) or str(evidence.get("item_path") or evidence.get("path") or "")
+    return row_path(item.row) or str(evidence.get("recorded_path") or evidence.get("item_path") or evidence.get("path") or "")
 
 
 def _info(item: ReportItem, path: str, file_row: FileRow | None, facts: EvidenceFacts, missing: str) -> dict[str, object]:

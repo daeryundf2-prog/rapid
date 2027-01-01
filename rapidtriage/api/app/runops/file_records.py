@@ -118,13 +118,14 @@ class FileRecords:
         return {"entry_type": "folder"} if self.is_folder(path.partition(ARCHIVED_SOURCE_SEPARATOR)[0], analysis_row) else None
 
     def _is_folder(self, path: str, analysis_row: tuple[str, str] | None) -> bool:
-        here = self.locate(path)
-        if any(lexically_within(here, root) for root in self.roots) and not Path(here).is_dir():
-            return False
         row = {"analysis_id": analysis_row[0], "locator": analysis_row[1]} if analysis_row else {}
         try:
+            here = self.locate(path)
+            if any(lexically_within(here, root) for root in self.roots) and not Path(here).is_dir():
+                return False
             return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, allow_directory=True, **row).is_dir()
-        except HTTPException:
+        except (HTTPException, OSError, ValueError):
+            # WHY: evidence: a record can name a place that this system refuses to open or has no way to write; its row stays.
             return False
 
 
@@ -148,7 +149,12 @@ def joined_files(scope: RunScope, rows: Sequence[Mapping[str, object]]) -> Seque
     """``rows`` of the file list with the NTFS times of the newest analysis of the volume."""
     if latest_parsed_ntfs_analysis(scope) is None:
         return rows
-    return join_files_page(scope, {"candidates": list(rows)}, _candidates(scope))["candidates"]  # type: ignore[return-value]
+    try:
+        candidates = _candidates(scope)
+    except (HTTPException, OSError, ValueError):
+        # WHY: evidence: without the whole file list the root of the volume is not known; what the rows say themselves stays.
+        return rows
+    return join_files_page(scope, {"candidates": list(rows)}, candidates)["candidates"]  # type: ignore[return-value]
 
 
 def _candidates(scope: RunScope) -> Sequence[object]:

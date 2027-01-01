@@ -125,6 +125,8 @@ class ReportItem:
     row: Mapping[str, object] = field(default_factory=dict)
     file_info: Mapping[str, object] = field(default_factory=dict)
     """What the list beside the report says about the original file (``reported_files``)."""
+    file_listed: bool = False
+    """Whether that comes from the file list of the run."""
 
     @property
     def sort_key(self) -> tuple[bool, str]:

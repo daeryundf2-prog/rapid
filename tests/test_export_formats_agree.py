@@ -51,6 +51,22 @@ def run(tmp_path: Path) -> Iterator[Run]:
         yield made
 
 
+def add_indicators(run: Run, *indicators: list[dict[str, object]]) -> None:
+    """Give the run an indicators output with one indicator per list of ``sources``."""
+    path, summary_path = run.output / "rapidtriage-indicators.json", run.output / "rapidtriage-run-summary.json"
+    found = [{"type": "url", "value": f"http://x/{number}", "sources": sources} for number, sources in enumerate(indicators)]
+    path.write_text(json.dumps({"command": "indicators", "indicators": found}), encoding="utf-8")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["outputs"]["indicators"] = str(path)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    import_again(run)
+
+
+def import_again(run: Run) -> None:
+    run.run_id = run.store.import_completed_run(run.output).run_id
+    run.url = f"/api/runs/{run.run_id}/selection-export"
+
+
 def put_in_report(run: Run, *places: tuple[str, str]) -> None:
     """Mark rows for the report, as the console stores them: ``(output file, pointer)`` of each."""
     bookmarks = []
@@ -127,17 +143,73 @@ def test_files_have_the_same_hashes_and_sizes_in_the_report_and_its_lists(run: R
 def test_an_indicator_names_the_same_file_in_the_report_and_the_export(run: Run) -> None:
     # WHY: evidence: the first file the indicator was found in is gone, so both have to name the next one.
     sources = [{"source_path": str(run.root / name)} for name in ("gone.txt", "계약서.txt")]
-    path, summary_path = run.output / "rapidtriage-indicators.json", run.output / "rapidtriage-run-summary.json"
-    path.write_text(json.dumps({"command": "indicators", "indicators": [{"type": "url", "value": "http://x", "sources": sources}]}), encoding="utf-8")
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    summary["outputs"]["indicators"] = str(path)
-    summary_path.write_text(json.dumps(summary), encoding="utf-8")
-    run.run_id = run.store.import_completed_run(run.output).run_id
-    run.url = f"/api/runs/{run.run_id}/selection-export"
+    add_indicators(run, sources)
     put_in_report(run, ("indicators", "/indicators/0"))
     row = {"collection": "indicators", "locator": "/indicators/0"}
     lists = [read_table(report(run)["xlsx"], "xlsx"), run.table([row]), *bundled(bundle(run))]
     assert [of_item(rows, "계약서.txt", RECORDED) for rows in lists] == [of_item(lists[0], "계약서.txt", RECORDED)] * 4
+
+
+def test_an_indicator_of_a_moved_run_has_the_record_of_its_file_in_every_list(tmp_path: Path) -> None:
+    run = Run(tmp_path.resolve(), evidence="run/stage/files")
+    summary_path = run.output / "rapidtriage-run-summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["source"]["stage_dir"] = str(run.output / "stage")
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    with run.client:
+        add_indicators(run, [{"source_path": str(run.root / "계약서.txt")}])
+        run.output = run.output.rename(tmp_path.resolve() / "moved")
+        import_again(run)
+        put_in_report(run, ("indicators", "/indicators/0"))
+        lists = [run.table([{"collection": "indicators", "locator": "/indicators/0"}]), read_table(report(run)["xlsx"], "xlsx"), *bundled(bundle(run))]
+    (first, *others) = (of_item(rows, "계약서.txt", RECORDED) for rows in lists)
+    assert first["처리할 때 기록한 SHA-256"] == sha256(run.contents["계약서.txt"])
+    assert others == [first] * 3
+
+
+def test_many_indicators_whose_files_are_gone_read_each_output_once(run: Run) -> None:
+    from rapidtriage.api.app.runops import selection_export
+
+    gone = [{"artifact_type": "x", "path": str(run.root / f"gone-{number}.txt"), "details": {"name": "n"}} for number in range(6)]
+    add_files(run, {}, [*gone, {"artifact_type": "x", "path": str(run.root / "계약서.txt"), "details": {"name": "n"}}])
+    at, output = len(run.records) - 7, str(run.output / "rapidtriage-artifacts-registry.json")
+
+    def sources(*numbers: int) -> list[dict[str, object]]:
+        return [{"output_path": output, "pointer": f"/artifacts/{at + number}/details/name"} for number in numbers]
+
+    add_indicators(run, sources(0, 1, 2), sources(3, 4, 6), sources(5, 0))
+    read, opened = selection_export.iter_artifact_output_row_views, []
+
+    def counted(path: Path) -> object:
+        opened.append(path)
+        return read(path)
+
+    with patch.object(selection_export, "iter_artifact_output_row_views", counted):
+        rows = run.table([{"collection": "indicators", "locator": f"/indicators/{number}"} for number in range(3)])
+    assert [row["원본 파일 이름"] for row in rows] == ["gone-0.txt", "계약서.txt", "gone-5.txt"]
+    first_places, other_places = 1, 1
+    assert len(opened) == first_places + other_places
+
+
+def test_the_report_gives_the_size_of_a_file_that_the_list_lacks(run: Run) -> None:
+    (run.root / "unlisted.dat").write_bytes(b"12345")
+    docs_path = run.output / "rapidtriage-docs.json"
+    docs = json.loads(docs_path.read_text(encoding="utf-8"))
+    docs["results"] = [{"path": str(run.root / "unlisted.dat"), "name": "unlisted.dat", "kind": "txt"}]
+    docs_path.write_text(json.dumps(docs), encoding="utf-8")
+    put_in_report(run, ("docs", "/results/0"))
+    assert "| 크기 | 5바이트 |" in report(run)["md"].decode("utf-8")
+
+
+def test_a_damaged_file_list_stops_neither_report_nor_export_after_an_analysis_of_the_volume(tmp_path: Path) -> None:
+    run = Run(tmp_path.resolve())
+    with run.client, patch("rapidtriage.api.app.runops.file_records.latest_parsed_ntfs_analysis", lambda _scope: {"analysis_id": "a"}):
+        put_in_report(run, ("artifacts-registry", "/artifacts/0"))
+        path = run.output / "rapidtriage-files.json"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text[: len(text) * 2 // 3], encoding="utf-8")
+        assert report(run)["xlsx"] and bundle(run)
+        assert len(whole_rows(whole_export(run, "json")[1], "json")) == len(run.records)
 
 
 def test_the_report_keeps_files_apart_that_differ_only_in_case(run: Run) -> None:
