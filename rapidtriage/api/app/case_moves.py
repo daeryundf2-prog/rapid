@@ -143,8 +143,9 @@ class CaseMoves:
     def _journal(self) -> Path:
         return self._workspace.path().with_name(_JOURNAL_NAME)
 
-    def _note_folder(self, kind: str, folder: Path) -> None:
-        write_text_atomic(self._journal(), json.dumps({"kind": kind, "folder": str(folder)}), owner_only=True)
+    def _note_folder(self, kind: str, folder: Path, leaving: Mapping[str, object] | None = None) -> None:
+        """``leaving``: the audit entry of a complete case file that gets its name next."""
+        write_text_atomic(self._journal(), json.dumps({"kind": kind, "folder": str(folder), "leaving": leaving}), owner_only=True)
 
     def _forget_folder(self) -> None:
         """A folder that could not be removed is named to the examiner; the journal is for a stop that nobody saw."""
@@ -160,7 +161,7 @@ class CaseMoves:
         journal = self._journal()
         try:
             noted = json.loads(journal.read_bytes())
-            kind, folder = str(noted["kind"]), Path(noted["folder"])
+            kind, folder, leaving = str(noted["kind"]), Path(noted["folder"]), noted.get("leaving")
         except FileNotFoundError:
             return
         except (OSError, ValueError, TypeError, KeyError):
@@ -176,15 +177,29 @@ class CaseMoves:
                 output = job.output_dir()
                 if kind == "import" and output is not None and path_within(str(output), str(folder)):
                     self._store.remove(job.run_id)
+            finished = self._record_finished(leaving) if kind == "export" and isinstance(leaving, Mapping) else ""
             there = folder.parent.is_dir()
             if there:
                 remove_folder(folder)
             journal.unlink(missing_ok=True)
-            what = "사건 파일 내보내기가" if kind == "export" else "사건 파일 가져오기가"
+            what = "내보내기" if kind == "export" else "가져오기"
             left = "만들던 폴더는 지웠습니다" if there else f"만들던 폴더가 있는 드라이브가 없어 지우지 못했습니다. 직접 지우세요: {folder}"
-            raise PackageError(f"지난번 {what} 프로그램이 꺼져 끝나지 않았습니다. {left}. 다시 하세요")
+            if finished:
+                raise PackageError(f"지난번 사건 파일 내보내기는 프로그램이 꺼지기 직전에 끝났습니다. {finished}. {left}")
+            raise PackageError(f"지난번에 프로그램이 꺼져서 사건 파일 {what}가 끝나지 않았습니다. {left}. 다시 하세요")
 
         self._start(kind, work, after_a_stop=True)
+
+    def _record_finished(self, leaving: Mapping[str, object]) -> str:
+        """Enter a case file into the audit that got its name just before the stop, and describe it; empty when there is none."""
+        case_id, params = str(leaving["case_id"]), leaving["params"]
+        assert isinstance(params, Mapping)
+        made, sha256 = Path(str(params["path"])), str(params["sha256"])
+        if not made.is_file() or made.stat().st_size != params["size_bytes"]:
+            return ""
+        if not self._workspace.intake.export_recorded(case_id, sha256):
+            self._workspace.intake.record(case_id, "case.exported", actor=str(leaving["actor"]), params={**params, "recorded_after_a_stop": True})
+        return f"파일: {made}, SHA-256: {sha256}"
 
     def plan(self, case_id: str, *, extracted: bool, images: bool) -> ExportPlan:
         rows = self._workspace.intake.case_rows(case_id)
@@ -256,13 +271,21 @@ class CaseMoves:
         def work(progress: Callable[[str, int, int], None], cancelled: threading.Event) -> dict[str, object]:
             work_folder = destination.with_name(f".rapidcase-{uuid.uuid4().hex[:12]}")
             self._note_folder("export", work_folder)
+            params: dict[str, object] = {
+                "path": str(destination), "extracted_files": extracted, "images": len(plan.images), "runs": [run.run_id for run in plan.runs],
+                "left_out": len(plan.left_out),
+            }  # fmt: skip
+
+            def complete(sha256: str, size: int) -> None:
+                params.update(sha256=sha256, size_bytes=size)
+                self._note_folder("export", work_folder, {"case_id": case_id, "actor": actor, "params": params})
+
             try:
-                result = write_package(plan, destination, work=work_folder, actor=actor, created_at=created, progress=progress, cancelled=cancelled)
+                result = write_package(
+                    plan, destination, work=work_folder, actor=actor, created_at=created, progress=progress, cancelled=cancelled, complete=complete
+                )
                 try:
-                    self._workspace.intake.record(case_id, "case.exported", actor=actor, params={
-                        "path": result["path"], "sha256": result["sha256"], "size_bytes": result["size"], "extracted_files": extracted,
-                        "images": len(plan.images), "runs": [run.run_id for run in plan.runs], "left_out": len(plan.left_out),
-                    })  # fmt: skip
+                    self._workspace.intake.record(case_id, "case.exported", actor=actor, params=params)
                 except BaseException:
                     # WHY: provenance: no case file leaves this PC without an entry in the audit.
                     destination.unlink(missing_ok=True)

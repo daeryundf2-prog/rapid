@@ -54,7 +54,7 @@ def _image(path: Path) -> None:
     for name, data in {
         "비자금 invoice 내역.txt": "비자금 invoice 송금 010-0000-0000".encode(), "사진.png": PNG, "묶음.zip": _archive(), "메일.eml": MAIL,
         "memo.sqlite": _database(20), LONG_NAME: b"contract",
-        # The PC that is examined had Rapid on it too: these are evidence, not the program's own files.
+        # WHY: evidence: the PC that is examined had Rapid on it too: these are evidence, not the program's own files.
         "rapidtriage-case.db": _database(3), "rapidtriage-case.db-wal": b"not a journal",
     }.items():  # fmt: skip
         volume.add(folder, name, data)
@@ -146,7 +146,7 @@ def _differences(ours: object, theirs: object, at: str = "") -> list[str]:
     return [] if ours == theirs else [f"{at}: {str(ours)[:200]} != {str(theirs)[:200]}"]
 
 
-# What may differ, by route: when the run came to this PC, where its evidence is here, and which folder the run had before.
+# WHY: provenance: what may differ, by route: when the run came to this PC, where its evidence is here, and which folder the run had before.
 _JOB = "the record of the job: here it was taken in, not processed"
 MAY_DIFFER = {
     "": _JOB, "/validation-package": _JOB, "/validation-package/file": _JOB,
@@ -177,7 +177,6 @@ def test_the_other_pc_shows_what_the_sender_saw(sent: Sent, pc: Pc) -> None:  # 
     folder, [new_run] = Path(result["folder"]), result["run_ids"]
     run = folder / "runs" / "1"
 
-    # Every file, with its time, and every row of every database.
     ours, theirs = sent.before, _tree(run)
     assert set(theirs) - set(ours) == {"rapidtriage-received.json"}
     assert {name for name in set(ours) - set(theirs) if not name.endswith((".lock", ".db-wal", ".db-shm"))} == set()
@@ -190,7 +189,6 @@ def test_the_other_pc_shows_what_the_sender_saw(sent: Sent, pc: Pc) -> None:  # 
     assert len(extracted) >= 9 and any(name.endswith("/rapidtriage-case.db-wal") for name in extracted)
     assert (folder / "images" / "1" / "disk.raw").read_bytes() == sent.image.read_bytes()
 
-    # Every answer of the console about the run, and about each file of the evidence.
     shared = {str(sent.run): "<run>", str(sent.image): "<image>"}
     names = {here: {**shared, sent.run_id: "<id>", sent.case_id: "<case>"}, there: {**shared, str(run): "<run>", new_run: "<id>", result["case_id"]: "<case>"}}
     own = {here: (sent.run_id, sent.run), there: (new_run, run)}
@@ -222,7 +220,6 @@ def test_the_other_pc_shows_what_the_sender_saw(sent: Sent, pc: Pc) -> None:  # 
             opened += there.get(f"/api/runs/{new_run}/{route}", params={"path": str(run / name), **more}).status_code == 200
         assert opened >= 3, name
 
-    # The case itself: what was noted, tagged, searched for and hashed.
     def case_of(client: TestClient, case_id: str) -> dict[str, object]:
         run_id = own[client][0]
         detail, notes = _ok(client.get(f"/api/cases/{case_id}"))["case"], _ok(client.get(f"/api/cases/{case_id}/notes", params={"include_deleted": True}))
@@ -242,7 +239,7 @@ def test_the_other_pc_shows_what_the_sender_saw(sent: Sent, pc: Pc) -> None:  # 
     assert _differences(_neutral(ours_case, names[here]), _neutral(theirs_case, names[there])) == []
     assert ours_case["status"] == "closed" and ours_case["evidence"]["hash_status"] == "matched" and len(ours_case["history"]) == 3 and ours_case["tags"]  # type: ignore[index, arg-type]
 
-    # A report that is made there says what the one of the sender says; only the time and the places on the PC are its own.
+    # WHY: provenance: a report that is made there says what the one of the sender says; only the time and the places on the PC are its own.
     def report(client: TestClient) -> list[str]:
         run_id = own[client][0]
         _ok(client.post(f"/api/runs/{run_id}/case-report", json={"examiner": "가검사"}))
@@ -261,7 +258,7 @@ def test_the_case_of_the_sender_stays_as_it_was(sent: Sent, tmp_path: Path) -> N
             connection.row_factory = sqlite3.Row
             tables = [name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'") if not re.search("_fts|trigram|^sqlite_|^citation_sequence$", name)]
             found = {name: [dict(row) for row in connection.execute(f'SELECT * FROM "{name}"')] for name in tables}
-            # Every entry in the audit says that the case was touched now.
+            # WHY: provenance: every entry in the audit sets the time that the case was touched.
             return {name: [{key: value for key, value in row.items() if key != "updated_at"} for row in lines] for name, lines in found.items()}
 
     image, files, before = sent.image.read_bytes(), _tree(sent.run), rows()

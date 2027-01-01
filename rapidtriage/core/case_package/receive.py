@@ -178,7 +178,6 @@ def unpack_package(path: Path, folder: Path, *, expected_sha256: str, progress: 
         except OSError as exc:
             raise PackageError(f"풀 폴더를 만들 수 없습니다: {os_problem(exc)}") from exc
         try:
-            # What the names alone tell is refused before hours of unpacking.
             for name in package.entries:
                 _check_sidecar(name)
             for name in sorted(package.entries):

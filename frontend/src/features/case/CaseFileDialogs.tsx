@@ -340,6 +340,7 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
   const cancel = useMutation({ mutationFn: cancelCaseFile });
   const running = move?.status === "running";
   const done = move?.status === "completed" ? move.result : undefined;
+  const runId = done?.run_ids?.[0];
   const badHash = expected.trim() !== "" && !/^[0-9a-f]{64}$/i.test(expected.replace(/\s/g, ""));
   const reason = busy
     ? "다른 사건 파일을 다루는 중입니다"
@@ -372,17 +373,18 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
               가져오기 취소
             </button>
           ) : done?.case_id ? (
-            <button
-              type="button"
-              className="button primary roomy"
-              onClick={() => {
-                const [runId] = done.run_ids ?? [];
-                if (runId) navigate({ runId, collection: "intake" });
-                onClose();
-              }}
-            >
-              사건 열기
-            </button>
+            !runId ? null : (
+              <button
+                type="button"
+                className="button primary roomy"
+                onClick={() => {
+                  navigate({ runId, collection: "intake" });
+                  onClose();
+                }}
+              >
+                사건 열기
+              </button>
+            )
           ) : (
             <ReasonButton className="button primary roomy" reason={reason} onClick={() => start.mutate()}>
               가져오기
@@ -402,6 +404,9 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
             <dt>SHA-256</dt>
             <dd className="mono break-all">{done.sha256}</dd>
           </dl>
+          {!runId && (
+            <p className="case-help">처리 작업이 없는 사건입니다. 첫 화면의 케이스 열기 목록에서 보세요.</p>
+          )}
           {(done.notes ?? []).map((note) => (
             <p key={note} className="case-output-check" data-level="warn">
               {note}
