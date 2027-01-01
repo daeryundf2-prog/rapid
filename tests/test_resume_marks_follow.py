@@ -141,6 +141,13 @@ class MarksFollowTests(unittest.TestCase):
         new[1]["details"]["duplicates"] = None  # type: ignore[index]
         new[2]["details"]["author"] = new[2]["details"].pop("sender")  # type: ignore[index, attr-defined]
         self.assertEqual(self.follow(old, new), {2: 2})
+        # WHY: evidence: the same text in another field that was there before does not stand for the one that is gone.
+        for row in old:
+            row["details"]["display_name"] = row["details"]["sender"]  # type: ignore[index]
+        new = read_again(old)
+        for row in new:
+            del row["details"]["sender"]  # type: ignore[attr-defined]
+        self.assertEqual(self.follow(old, new), {})
 
     def test_rows_with_the_same_values_keep_their_order_while_their_number_stays(self) -> None:
         old = [message(1), message(1), message(2), message(3)]

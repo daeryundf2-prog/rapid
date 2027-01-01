@@ -139,7 +139,7 @@ _KEY_LEVELS = {"file_record": 2, "indexed_document": 2, "artifact": 3, "event": 
 def _rows(
     connection: sqlite3.Connection, table: str, source_id: int, artifact_types: set[str],
     *, titles: Collection[str] | None = None, ids: Collection[int] | None = None,
-) -> Iterator[sqlite3.Row]:
+) -> sqlite3.Cursor:
     """The rows of an import, or those of ``ids``; of artifacts those of ``artifact_types``, and of ``titles`` besides the indicators."""
     where, params = "r.evidence_source_id = ?", [source_id]
     columns = "r.*"
@@ -204,9 +204,11 @@ def link_marked_rows(
 
 
 def follow_rows(
-    connection: sqlite3.Connection, table: str, targets: Collection[int], previous: int, current: int,
+    connection: sqlite3.Connection, table: str, targets: Collection[int], previous: int, current: int, *, proposing: bool = False,
 ) -> dict[int, int]:
     """``{row id in previous: row id in current}`` of the targets whose identity both imports hold equally often.
+
+    ``proposing``: the examiner looks at the rows before a mark goes along, so an event at the same time and place may say something else.
 
     An artifact row a newer parser reads differently is followed too (:func:`_follow_reread_rows`)."""
     artifact_types: set[str] = set()
@@ -240,10 +242,12 @@ def follow_rows(
     chosen = table == "artifact" and not moved
     paths = _written_paths(named) if chosen else None
 
-    def holders(source_id: int, levels: range, wanted: Collection[str]) -> dict[str, list[int]]:
+    def holders(source_id: int, levels: range, wanted: Collection[str], names: Mapping[str, AbstractSet[object]] | None) -> dict[str, list[int]]:
         held: dict[str, list[int]] = {}
         for row in _rows(connection, table, source_id, artifact_types, titles=titles if chosen else None):
             if paths is not None and row["parser_name"] != _INDICATOR_PARSER and not _names_a_path(artifact_row_data_json(row), paths):
+                continue
+            if names and row["parser_name"] != _INDICATOR_PARSER and not _has_a_name(row, templates, names):
                 continue
             for digest in digests_of(row, levels):
                 if digest in wanted:
@@ -253,22 +257,35 @@ def follow_rows(
     found: dict[int, int] = {}
     # WHY: evidence: most rows are the same in both imports; the other comparisons cost more and are made for the rest alone.
     for levels in (range(1), range(1, _KEY_LEVELS[table])):
+        names = None
         if levels.start:
-            left = _rows(connection, table, previous, artifact_types, ids=[row_id for row_id in marked if row_id not in found])
+            left = _rows(connection, table, previous, artifact_types, ids=[row_id for row_id in marked if row_id not in found]).fetchall()
             digests = {int(row["id"]): digests_of(row, levels) for row in left}
+            if table == "artifact":
+                names = _names_of(left, templates)
         wanted = {digest for row_digests in digests.values() for digest in row_digests}
-        after = holders(current, levels, wanted) if wanted else {}
-        before = holders(previous, levels, after) if after else {}
+        after = holders(current, levels, wanted, names) if wanted else {}
+        before = holders(previous, levels, after, names) if after else {}
         for row_id, row_digests in digests.items():
             for digest in row_digests:
                 old, new = before.get(digest, []), after.get(digest, [])
                 if new and len(old) == len(new):
                     found[row_id] = new[old.index(row_id)]
                     break
+    if table == "event" and not proposing:
+        found = {old: new for old, new in found.items() if _still_says(connection, old, new)}
     found = {row_id: found[row_id] for row_id in marked if row_id in found}
     if table == "artifact" and len(found) < len(marked):
         found.update(_follow_reread_rows(connection, [row_id for row_id in marked if row_id not in found], previous, current, artifact_types, templates))
     return found
+
+
+def _still_says(connection: sqlite3.Connection, old: int, new: int) -> bool:
+    """Whether the newer text of an event holds all of the older one.
+
+    WHY: evidence: the text has words of the program and values of the record in one, so a text that is gone can be a changed value."""
+    before, after = (str(connection.execute("SELECT description FROM event WHERE id = ?", (row_id,)).fetchone()[0] or "") for row_id in (old, new))
+    return before in after
 
 
 def _folder_texts(connection: sqlite3.Connection, source_id: int) -> tuple[str, ...]:
@@ -362,9 +379,9 @@ def _in_groups(row: sqlite3.Row, groups: Collection[_Group] | None, paths: Abstr
     return None if row["parser_name"] == _INDICATOR_PARSER or (groups is not None and group not in groups) else (group, data)
 
 
-def _record(row: sqlite3.Row, templates: _Templates, groups: Collection[_Group] | None = None, paths: AbstractSet[str] | None = None) -> _Record | None:
-    """The record of an artifact row; ``None`` for a row outside ``groups``, whose values are not read."""
-    found = _in_groups(row, groups, paths)
+def _record(row: sqlite3.Row, templates: _Templates) -> _Record | None:
+    """The record of an artifact row; ``None`` for an indicator."""
+    found = _in_groups(row, None, None)
     if found is None:
         return None
     group, data = found
@@ -375,7 +392,7 @@ def _record(row: sqlite3.Row, templates: _Templates, groups: Collection[_Group] 
 def _agree(old: _Record, new: _Record) -> bool:
     """Whether every value the old row records is in the new one; one the older parser could not decode says nothing.
 
-    A text may stand under another name. A value of a row that is not ``whole`` can be missing because all rows of its type share it."""
+    A text may stand under a name that is new. A value of a row that is not ``whole`` can be missing because all rows of its type share it."""
     texts: set[str] | None = None
     for field, value in old.values.items():
         other = new.values.get(field)
@@ -385,7 +402,7 @@ def _agree(old: _Record, new: _Record) -> bool:
             return False
         if old.whole and new.whole:
             if texts is None:
-                texts = {text for text in new.values.values() if isinstance(text, str)}
+                texts = {text for name, text in new.values.items() if name not in old.values and isinstance(text, str)}
             if not isinstance(value, str) or value not in texts:
                 return False
     return True
@@ -412,6 +429,39 @@ def _named(record: _Record, kind: str) -> list[tuple[str, object]]:
     ]
 
 
+def _value_at(details: Mapping[str, object], field: str) -> object:
+    value: object = details
+    for name in field.split("."):
+        value = value.get(name) if isinstance(value, Mapping) else None
+    return value
+
+
+def _names_of(rows: Iterable[sqlite3.Row], templates: _Templates) -> dict[str, set[object]] | None:
+    """``{field: values}`` with one recorded name or number of every row; ``None`` when a row has none or is not whole."""
+    found: dict[str, set[object]] = {}
+    for row in rows:
+        if row["parser_name"] == _INDICATOR_PARSER:
+            continue
+        data = json.loads(artifact_row_data_json(row))
+        template = _template(row, data, templates)
+        if template is None:
+            return None
+        details = _artifact_details(data, template)
+        named = ((field, value) for field, value in _evidence_values(details).items() if _kind(field) == "name" and isinstance(value, (str, int)))
+        field, value = next(((field, value) for field, value in named if _value_at(details, field) == value), ("", ""))
+        if not field:
+            return None
+        found.setdefault(field, set()).add(value)
+    return found
+
+
+def _has_a_name(row: sqlite3.Row, templates: _Templates, names: Mapping[str, AbstractSet[object]]) -> bool:
+    # WHY: evidence rows can be many: a row with another name has other values, and looking up one value is much faster than comparing all.
+    data = json.loads(artifact_row_data_json(row))
+    details = _artifact_details(data, _template(row, data, templates))
+    return any(isinstance(value := _value_at(details, field), Hashable) and value in values for field, values in names.items())
+
+
 def _same_record(old: _Record, new: _Record, *, only_rows: bool) -> bool:
     """A shared name or number of the record itself, and a shared time if both record times.
 
@@ -423,6 +473,14 @@ def _same_record(old: _Record, new: _Record, *, only_rows: bool) -> bool:
     if any(new.values.get(field) == value for field, value in _named(old, "name")):
         return True
     return only_rows and old.title == new.title and old.values == new.values
+
+
+def _has_other_name(details: Mapping[str, object], field: str, values: Collection[object]) -> bool:
+    """Whether the row records a name or number in ``field`` that is none of ``values``."""
+    if _kind(field) != "name":
+        return False
+    value = _value_at(details, field)
+    return isinstance(value, (str, int)) and value != "" and value not in values and "\ufffd" not in str(value)
 
 
 def _candidates(
@@ -439,10 +497,16 @@ def _candidates(
     rows: Counter[_Group] = Counter()
     paths = _written_paths(path for _output, _type, path in by_value)
     for row in _rows(connection, "artifact", source_id, artifact_types):
-        record = _record(row, templates, by_value, paths)
-        if record is None:
+        member = _in_groups(row, by_value, paths)
+        if member is None:
             continue
-        rows[record.group] += 1
+        group, data = member
+        rows[group] += 1
+        template = _template(row, data, templates)
+        details = _artifact_details(data, template)
+        if all(_has_other_name(details, field, values) for field, values in by_value[group].items()):
+            continue
+        record = _Record(group, str(row["title"]), _evidence_values(details), template is not None)
         for field, values in by_value[record.group].items():
             value = record.values.get(field)
             undecoded = not wanted_is_old and isinstance(value, str) and "\ufffd" in value

@@ -279,7 +279,7 @@ def rows_to_confirm(connection: sqlite3.Connection, decisions: Iterable[EarlierD
         groups.setdefault((item.target_type, item.source_id, item.present_import), {}).setdefault(row_id, []).append((item.target_type, item.target_id))
     found: dict[tuple[str, str], str] = {}
     for (table, source, present), rows in groups.items():
-        for row_id, new_id in follow_rows(connection, table, rows, source, present).items():
+        for row_id, new_id in follow_rows(connection, table, rows, source, present, proposing=True).items():
             found.update(dict.fromkeys(rows[row_id], str(new_id)))
     return found
 

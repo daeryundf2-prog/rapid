@@ -178,7 +178,7 @@ def proposed_places(
         name, saved = _output_name(outputs, reference), reference.get("output_content")
         sources = saved_on.get((name or "", str(saved)), []) if saved else [source for _name, source in _around(others, times, _saved_at(bookmark))[:1]]
         named.append((bookmark, name, sources[-1]) if name is not None and sources else None)
-    followed = follow_bookmarks(connection, index, [item for item in named if item is not None], present)
+    followed = follow_bookmarks(connection, index, [item for item in named if item is not None], present, proposing=True)
     pointers = [next(followed) if item is not None else None for item in named]
     places: list[tuple[str, str] | None] = []
     payloads: dict[str, dict[str, object]] = {}
@@ -263,6 +263,7 @@ def _put_on_row(bookmark: dict[str, object], source_path: Path, source: dict[str
 
 def follow_bookmarks(
     connection: sqlite3.Connection, index: RunLocatorIndex, bookmarks: Sequence[tuple[Mapping[str, object], str, int]], current: int,
+    *, proposing: bool = False,
 ) -> Iterator[str | None]:
     """For each ``(bookmark, output name, import it was saved on)`` the pointer of the same row in import ``current``, or ``None``.
 
@@ -276,7 +277,7 @@ def follow_bookmarks(
     for (_bookmark, _name, previous), row in zip(bookmarks, rows, strict=True):
         if row is not None:
             groups.setdefault((row[0], previous), set()).add(row[1])
-    found = {group: follow_rows(connection, group[0], row_ids, group[1], current) for group, row_ids in groups.items()}
+    found = {group: follow_rows(connection, group[0], row_ids, group[1], current, proposing=proposing) for group, row_ids in groups.items()}
     for (bookmark, name, previous), row in zip(bookmarks, rows, strict=True):
         new_id = found[row[0], previous].get(row[1]) if row is not None else None
         location = index.locate(row[0], index.links.named(row[0], str(new_id))) if row is not None and new_id is not None else None

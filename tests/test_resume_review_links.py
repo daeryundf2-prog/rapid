@@ -13,7 +13,11 @@ from rapidtriage.core import case
 from rapidtriage.core.artifact_profiles import hoist_constant_blocks
 from rapidtriage.core.case_db import CaseDatabase, run_search_rows
 from rapidtriage.core.case_db.audit_trail.audit_chain import build_audit_integrity_chain
-from rapidtriage.core.case_db.earlier_decisions import EVIDENCE_CHANGED
+from rapidtriage.core.case_db.earlier_decisions import (
+    EVIDENCE_CHANGED,
+    earlier_decisions,
+    rows_to_confirm,
+)
 from rapidtriage.core.case_db.helpers import SHARED_DETAILS_KEY
 from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.case_db.schema import encode_artifact_data
@@ -203,6 +207,17 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(self.found("user2"), 1)
         self.persist()
         self.assertEqual([self.row_of(target) for target in targets], [self.files[1], self.events[2], self.visits[1]])
+
+    def test_an_event_that_says_something_else_waits_for_the_examiner(self) -> None:
+        self.persist()
+        targets = [self.mark("timeline", f"/events/{n}") for n in range(3)]
+        self.events[1]["summary"] = "day"
+        record = self.persist()
+        self.assertEqual((record["review_marks"]["linked"], [item["target_id"] for item in record["review_marks"]["not_linked"]]), (2, [targets[1][1]]))
+        with self.database.connect() as connection:
+            (waiting,) = earlier_decisions(connection, self.case_id)
+            proposed = rows_to_confirm(connection, [waiting])
+            self.assertEqual(connection.execute("SELECT description FROM event WHERE id = ?", (proposed[targets[1]],)).fetchone()[0], "day")
 
     def reread(self, urls: list[int]) -> None:
         """The visits as a later parser version writes them: with one more field."""
