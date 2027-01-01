@@ -276,7 +276,9 @@ def registry_key_values(
             values, value_total, reason = read_key_values(index, hive_info, node, hive_file, limit=page_limit)
         except OSError as exc:
             reason = f"하이브 파일을 읽지 못했습니다: {exc.__class__.__name__}"
-    if hive_file is None or reason is not None:
+    if reason is not None and value_total:
+        status = "partial"
+    elif hive_file is None or reason is not None:
         status = "names-only"
         names = collected_value_names(store, run_id, index, node)
         value_total = len(names)

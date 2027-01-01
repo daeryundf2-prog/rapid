@@ -225,6 +225,7 @@ def registry_persistence_values(values: Mapping[str, str]) -> list[dict[str, obj
 
 
 def registry_usb_device(key: str, values: Mapping[str, str]) -> dict[str, object]:
+    values = {name.casefold(): value for name, value in values.items()}
     parts = [part for part in key.split("\\") if part]
     try:
         usbstor_index = next(index for index, part in enumerate(parts) if part.upper() == "USBSTOR")
@@ -235,6 +236,6 @@ def registry_usb_device(key: str, values: Mapping[str, str]) -> dict[str, object
     return {
         "device_class": device_class,
         "serial_hint": serial,
-        "friendly_name": clean_reg_value(values.get("FriendlyName", "")),
-        "parent_id_prefix": clean_reg_value(values.get("ParentIdPrefix", "")),
+        "friendly_name": clean_reg_value(values.get("friendlyname", "")),
+        "parent_id_prefix": clean_reg_value(values.get("parentidprefix", "")),
     }
