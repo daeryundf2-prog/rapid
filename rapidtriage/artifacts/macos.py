@@ -55,7 +55,7 @@ from .windows.browser.row_records import (
 from .windows.browser.urls import normalize_host, safe_parse_url
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v5"
+PARSER_VERSION = "macos-system-v6"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -413,20 +413,21 @@ def extract_safari_history(
         with open_sqlite_snapshot(history_db, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
                 return []
+            item_columns = table_columns(connection, "history_items")
             title = "NULL"
-            if "title" in table_columns(connection, "history_items"):
+            if "title" in item_columns:
                 title = "i.title"
             elif "title" in table_columns(connection, "history_visits"):
                 title = "v.title"
             # WHY: format: Safari keeps the number of visits here and drops old rows of history_visits.
             visit_count = "COUNT(v.id) OVER (PARTITION BY i.id)"
-            if "visit_count" in table_columns(connection, "history_items"):
+            if "visit_count" in item_columns:
                 visit_count = f"COALESCE(i.visit_count, {visit_count})"
             rows = []
             for row in connection.execute(
                 f"""
-                SELECT url, title, visit_count, last_visit_time FROM (
-                    SELECT i.url, v.visit_time AS last_visit_time,
+                SELECT item_id, visit_id, url, title, visit_count, last_visit_time FROM (
+                    SELECT i.id AS item_id, v.id AS visit_id, i.url, v.visit_time AS last_visit_time,
                            FIRST_VALUE({title}) OVER (
                                PARTITION BY i.id ORDER BY COALESCE({title}, '') = '', v.visit_time DESC, v.id DESC
                            ) AS title,
@@ -445,6 +446,8 @@ def extract_safari_history(
                 numbers, unread = read_numbers(visit_count=row["visit_count"])
                 rows.append(
                     {
+                        "source_table": "history_visits" if row["visit_id"] is not None else "history_items",
+                        "source_row_id": row["visit_id"] if row["visit_id"] is not None else row["item_id"],
                         "url": row["url"],
                         "title": row["title"] or "",
                         **numbers,
@@ -672,7 +675,7 @@ def copied_sha256(database_copy: DatabaseCopy) -> dict[str, str]:
 
 
 def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
-    return {str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table})")}
+    return {row["name"].lower() for row in connection.execute(f"PRAGMA table_info({table})") if row["name"].isascii()}
 
 
 def normalize_sqlite_value(value: object) -> object:
@@ -914,7 +917,7 @@ def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
 
 def list_strings(value: object) -> list[str]:
     if isinstance(value, list):
-        return [text for item in value if item and (text := plist_text(item))]
+        return [text for item in value if (text := plist_text(item)) or isinstance(item, str)]
     return [text] if (text := plist_text(value)) else []
 
 

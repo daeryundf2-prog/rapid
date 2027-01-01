@@ -657,7 +657,7 @@ rules:
   rationale_ko: '활성 테이블이 아닌 WAL/빈 페이지/저널에서만 복구됐거나 삭제 표식이 있는 메시지: 삭제 은닉 정황.'
   false_positive_ko: 앱 자체 정리(자동 삭제).
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: messenger.disappearing_on

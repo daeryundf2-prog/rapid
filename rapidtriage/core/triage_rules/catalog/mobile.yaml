@@ -227,7 +227,7 @@ rules:
   rationale_ko: '활성 DB가 아닌 빈 페이지·저널에만 있거나 삭제 표식이 있는 통화·문자: 삭제 정황.'
   false_positive_ko: 자동 정리.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: mobile.call_to_unsaved_number

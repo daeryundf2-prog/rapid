@@ -92,7 +92,7 @@ def build_keyword_match_plan(
             except re.error:
                 entry["regex"] = None
         elif mode == "fuzzy":
-            entry["max_distance"] = max(0, min(int(options.get("fuzzy_distance") or 1), 2))
+            entry["max_distance"] = max(0, min(int(options.get("fuzzy_distance", 1)), 2))
             entry["stems"] = keyword_stems(keyword) if is_simple_word(keyword) else None
         else:
             entry["stems"] = keyword_stems(keyword) if is_simple_word(keyword) else None
@@ -142,7 +142,7 @@ def match_keywords(
             if fuzzy_keyword_matches(
                 text,
                 keyword,
-                max_distance=int(entry.get("max_distance") or 1),
+                max_distance=int(entry.get("max_distance", 1)),
                 stems=entry.get("stems"),
             ):
                 matched.append(keyword)
@@ -210,7 +210,7 @@ def build_search_match_metadata(
         "ready_for_court_report": False,
     }
     if mode == "fuzzy":
-        metadata["fuzzy_distance"] = max(0, min(int(options.get("fuzzy_distance") or 1), 2))
+        metadata["fuzzy_distance"] = max(0, min(int(options.get("fuzzy_distance", 1)), 2))
         metadata["matched_by"] = "fuzzy-or-stem"
     if proximity_window and len(keywords) >= 2:
         proximity = proximity_summary(text, keywords, window=proximity_window)

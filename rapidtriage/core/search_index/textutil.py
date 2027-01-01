@@ -30,7 +30,8 @@ def path_key(value: str) -> str:
     return fold(value).replace("\\", "/")
 
 
-_LONG_PREFIX_RE = re.compile(r"^(?://[?.]/|/\?\?/)")
+WINDOWS_PREFIXES = ("//?/", "/??/", "//./")
+_LONG_PREFIX_RE = re.compile("^(?:" + "|".join(map(re.escape, WINDOWS_PREFIXES)) + ")")
 _DEVICE_PREFIX_RE = re.compile(r"^/(?:device/harddiskvolume\d+|volume\{[^}/]*\})(?=/|$)")
 _DRIVE_RE = re.compile(r"^/?[a-z]:(?=/|$)")
 

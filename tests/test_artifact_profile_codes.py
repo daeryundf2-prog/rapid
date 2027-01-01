@@ -88,6 +88,14 @@ class LabelCodeTests(unittest.TestCase):
 
         self.assert_lossless(rows(70, core_accuracy_gates=gates, review_profile=lambda n: {"same": {"x": 1}, **({"extra": n} if n % 2 else {})}))
 
+    def test_unknown_codes_keep_the_number_instead_of_borrowing_a_label(self) -> None:
+        profiles = {"t": {"codes": {"service": ["ServiceA", "ServiceB"]}}}
+        for code in (-1, 2):
+            with self.subTest(code=code):
+                stored = [{"profile_ref": "t", "details": {"service": value}} for value in (0, code, 1)]
+                services = [expand_profile(row, profiles)["details"]["service"] for row in stored]
+                self.assertEqual(services, ["ServiceA", {"raw_code": code, "decode_error": "out-of-range"}, "ServiceB"])
+
 
 if __name__ == "__main__":
     unittest.main()

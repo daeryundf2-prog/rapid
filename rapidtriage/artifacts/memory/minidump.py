@@ -84,11 +84,13 @@ def parse_minidump(path: Path) -> dict[str, object] | None:
                 return parse_minidump_bytes(data)
     except (OSError, ValueError):
         return None
-    except struct.error:
-        return {"status": "minidump-header-truncated"}
 
 
 def parse_minidump_bytes(data: bytes | mmap.mmap) -> dict[str, object]:
+    """The header, stream directory and known streams of an MDMP of at least 32 bytes.
+
+    A stream that lies past the end of ``data`` is named in ``unreadable_streams``; the rest is kept. A stream read in
+    part is named there too, with ``available_bytes`` (or ``read_count``/``stated_count`` of a module list)."""
     _signature, version, stream_count, directory_rva, _checksum, time_date_stamp, flags = struct.unpack_from(
         "<4sIIIIIQ", data, 0
     )
@@ -115,19 +117,38 @@ def parse_minidump_bytes(data: bytes | mmap.mmap) -> dict[str, object]:
         "stream_count": stream_count,
         "streams": directory,
     }
-    if 7 in streams:
-        result["system_info"] = parse_minidump_system_info(data, streams[7][1])
-    if 15 in streams:
-        result["misc_info"] = parse_minidump_misc_info(data, *streams[15])
-    if 6 in streams:
-        result["exception"] = parse_minidump_exception(data, streams[6][1])
-    if 4 in streams:
-        modules = parse_minidump_modules(data, streams[4][1])
-        result["modules"] = modules
-        result["module_count"] = len(modules)
+    unreadable: list[dict[str, object]] = []
+    # WHY: evidence coverage: in a truncated copy a stream can point past the end of the file; the header and the
+    # streams that are present stay readable, so only that stream is lost and it is named.
+    for stream_type, key, parse in (
+        (7, "system_info", lambda size, rva: parse_minidump_system_info(data, rva)),
+        (15, "misc_info", lambda size, rva: parse_minidump_misc_info(data, size, rva)),
+        (6, "exception", lambda size, rva: parse_minidump_exception(data, rva)),
+        (4, "modules", lambda size, rva: parse_minidump_modules(data, rva)),
+    ):
+        if stream_type not in streams:
+            continue
+        size, rva = streams[stream_type]
+        entry: dict[str, object] = {"type": stream_type, "name": MINIDUMP_STREAM_NAMES[stream_type], "rva": rva, "size": size}
+        try:
+            result[key] = parse(size, rva)
+        except struct.error:
+            unreadable.append(entry)
+            continue
+        stated_count = struct.unpack_from("<I", data, rva)[0] if key == "modules" else 0
+        if key == "modules" and stated_count > len(result[key]):
+            # WHY: evidence coverage: a module list cut by the end of the file keeps the modules read; the others
+            # are not absent from the process, so how many were read of how many is stated.
+            unreadable.append({**entry, "read_count": len(result[key]), "stated_count": stated_count})
+        elif rva + size > len(data):
+            unreadable.append({**entry, "available_bytes": max(0, len(data) - rva)})
+    if "modules" in result:
+        result["module_count"] = len(result["modules"])
         result["module_timestamp_note"] = (
             "모듈 TimeDateStamp는 PE 링크 시각이며, Windows 10 이후 재현 가능 빌드에서는 해시 값이라 실제 시각이 아닐 수 있습니다."
         )
+    if unreadable:
+        result["unreadable_streams"] = unreadable
     return result
 
 
@@ -149,7 +170,8 @@ def parse_minidump_system_info(data: bytes | mmap.mmap, rva: int) -> dict[str, o
 
 def parse_minidump_misc_info(data: bytes | mmap.mmap, size: int, rva: int) -> dict[str, object]:
     if size < 24 or rva + 24 > len(data):
-        return {}
+        # WHY: the process ID and creation timestamp are lost; raised so that the stream is named as unreadable.
+        raise struct.error(f"MiscInfo stream of {size} bytes at {rva} is not in the {len(data)}-byte dump")
     _size, flags, pid, create_time, user_time, kernel_time = struct.unpack_from("<IIIIII", data, rva)
     info: dict[str, object] = {"flags": f"0x{flags:x}"}
     if flags & 0x1:

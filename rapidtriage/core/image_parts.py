@@ -50,13 +50,19 @@ class ImageParts:
 
     ``fault`` names (Korean) the files that are missing or not whole; empty for a set without a gap.
     ``short`` says that files are read although their content can be wrong: the image states more bytes than they have, or
-    records something at another place. ``doubt`` is a note on a set that can be whole."""
+    records something at another place. ``doubt`` is a note on a set that can be whole. ``trailing`` files lie behind the end
+    that the image itself states; they belong to another image and are not read."""
 
     found: tuple[Path, ...]
     readable: tuple[Path, ...]
     fault: str = ""
     short: str = ""
     doubt: str = ""
+    trailing: int = 0
+
+    @property
+    def acquisition(self) -> tuple[Path, ...]:
+        return self.found[:len(self.found) - self.trailing]
 
     @property
     def problem(self) -> str:
@@ -115,11 +121,22 @@ def raw_image_parts(found: Sequence[Path]) -> ImageParts:
     # WHY: acquisition tools number the first part 0 or 1; behind any other number the start of the evidence is missing.
     first = min(numbers[0], 1)
     absent, count = _missing(numbers, first)
-    if not count:
+    repeated = {number for number, times in Counter(numbers).items() if times > 1}
+    before: list[Path] = []
+    for expected, path in enumerate(found, first):
+        if expected in repeated or _number(path) != expected:
+            break
+        before.append(path)
+    if len(before) == len(found):
         return ImageParts(found, found, **_note_on_whole_numbers(found)) if len(found) > 1 else ImageParts(found, found)
     width = len(found[0].suffix) - 1
-    fault = f"이미지 조각이 없습니다: {_listed((f'{found[0].stem}.{number:0{width}d}' for number in absent), count)}."
-    before = [path for index, path in enumerate(found) if numbers[index] == first + index]
+    fault = ""
+    if count > 0:
+        fault = f"이미지 조각이 없습니다: {_listed((f'{found[0].stem}.{number:0{width}d}' for number in absent), count)}. "
+    if repeated:
+        fault += "같은 번호의 조각이 여러 개입니다. "
+    omitted = found[len(before):]
+    fault += f"읽지 않은 조각: {_listed((path.name for path in omitted), len(omitted))}."
     if len({path.stat().st_size for path in before}) > 1:
         fault += " 그 앞 조각들의 크기도 서로 달라, 잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다."
     return ImageParts(found, tuple(before), fault)
@@ -268,7 +285,8 @@ def _ewf_header_number(path: Path) -> int:
 def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -> ImageParts:
     """The segment files of an E01 or Ex01 image. ``max_sections`` is for the whole set.
 
-    WHY: evidence: only behind a missing number are files not read. The chunk tables of version 1 have no chunk number, so libewf puts those
+    WHY: evidence: files are not read only behind a missing number, or behind the last file of an image
+    that has all its data. The chunk tables of version 1 have no chunk number, so libewf puts those
     behind a lost one too early; but which file lost one cannot always be told, so that is said beside the results."""
     found = tuple(found)
     if max_sections is not None:
@@ -319,13 +337,22 @@ def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -
             warnings.append(f"{text} 모든 조각을 이어 읽었습니다. 그 조각부터 뒤에 있던 파일은 결과에 없거나 내용이 틀릴 수 있습니다. {_COMPARE}")
     elif total and counted and not whole and last is not None and not count:
         notes.append(f"이미지 조각의 표에 적힌 자료의 수가 이미지에 적힌 수와 다릅니다. {_CUT_COULD_BE}")
-    if last is not None and last < len(found) - 1 and not count:
+    trailing = 0
+    if last is not None and last < len(found) - 1:
         behind = [path.name for path in found[last + 1 :]]
         text = f"{found[last].name}에 이미지의 마지막 조각이라고 적혀 있는데 조각이 더 있습니다: {_listed(iter(behind), len(behind))}."
-        warnings.append(f"{text} {_OTHER_IMAGE}")
+        if whole or not (total and counted):
+            # WHY: evidence: the image has all its data up to its stated end, so a file behind it is of another acquisition. Where the
+            # tables hold less than the image states, that file can be the rest of this one, and it is read.
+            trailing, in_place = len(behind), last + 1
+            warnings.append(f"{text} 다른 이미지의 조각으로 보아 읽지 않았습니다. {_COMPARE}")
+            if whole:
+                reasons.clear()
+        elif not count:
+            warnings.append(f"{text} {_OTHER_IMAGE}")
     elif segments and not count and segments[-1].end == "next":
         reasons.append(f"이미지 조각이 없습니다: {_ewf_name(found[-1], numbers[-1] + 1)}부터.")
-    return ImageParts(found, found[:in_place], " ".join(reasons), " ".join(warnings), " ".join(notes))
+    return ImageParts(found, found[:in_place], " ".join(reasons), " ".join(warnings), " ".join(notes), trailing)
 
 
 def _ewf_name(sibling: Path, number: int) -> str:

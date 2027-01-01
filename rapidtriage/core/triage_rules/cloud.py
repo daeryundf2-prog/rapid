@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterator, Mapping
 
 from ..evidence_json import decimal_number
@@ -319,26 +319,26 @@ class BulkUpload(Rule):
         min_bytes = float(self.param("min_bytes", 500_000_000))
         for (client, account), raw in self.items.items():
             items = sorted(raw, key=lambda item: (item[0], item[1]))
-            # Sliding window over rows; per item: (rows in window, the size counted for it).
-            in_window: dict[str, list[float]] = {}
+            # WHY: Only the largest artifact sizes contribute to the sum.
+            in_window: dict[str, deque[int]] = defaultdict(deque)
             left, total, structured, flagged_upto = 0, 0.0, 0, -1
             for right, (moment, _ref, size, item, log_only) in enumerate(items):
-                entry = in_window.get(item)
-                if entry is None:
-                    in_window[item] = [1, size]
-                    total += size
-                else:
-                    entry[0] += 1
-                    if size > entry[1]:  # one size per item: the largest restatement
-                        total += size - entry[1]
-                        entry[1] = size
+                sizes = in_window[item]
+                previous = items[sizes[0]][2] if sizes else 0
+                while sizes and items[sizes[-1]][2] <= size:
+                    sizes.pop()
+                sizes.append(right)
+                total += items[sizes[0]][2] - previous
                 structured += 0 if log_only else 1
                 while moment - items[left][0] > window:
                     gone = in_window[items[left][3]]
-                    gone[0] -= 1
-                    if gone[0] == 0:
-                        total -= gone[1]
-                        del in_window[items[left][3]]
+                    if gone[0] == left:
+                        gone.popleft()
+                        total -= items[left][2]
+                        if gone:
+                            total += items[gone[0]][2]
+                        else:
+                            del in_window[items[left][3]]
                     structured -= 0 if items[left][4] else 1
                     left += 1
                 count = len(in_window)

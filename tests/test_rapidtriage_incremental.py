@@ -11,6 +11,7 @@ from rapidtriage.cli import main
 from rapidtriage.core.artifact_profiles import iter_payload_records
 from rapidtriage.core.files.recorded_times import FILE_TIME_PARSER_VERSION
 from rapidtriage.core.run.parser_versions import parser_versions
+from rapidtriage.core.run.stage_reuse import STAGE_REVISIONS
 from tests.test_d14_artefacts import build_wal_only_history
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
@@ -28,7 +29,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
         common = {"mode": "fraud", "input_kind": "windows", "rule_set": None, "file_times": FILE_TIME_PARSER_VERSION}
         # WHY: Holding evidence and user options fixed isolates cache invalidation to the DOCX search revision.
         docs = {**common, "max_file_count": 1, "memory_residue": False}
-        files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2}
+        files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2, "revision": STAGE_REVISIONS["files"]}
         manifest = {**common, "artifact_kinds": [kind], "collector_options": {}, "parser_versions": parser_versions()}
         derived = {**files, "manifest": manifest}
         prior_options = {

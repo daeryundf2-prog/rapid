@@ -67,7 +67,7 @@ def _write_verified_member(
     try:
         with open_approved(path) as source:
             # WHY: preserve the exported file's ZIP metadata as ZipFile.write did.
-            info = zipfile.ZipInfo.from_file(path, member_name)
+            info = zipfile.ZipInfo.from_file(path, member_name, strict_timestamps=False)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.file_size = size
             if member_name != name:

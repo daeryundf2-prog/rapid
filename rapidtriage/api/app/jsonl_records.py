@@ -37,7 +37,8 @@ def parse_record_line(line: bytes, *, path: Path | str, line_number: int) -> dic
     try:
         row = json.loads(line)
     except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError
-        LOGGER.warning("skipping invalid JSONL record on line %d of %s: %s", line_number, path, exc)
+        # WHY: a log handler that keeps the record would keep the traceback, and with it the evidence rows file open.
+        LOGGER.warning("skipping invalid JSONL record on line %d of %s: %s", line_number, path, str(exc))
         return None
     return row if isinstance(row, dict) else None
 

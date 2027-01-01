@@ -117,16 +117,17 @@ def ocr_sidecar_candidates(path: Path) -> list[Path]:
 def load_ocr_metadata(path: Path, sidecar: Path) -> dict[str, object]:
     candidates = [
         sidecar.with_suffix(sidecar.suffix + ".json"),
-        path.with_name(f"{path.name}.ocr.json"),
-        path.with_name(f"{path.stem}.ocr.json"),
+        *(path.with_name(path.name + suffix) for suffix in OCR_METADATA_SUFFIXES),
     ]
-    candidates.extend(path.with_suffix(suffix) for suffix in OCR_METADATA_SUFFIXES)
+    shared = [path.with_suffix(suffix) for suffix in OCR_METADATA_SUFFIXES]
+    if any(candidate.is_file() for candidate in shared) and not stem_shared_with_sibling(path):
+        candidates.extend(shared)
     for candidate in candidates:
         if not candidate.is_file():
             continue
         try:
-            payload = json.loads(candidate.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            payload = json.loads(candidate.read_bytes())
+        except (OSError, ValueError, RecursionError):
             continue
         if isinstance(payload, dict):
             return {

@@ -91,6 +91,21 @@ class MailAttachmentParityTests(unittest.TestCase):
         self.assertFalse(attachment_inline({"content_type": "application/pdf", "content_disposition": "inline"}))
         self.assertTrue(attachment_inline({"content_type": "image/png", "content_disposition": "inline"}))
 
+    def test_numbered_preview_includes_every_decoded_attachment(self) -> None:
+        from rapidtriage.api.app.email.preview import build_email_preview
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mail.mbox"
+            for count in (0, 1, 2, 5, 19, 20, 21, 50):
+                names = [f"a{i}.pdf" for i in range(1, count + 1)]
+                parts = [(PDF % b"attachment").replace(b"c.pdf", name.encode()) for name in names]
+                path.write_bytes(b"From a\n" + HEAD + multipart(b"mixed", b"M", TEXT, *parts))
+                preview = build_email_preview(path, ".mbox")["email"]
+                message = preview["messages"][0]
+                with self.subTest(count=count):
+                    self.assertEqual(message["attachment_count"], count)
+                    self.assertEqual([(a["index"], a["filename"]) for a in message["attachments"]], list(enumerate(names, 1)))
+
 
 if __name__ == "__main__":
     unittest.main()

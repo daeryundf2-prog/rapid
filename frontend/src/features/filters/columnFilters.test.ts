@@ -17,6 +17,7 @@ import {
   EMPTY_FILTERS,
   type FilterState,
   partitionFilters,
+  rowExtension,
 } from "./filterModel";
 
 const f = (columns: ColumnFilter[], over: Partial<FilterState> = {}): FilterState => ({
@@ -50,6 +51,15 @@ const rows = [
 ];
 
 describe("column filter predicates (plan analysis-workbench-p1 U-P1-4)", () => {
+  it("folds equivalent extension spellings without changing the source path", () => {
+    const path = `C:/자료.${"한글".normalize("NFD")}`;
+    const item = row(0, 1, "", path);
+    expect(rowExtension(item)).toBe("한글");
+    item.fields.extension = ".한글".normalize("NFD");
+    expect(rowExtension(item)).toBe("한글");
+    expect(item.sourcePath).toBe(path);
+  });
+
   it("infers the input kind: timestamp → time, right-aligned → number, else text", () => {
     expect(filterKindOf(col.timestamp())).toBe("time");
     expect(filterKindOf(sizeCol)).toBe("number");

@@ -11,7 +11,13 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 
 from ...core.filetime import LOCAL_TIMEZONE_LABELS
-from .row_conditions import RowConditions, event_family, parse_moment, row_is_partial
+from .row_conditions import (
+    RowConditions,
+    event_family,
+    parse_moment,
+    records_day_only,
+    row_is_partial,
+)
 
 HISTOGRAM_VERSION = "timeline-histogram-v1"
 MIN_BUCKETS = 24
@@ -79,10 +85,10 @@ def _input_coverage(payload: Mapping[str, object]) -> dict[str, object]:
 def _plot_bounds(
     conditions: RowConditions | None, start: dt.datetime, end: dt.datetime
 ) -> tuple[dt.datetime, dt.datetime | None]:
-    return (
-        conditions.time_from if conditions and conditions.time_from else start,
-        conditions.time_until if conditions and conditions.time_to else end,
-    )
+    until = conditions.time_until if conditions and conditions.time_to else end
+    if until is not None and conditions and conditions.until_tenth:
+        until += dt.timedelta(microseconds=1)
+    return conditions.time_from if conditions and conditions.time_from else start, until
 
 
 def _time_exclusion(
@@ -184,7 +190,8 @@ def build_timeline_histogram(
 
     ``grid_scope`` classifies zone-undetermined wall clocks apart from the buckets, even
     when the grid has no row conditions. Unscoped calls keep the legacy UTC interpretation.
-    ``instants_only`` also excludes these wall clocks and supplies ``zone_undetermined_events``.
+    ``instants_only`` also excludes these wall clocks and supplies ``zone_undetermined_events``; a recorded
+    day without a time of day is no instant either and is counted in ``date_only_events``.
     ``time_undecided_rows`` counts the events only their unknown zone keeps out of ``from``/``to`` (``row_conditions``).
 
     ``group="kind"`` keys ``sources`` / ``by_source`` by artifact family (:func:`event_family`)
@@ -202,6 +209,7 @@ def build_timeline_histogram(
     matched = 0
     unparsed = 0
     unconfirmed = 0
+    date_only = 0
     undecided = 0
     partial = 0
     out_of_range = 0
@@ -226,6 +234,9 @@ def build_timeline_histogram(
             continue
         if exclusion == "unconfirmed":
             unconfirmed += 1
+            continue
+        if instants_only and records_day_only(event, "timeline"):
+            date_only += 1
             continue
         if exclusion == "out_of_range":
             out_of_range += 1
@@ -254,7 +265,7 @@ def build_timeline_histogram(
         "out_of_range_count": out_of_range,
         "out_of_range_min": oor_min.isoformat() if oor_min else None,
         "out_of_range_max": oor_max.isoformat() if oor_max else None,
-        **({"zone_undetermined_events": unconfirmed} if instants_only else {}),
+        **({"zone_undetermined_events": unconfirmed, "date_only_events": date_only} if instants_only else {}),
         **({"time_undecided_rows": undecided} if undecided else {}),
     }
 

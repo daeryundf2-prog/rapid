@@ -560,6 +560,20 @@ class ExplorersApiTests(unittest.TestCase):
             self.assertTrue(groups["index"]["truncated"])
             self.assertEqual(groups["index"]["indexed"], 2)
 
+    def test_registry_siblings_with_trailing_space_keep_their_own_values(self) -> None:
+        root = Key("ROOT")
+        for n, label in enumerate(("Lab", "Lab ")):
+            root.path(label).value("Marker", REG_DWORD, n.to_bytes(4, "little"))
+        data = HiveWriter().build(root)
+        self.hive_path.write_bytes(data)
+        rows = key_tree_rows(data, str(self.hive_path), r"HKLM\SYSTEM")
+        (self.run_dir / "registry.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        hive_id = self.hive()["id"]
+        for n, label in enumerate(("Lab", "Lab ")):
+            path = "HKLM\\SYSTEM\\" + label
+            result = self.get("/registry-values", hive=hive_id, key=path)
+            self.assertEqual((result["key"]["key_path"], result["values"][0]["decoded"]), (path, n))
+
 
 if __name__ == "__main__":
     unittest.main()

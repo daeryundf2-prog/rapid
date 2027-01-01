@@ -130,6 +130,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("last_run_times[*]", "run"),
         *(F(f"run_time_{index}", f"run-{index}") for index in range(1, 9)),
         F("volume_created_at", "volume-created"),
+        F("volumes[].volume_created_at", "volume-created"),
     ),
     "prefetch-invalid-content": (),
     # link_date/compile_time (PE TimeDateStamp) are build stamps (often

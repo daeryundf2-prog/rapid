@@ -9,7 +9,9 @@ from pathlib import Path
 from ..client_waiting import ClientGone
 from ..doc_text.decoding import decode_text_bytes
 from ..docs import build_preview, extract_text
+from ..docs.document_search import build_masked_preview
 from ..docs.mail_text import document_hit
+from ..docs.redaction import MASKED_IMAGE_SNIPPET
 from ..files import CATEGORY_RULES
 from ..image_io import imread_unicode_safe
 from ..search_budget import SourceScan
@@ -97,6 +99,8 @@ def search_docs(
             break
         path = Path(str(candidate.get("path", "")))
         if str(path) in skipped_paths:
+            if scan is not None:
+                scan.unread_documents += 1
             continue
         kind = str(candidate.get("kind", ""))
         try:
@@ -171,9 +175,24 @@ def search_files(
     scan: SourceScan | None = None,
 ) -> list[dict[str, object]]:
     matches = []
-    plan = build_keyword_match_plan(keywords, search_options=search_options)
     bound = _match_limit(limit)
-    for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates", scan=scan)):
+    for member in ("candidates", "inventory"):
+        for match in iter_file_matches(outputs, member, keywords, search_options=search_options, scan=scan):
+            if bound.add(matches, match):
+                return matches
+    return matches
+
+
+def iter_file_matches(
+    outputs: Mapping[str, object],
+    member: str,
+    keywords: Sequence[str],
+    *,
+    search_options: Mapping[str, object] | None,
+    scan: SourceScan | None,
+) -> Iterable[dict[str, object]]:
+    plan = build_keyword_match_plan(keywords, search_options=search_options)
+    for index, candidate in enumerate(iter_output_array(outputs, "files", member, scan=scan)):
         if not isinstance(candidate, Mapping):
             continue
         if scan is not None and not scan.tick():
@@ -183,23 +202,17 @@ def search_files(
         if not matched:
             continue
         path = str(candidate.get("path", ""))
-        reached = bound.add(
-            matches,
-            {
-                "source": "files",
-                "kind": ",".join(str(item) for item in candidate.get("categories", [])),
-                "path": path,
-                "title": str(candidate.get("name") or Path(path).name),
-                "matched_keywords": matched,
-                "preview": path,
-                "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
-                "pointer": f"/candidates/{index}",
-                "metadata": dict(candidate),
-            },
-        )
-        if reached:
-            break
-    return matches
+        yield {
+            "source": "files",
+            "kind": ",".join(str(item) for item in candidate.get("categories") or []),
+            "path": path,
+            "title": str(candidate.get("name") or Path(path).name),
+            "matched_keywords": matched,
+            "preview": path,
+            "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
+            "pointer": f"/{member}/{index}",
+            "metadata": dict(candidate),
+        }
 
 
 def search_artifacts(
@@ -440,7 +453,7 @@ def _match_ocr_sidecars(
                     "path": str(path),
                     "title": f"{path.name} OCR sidecar",
                     "matched_keywords": matched,
-                    "preview": build_preview(text, matched[0]),
+                    "preview": build_masked_preview(text, matched[0], hidden=MASKED_IMAGE_SNIPPET),
                     "search_match": build_search_match_metadata(text, keywords, search_options=search_options),
                     "pointer": f"/candidates/{index}",
                     "metadata": {
@@ -528,7 +541,7 @@ def search_ocr(
                 "path": str(path),
                 "title": path.name,
                 "matched_keywords": matched,
-                "preview": build_preview(text, matched[0]),
+                "preview": build_masked_preview(text, matched[0], hidden=MASKED_IMAGE_SNIPPET),
                 "search_match": build_search_match_metadata(text, keywords, search_options=search_options),
                 "pointer": f"/candidates/{index}",
                 "metadata": dict(candidate),

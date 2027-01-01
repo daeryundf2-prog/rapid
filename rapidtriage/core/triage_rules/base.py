@@ -184,7 +184,7 @@ class RowView:
 
     def is_duplicate(self) -> bool:
         """A second row of a counted event: a recovered EVTX copy of a live record, or the row a built-in
-        detection rule adds beside its event (counted once by aggregate rules)."""
+        detection rule adds beside its event. The rule pass skips it: the event is judged once, on its own row."""
         return as_bool(self.details.get("duplicate_of_live_record")) is True or (
             self.type == "eventlog-detection" and self.details.get("parser") == BUILTIN_DETECTION_PARSER
         )
@@ -516,7 +516,7 @@ def evidence(**values: object) -> dict[str, object]:
 
 # --- network / mail helpers --------------------------------------------------------------
 
-_IP_PORT = re.compile(r"^\[?([0-9a-fA-F:.]+?)\]?(?::(\d+))?$")
+_IP_PORT = re.compile(r"(?:\[([0-9a-fA-F:.%\w]+)\](?::\d+)?|((?:::ffff:)?[0-9.]+):\d*)", re.IGNORECASE)
 
 
 def clean_ip(value: object) -> str:
@@ -524,15 +524,14 @@ def clean_ip(value: object) -> str:
     text = str(value or "").strip()
     if not text or text == "-":
         return ""
-    if text.count(":") == 1 and "." in text:
-        text = text.split(":", 1)[0]
-    match = _IP_PORT.match(text)
-    candidate = match.group(1) if match else text
     try:
-        address = ipaddress.ip_address(candidate)
+        address = ipaddress.ip_address(text)
     except ValueError:
+        match = _IP_PORT.fullmatch(text)
+        if not match:
+            return ""
         try:
-            address = ipaddress.ip_address(text)
+            address = ipaddress.ip_address(match.group(1) or match.group(2))
         except ValueError:
             return ""
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:

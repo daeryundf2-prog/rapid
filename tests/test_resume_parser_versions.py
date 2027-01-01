@@ -101,6 +101,63 @@ class ParserVersionReuseTests(unittest.TestCase):
                     {*(f"artifacts-{kind}" for kind in collectors), "manifest", "timeline", "indicators"},
                 )
 
+    def test_rows_of_the_readers_before_0_2_4_are_collected_again(self) -> None:
+        """Runs of these versions ended as complete although the readers left values out or read them wrong."""
+        kinds = list(artifact_collectors())
+        current = bindings(kinds)
+        for constant, older, kind in (
+            ("artifacts.android.constants.PARSER_VERSION", "android-apk-v4", "android-apk"),
+            ("artifacts.cloud.constants.PARSER_VERSION", "cloud-export-v6", "cloud-export"),
+            ("artifacts.cloud_sync.constants.PARSER_VERSION", "cloud-sync-clients-v3", "cloud-sync"),
+            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v5", "email"),
+            ("artifacts.email_clients.constants.PARSER_VERSION", "email-clients-v5", "email-clients"),
+            ("artifacts.email_pst.constants.NATIVE_PARSER_VERSION", "email-pst-native-v1", "email"),
+            ("artifacts.email_pst.constants.MSG_PARSER_VERSION", "email-msg-native-v1", "email"),
+            ("artifacts.generic.constants.PARSER_VERSION", "generic-documents-v7", "generic-documents"),
+            ("artifacts.kakaotalk_messages.PARSER_VERSION", "kakaotalk-windows-messages-v1", "kakaotalk-windows"),
+            ("artifacts.linux.PARSER_VERSION", "linux-system-v2", "linux-system"),
+            ("artifacts.macos.PARSER_VERSION", "macos-system-v5", "macos-system"),
+            ("artifacts.media.constants.PARSER_VERSION", "media-image-v6", "media-image"),
+            ("artifacts.memory.constants.PARSER_VERSION", "memory-volatility-v4", "memory-volatility"),
+            ("artifacts.mobile.adb_backup.PARSER_VERSION", "android-adb-backup-v1", "mobile-export"),
+            ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v7", "mobile-export"),
+            ("core.egg_archive.PARSER_VERSION", "egg-alz-listing-v1", "generic-documents"),
+            ("core.iso9660.PARSER_VERSION", "iso9660-listing-v1", "generic-documents"),
+        ):
+            with self.subTest(constant=constant), mock.patch(f"rapidtriage.{constant}", older):
+                self.assertNotEqual(bindings(kinds)[f"artifacts-{kind}"], current[f"artifacts-{kind}"])
+        for module, older, kind in (("journald", "journald-v2", "linux-journald"), ("unified_log", "unified-log-v1", "macos-unified-log")):
+            with self.subTest(module=module):
+                self.assertNotIn(older, parser_versions()[kind][f"rapidtriage.artifacts.{module}:parser_version"].split())
+        with mock.patch("rapidtriage.core.run.stage_reuse.OFFICE_SEARCH_TEXT_VERSION", "shared-values-and-revision-fields-v2"):
+            self.assertNotEqual(bindings(kinds)["docs"], current["docs"])
+
+    def test_resume_reads_a_linux_log_of_an_older_reader_again(self) -> None:
+        skip = [kind for kind in RUN_PROFILES["recovery"].artifacts_kinds if kind != "linux-system"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = Path(tmp) / "source", Path(tmp) / "out"
+            log = root / "var/log/auth.log"
+            log.parent.mkdir(parents=True)
+            log.write_text("May  1 10:00:00 web sudo: kim : TTY=pts/0 ; PWD=/tmp/x ; COMMAND=y ; USER=root ; COMMAND=/usr/bin/id\n", encoding="utf-8")
+
+            def run(resume: bool) -> tuple[list[tuple[str, str]], bool]:
+                result = run_triage_mode(root, mode="recovery", output_dir=output, resume=resume, case_db=False, skip_tasks=skip)
+                path = Path(result["outputs"]["artifacts_linux-system"])
+                rows = iter_payload_records(json.loads(path.read_text(encoding="utf-8")), payload_path=path)
+                found = [(row["details"]["cwd"], row["details"]["command"]) for row in rows if row["artifact_type"] == "linux-auth-log-event"]
+                return found, "artifacts-linux-system" in result["safety"]["reused_outputs"]
+
+            with mock.patch("rapidtriage.artifacts.linux.PARSER_VERSION", "linux-system-v2"):
+                run(resume=False)
+            # WHY: provenance: the row as the older reader wrote it, with the folder name taken for the command.
+            records = output / "artifacts/rapidtriage-artifacts-linux-system.jsonl"
+            text = records.read_text(encoding="utf-8")
+            self.assertIn('"/tmp/x ; COMMAND=y"', text)
+            records.write_text(text.replace('"/tmp/x ; COMMAND=y"', '"/tmp/x"'), encoding="utf-8")
+            corrected = [("/tmp/x ; COMMAND=y", "/usr/bin/id")]
+            self.assertEqual(run(resume=True), (corrected, False))
+            self.assertEqual(run(resume=True), (corrected, True))
+
     def test_corrected_times_are_collected_again(self) -> None:
         kinds = ["generic-documents", "media-image", "windows-filesystem", "browser", "macos-system", "email", "windows-system", "eventlog"]
         current = bindings(kinds)

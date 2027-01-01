@@ -18,6 +18,7 @@ from ..steps import (
     apply_other_build_warnings,
     apply_silent_failure_verdicts,
     apply_skipped_rules_warning,
+    apply_undecided_date_warnings,
     build_silent_failure_step,
     build_step_rows,
 )
@@ -99,6 +100,9 @@ def build_run_summary(
         reused_outputs=reused_outputs,
     )
     apply_skipped_rules_warning(step_rows, rule_set)
+    apply_undecided_date_warnings(
+        step_rows, {**{f"artifacts-{kind}": payload for kind, payload in artifact_payloads.items()}, "timeline": timeline_payload or {}}
+    )
     other_builds = {
         name: [producer]
         for name, payload in (

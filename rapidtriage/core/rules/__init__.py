@@ -18,6 +18,7 @@ from .matching import (
 )
 from .model import Rule, RuleConfigError, RuleSet
 from .summaries import (
+    date_undecided_message,
     rule_set_record,
     skipped_rules_message,
     summarize_payload_annotations,
@@ -37,6 +38,7 @@ __all__ = [
     "annotate_docs_payload",
     "annotate_files_payload",
     "build_context",
+    "date_undecided_message",
     "domain_term_matches",
     "load_rule_set",
     "match_substrings",

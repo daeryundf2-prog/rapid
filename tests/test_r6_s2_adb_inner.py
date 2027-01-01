@@ -237,6 +237,31 @@ class InnerHandoffTests(_Sandbox):
         self.assertTrue((self.output / MOBILE_INNER_DIR_NAME / MOBILE_INNER_INDEX_NAME).is_file())
         self.assertNotIn(SECRET, output.read_text(encoding="utf-8"))
 
+    def test_row_counts_of_a_database_include_its_wal_from_the_same_backup(self) -> None:
+        """The tar holds msgstore.db (checkpointed, empty) before msgstore.db-wal (three committed rows). The member
+        row counts what SQLite reads from both; without a copy beside its WAL it names the WAL it could not count."""
+        source = self.base / "msgstore.db"
+        connection = sqlite3.connect(source)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA wal_autocheckpoint=0")
+        connection.execute("CREATE TABLE messages(_id INTEGER PRIMARY KEY, key_remote_jid TEXT, data TEXT)")
+        connection.commit()
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        connection.executemany("INSERT INTO messages VALUES(?, ?, ?)", [(i, "821011112222@s.whatsapp.net", f"hello {i}") for i in (1, 2, 3)])
+        connection.commit()
+        database, wal = source.read_bytes(), Path(f"{source}-wal").read_bytes()
+        connection.close()
+        name = "apps/com.whatsapp/db/msgstore.db"
+        self.write_ab("phone.ab", ab(tar_bytes([(name, database), (f"{name}-wal", wal)]), compressed=False))
+        for provider in (MobileExportProvider(inner_dir=self.inner), MobileExportProvider()):
+            with self.subTest(inner_dir=provider.inner_dir is not None):
+                member = next(row.details for row in provider.collect(self.evidence) if row.details.get("member_name") == name)
+                inventory = member["sqlite_schema_inventory"]
+                if provider.inner_dir is not None:
+                    self.assertEqual((inventory["total_row_count"], "companion_members_not_counted" in inventory), (3, False))
+                else:
+                    self.assertEqual((inventory["total_row_count"], inventory["companion_members_not_counted"]), (0, [f"{name}-wal"]))
+
 
 class RunStageTests(_Sandbox):
     """The run's artifacts stage copies inner databases under ``<output>/mobile-inner``."""

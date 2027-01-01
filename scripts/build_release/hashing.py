@@ -52,6 +52,8 @@ def verify_sha256s(output_dir: Path) -> int:
         if actual.lower() != expected.lower():
             failures.append(f"Checksum mismatch: {name.strip()}")
 
+    if not checked and not failures:
+        failures.append(f"No artifact is listed in {checksum_path}")
     if failures:
         for failure in failures:
             print(failure, file=sys.stderr)

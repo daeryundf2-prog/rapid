@@ -1,4 +1,4 @@
-"""No check of an E01 set leaves out a file, and no chunk comes from another place without a word."""
+"""No check of an E01 set leaves out a file of the image, and no chunk comes from another place without a word."""
 
 from __future__ import annotations
 
@@ -126,14 +126,15 @@ class SetTests(unittest.TestCase):
                 self.assertEqual((parts.readable, parts.problem, parts.doubt), (tuple(paths), "", ""))
                 self.assertEqual(self.chunks(parts.readable, image), (set(range(len(image) // CHUNK)), set()))
 
-    def test_a_segment_of_another_image_behind_a_whole_set_is_warned_of(self) -> None:
+    def test_a_segment_of_another_image_behind_a_whole_set_is_left_out_and_named(self) -> None:
         segments = ewf_segments(self.media, chunks_per_segment=2)
         other = ewf_segments(bytes(reversed(self.media)), chunks_per_segment=2)
         for number, foreign in enumerate(other, start=1):
             with self.subTest(number=number):
                 paths = self.write([*segments, foreign])
-                self.assertAllReadAndSaid(paths, self.media)
-                parts = ewf_image_parts(paths)
+                parts = ewf_image_parts(discover_e01_segments(paths[0]))
+                self.assertEqual(sorted(parts.readable), paths[:-1])
+                self.assertEqual(self.chunks(parts.readable, self.media), (set(range(CHUNKS)), set()))
                 self.assertIn("같은 번호가 적힌 조각이 있습니다", parts.problem)
                 self.assertIn(paths[-1].name, parts.problem)
 

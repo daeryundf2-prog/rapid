@@ -248,12 +248,15 @@ class TableRow(Values):
         self._table = table
         self._data = data
 
+    def has_value(self, bit: int) -> bool:
+        return bool(self._data[self._table.exists_offset + bit // 8] & 0x80 >> bit % 8)
+
     def find(self, prop: int) -> tuple[int, bytes] | None:
         column = self._table.columns.get(prop)
         if column is None:
             return None
         kind, offset, size, bit = column
-        if not self._data[self._table.exists_offset + bit // 8] & 0x80 >> bit % 8:
+        if not self.has_value(bit):
             return None
         cell = self._data[offset : offset + size]
         if kind in _INLINE_SIZES or kind in (FLOAT64, INT64, FILETIME, 0x06, 0x07):
@@ -290,12 +293,21 @@ class TableContext:
         for key, _value in self._heap.records(self._index):
             yield int.from_bytes(key, "little")
 
-    def rows(self) -> Iterator[tuple[int, TableRow | None]]:
+    def rows(self, *, require_row_id: bool = False) -> Iterator[tuple[int, TableRow | None]]:
         """``(row id, row)`` of every row; ``None`` stands for row data that cannot be read, which is noted."""
         for key, value in self._heap.records(self._index):
             row_id = int.from_bytes(key, "little")
             try:
-                row = TableRow(self, row_id, self._row_data(int.from_bytes(value, "little")))
+                data = self._row_data(int.from_bytes(value, "little"))
+                row = TableRow(self, row_id, data)
+                # WHY: The PST format stores a row ID in the matrix even when its presence bit is damaged.
+                column = self.columns.get(0x67F2)
+                if column is not None:
+                    kind, offset, size, _bit = column
+                    if kind != INT32 or size != 4 or data[offset : offset + size] != key:
+                        raise PstError("행 색인과 데이터의 행 ID가 다름")
+                if require_row_id and (column is None or not row.has_value(column[3])):
+                    raise PstError("폴더 목록의 행 ID를 확인할 수 없음")
             except PstError as exc:
                 self.ndb.problems.note(VALUE_UNREADABLE, f"{self.where} 행 0x{row_id:X}: {exc}")
                 row = None

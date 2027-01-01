@@ -26,7 +26,7 @@ HWPTAG_PARA_TEXT = HWPTAG_BEGIN + 51
 _HWP_CHAR_CONTROLS = frozenset({0, 10, 13, *range(24, 32)})
 
 
-def iter_hwp_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
+def iter_hwp_records(data: bytes, *, warnings: list[str] | None = None) -> Iterator[tuple[int, int, bytes]]:
     """Yield ``(tag_id, level, payload)`` from an HWP record stream."""
     offset = 0
     length = len(data)
@@ -38,12 +38,15 @@ def iter_hwp_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
         size = (header >> 20) & 0xFFF
         if size == 0xFFF:
             if offset + 4 > length:
-                return
+                offset -= 4
+                break
             size = struct.unpack_from("<I", data, offset)[0]
             offset += 4
         payload = data[offset : offset + size]
         offset += size
         yield tag, level, payload
+    if offset != length and warnings is not None:
+        warnings.append("레코드 본문 잘림" if offset > length else "레코드 헤더 잘림")
 
 
 def hwp_para_text(payload: bytes) -> str:
@@ -82,14 +85,14 @@ def hwp_para_text(payload: bytes) -> str:
     return "".join(out)
 
 
-def _hwp_section_text(stream: bytes, compressed: bool) -> str:
+def _hwp_section_text(stream: bytes, compressed: bool, warnings: list[str]) -> str:
     data = stream
     if compressed:
         try:
             data = _inflate(stream, raw=True)
         except zlib.error:
             data = _inflate(stream, raw=False)
-    parts = [hwp_para_text(payload) for tag, _level, payload in iter_hwp_records(data) if tag == HWPTAG_PARA_TEXT]
+    parts = [hwp_para_text(payload) for tag, _level, payload in iter_hwp_records(data, warnings=warnings) if tag == HWPTAG_PARA_TEXT]
     return "".join(parts)
 
 
@@ -116,7 +119,9 @@ def extract_hwp_text(path: Path) -> DocumentText:
     if not password and not distribution:
         for name in sections:
             try:
-                texts.append(_hwp_section_text(ole.read(name), compressed))
+                issues: list[str] = []
+                texts.append(_hwp_section_text(ole.read(name), compressed, issues))
+                warnings.extend(f"{name}: {issue}" for issue in issues)
             except (zlib.error, OleError, struct.error) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
     text = "\n".join(item for item in texts if item)
@@ -128,7 +133,8 @@ def extract_hwp_text(path: Path) -> DocumentText:
     if password or distribution:
         reason = "암호 설정 HWP 문서" if password else "배포용(DRM) HWP 문서: ViewText 암호화"
         return finalize(text, method=method, encrypted=True, empty_reason=reason, warnings=warnings)
-    return finalize(text, method=method, warnings=warnings)
+    result = finalize(text, method=method, warnings=warnings)
+    return replace(result, reason=" · ".join(warnings)) if warnings and result.text else result
 
 
 # --- HWPX ---------------------------------------------------------------------
@@ -194,8 +200,14 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             except ZIP_MEMBER_ERRORS as exc:
                 manifest = b""
                 warnings.append(f"META-INF/manifest.xml: {type(exc).__name__}")
-            if b"encryption-data" in manifest or b"encrypt" in manifest.lower():
-                return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
+            if manifest:
+                try:
+                    entries = safe_xml_fromstring(manifest)
+                except (ET.ParseError, ValueError, LookupError) as exc:
+                    warnings.append(f"META-INF/manifest.xml: {type(exc).__name__}")
+                else:
+                    if any(node.tag.split("}")[-1] == "encryption-data" for node in entries.iter()):
+                        return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
         sections = sorted(
             (name for name in names if re.match(r"(?i)^contents/section\d+\.xml$", name)),
             key=lambda name: int(re.sub(r"\D", "", name) or 0),

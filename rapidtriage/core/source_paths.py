@@ -51,8 +51,8 @@ def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list
     """Return safe source-path candidates for absolute, relative, and Windows-style paths.
 
     "~" is kept as recorded: it is the home of a user of the evidence or a part of a name, never the home of the examiner."""
-    text = str(raw_path or "").strip()
-    if not text:
+    text = str(raw_path or "")
+    if not text.strip():
         return []
 
     given_roots = [Path(root).expanduser() for root in allowed_roots]
@@ -100,7 +100,7 @@ def resolve_source_path_in_roots(raw_path: str, allowed_roots: Iterable[Path]) -
     for candidate in candidate_source_paths(raw_path, roots):
         if any(is_relative_to(candidate, root) for root in roots):
             return candidate
-    text = str(raw_path or "").strip()
+    text = str(raw_path or "")
     return Path(text) if names_remote_or_device(text) else Path(text).resolve()
 
 

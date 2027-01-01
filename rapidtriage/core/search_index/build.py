@@ -156,7 +156,7 @@ def _index_documents(
         ctx.rows_not_read("docs", 1)
         return
     sources[str(docs_path)] = source_signature(docs_path)
-    with closing(DocumentBodies(case_db)) as bodies:
+    with closing(DocumentBodies(case_db, summary)) as bodies:
         locate = evidence_locator(summary)
         for index, row in enumerate(iter_array_items(docs_path, "candidates")):
             if index % CANCEL_EVERY_ROWS == 0:

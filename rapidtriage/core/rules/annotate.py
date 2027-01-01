@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 
 from ..artifact_store import evidence_details
+from ..filetime import is_undetermined_time
 from .matching import _RuleEvaluator, build_context
 from .model import RecordContext, RuleSet
 from .summaries import apply_annotation_summary
@@ -86,7 +87,7 @@ class _StreamingAnnotator:
             ],
             "ioc_hit_count": int(sum(self._hit_counts.values())),
         }
-        apply_annotation_summary(payload, summary, self.rule_set)
+        apply_annotation_summary(payload, {**summary, "date_undecided": self._evaluator.date_undecided}, self.rule_set)
 
 
 class StreamingArtifactAnnotator(_StreamingAnnotator):
@@ -149,13 +150,16 @@ def context_from_doc_result(
 def context_from_artifact(artifact: Mapping[str, object]) -> RecordContext:
     path = str(artifact.get("path", ""))
     details = evidence_details(artifact)
-    strings = [path, str(artifact.get("provider", "")), str(artifact.get("artifact_type", ""))]
+    artifact_type = str(artifact.get("artifact_type", ""))
+    strings = [path, str(artifact.get("provider", "")), artifact_type]
     strings.extend(iter_scalar_strings(details))
+    timestamp, zone_unknown = find_primary_timestamp(details, artifact_type)
     return build_context(
         path=path,
         extension=Path(path).suffix,
-        artifact_type=str(artifact.get("artifact_type", "")),
-        timestamp=find_primary_timestamp(details),
+        artifact_type=artifact_type,
+        timestamp=timestamp,
+        timestamp_zone_unknown=zone_unknown,
         text_values=strings,
         hash_path=path,
     )
@@ -166,11 +170,16 @@ def context_from_timeline_event(event: Mapping[str, object]) -> RecordContext:
     details = event.get("details", {})
     strings = [path, str(event.get("summary", "")), str(event.get("event_type", "")), str(event.get("source", ""))]
     strings.extend(iter_scalar_strings(details))
+    timestamp = string_or_none(event.get("timestamp"))
+    zone_unknown = is_undetermined_time(timestamp, str(event.get("timezone") or "local-unknown"))
+    if timestamp and isinstance(details, Mapping) and details.get("time_precision") == "date":
+        timestamp = timestamp[:10]
     return build_context(
         path=path,
         extension=Path(path).suffix,
         artifact_type=str(details.get("artifact_type", "")) if isinstance(details, dict) else "",
-        timestamp=string_or_none(event.get("timestamp")),
+        timestamp=timestamp,
+        timestamp_zone_unknown=zone_unknown,
         text_values=strings,
         hash_path=path,
     )
