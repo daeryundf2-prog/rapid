@@ -21,6 +21,7 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
+from ..case_db.run_attribution import attributed_evidence_source_id
 from ..docs import (
     MAX_EXTRACT_TEXT_BYTES,
     OFFICE_SEARCH_TEXT_KINDS,
@@ -193,20 +194,25 @@ def unfiled_document_key(position: int, name: str) -> str:
 class DocumentBodies:
     """The text of each document in the run case DB, read when it is asked for: together they do not fit in memory."""
 
-    def __init__(self, case_db: Path | None) -> None:
+    def __init__(self, case_db: Path | None, summary: Mapping[str, object]) -> None:
         self._connection: sqlite3.Connection | None = None
         self._rows: dict[str, tuple[int, bool]] = {}
         if case_db is None or not case_db.is_file():
             return
         try:
             self._connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+            # WHY: provenance: a resumed run adds its rows beside those of its earlier import, whose bodies an older reader wrote.
+            current = attributed_evidence_source_id(self._connection, summary)
             rows = self._connection.execute(
-                "SELECT f.path, f.normalized_path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), d.id, "
+                "WITH start AS (SELECT evidence_source_id, MIN(id) AS id FROM indexed_document WHERE source_type = 'document' GROUP BY 1) "
+                "SELECT f.path, f.normalized_path, d.title, d.id - start.id, d.id, "
                 f"d.field_name IN ({', '.join('?' for _ in OFFICE_SEARCH_TEXT_KINDS)}) AND s.value IS NOT ? "
-                "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
+                "FROM indexed_document d JOIN start ON start.evidence_source_id IS d.evidence_source_id "
+                "LEFT JOIN file_record f ON f.id = d.file_record_id "
                 "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-                "WHERE d.source_type = 'document' AND length(d.body) > 0",
-                (*OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
+                "WHERE d.source_type = 'document' AND length(d.body) > 0 AND (? IS NULL OR d.evidence_source_id = ?) "
+                "ORDER BY d.evidence_source_id DESC, d.id",
+                (*OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION, current, current),
             )
             for path, path_key, title, position, row_id, legacy in rows:
                 key = os.path.normcase(stored_path(str(path), str(path_key))) if path else unfiled_document_key(position, title)
@@ -241,7 +247,8 @@ class DocumentBodies:
 
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
-    if kind not in OFFICE_SEARCH_TEXT_KINDS or status != "no-text" or not path:
+    # WHY: evidence: a scanned PDF has no text either; reading each again for every index would find nothing new.
+    if kind not in {"cell", "docx", "xlsx"} or status != "no-text" or not path:
         return False
     source = summary.get("source")
     analysis_root = source.get("analysis_root") if isinstance(source, Mapping) else None

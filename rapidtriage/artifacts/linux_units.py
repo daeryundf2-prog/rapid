@@ -37,11 +37,13 @@ class Unit:
         return self.drop_ins[0] if self.drop_ins else self.missing[0][0]
 
 
-def in_root(root: Path, path: Path) -> Path | None:
+def in_root(root: Path, path: Path, listings: dict[Path, frozenset[str] | None] | None = None) -> Path | None:
     """``path`` (below ``root``) with its links followed as on the evidence system, ``None`` if it is not there.
 
     An absolute link target starts at ``root`` and ``..`` stops there, so no file of the analysis machine is reached.
+    ``listings`` keeps the folders read, for a caller that asks about many names of one folder.
     """
+    listings = {} if listings is None else listings
     current, parts, hops = root, list(path.relative_to(root).parts), 0
     while parts:
         part = parts.pop(0)
@@ -51,7 +53,7 @@ def in_root(root: Path, path: Path) -> Path | None:
             current = current.parent if current != root else root
             continue
         candidate = current / part
-        if not _named(current, part):
+        if not _named(current, part, listings):
             return None
         if candidate.is_symlink():
             hops += 1
@@ -66,16 +68,19 @@ def in_root(root: Path, path: Path) -> Path | None:
     return current
 
 
-def _named(folder: Path, name: str) -> bool:
+def _named(folder: Path, name: str, listings: dict[Path, frozenset[str] | None]) -> bool:
     """Whether ``folder`` holds an entry of exactly ``name``; a folder that cannot be listed is asked for the path."""
     # WHY: evidence identity: Linux names are case-sensitive, while the disk of the analysis machine may not be (APFS,
     # NTFS); asking it whether ``folder/name`` exists would find ``Var/WWW`` for ``var/www``.
-    try:
-        return name in os.listdir(folder)
-    except NotADirectoryError:
-        return False
-    except OSError:
-        return os.path.lexists(folder / name)
+    if folder not in listings:
+        try:
+            listings[folder] = frozenset(os.listdir(folder))
+        except NotADirectoryError:
+            listings[folder] = frozenset()
+        except OSError:
+            listings[folder] = None
+    names = listings[folder]
+    return name in names if names is not None else os.path.lexists(folder / name)
 
 
 def system_units(root: Path) -> Iterator[tuple[str, list[Unit]]]:
@@ -99,9 +104,10 @@ def _units(root: Path, directories: list[Path]) -> list[Unit]:
     drop_ins: dict[str, dict[str, Path]] = {}
     missing: dict[str, list[tuple[Path, str]]] = {}
     seen: set[Path] = set()
+    listings: dict[Path, frozenset[str] | None] = {}
     for listed in directories:
         # WHY: evidence identity: /lib is a link to /usr/lib on merged-/usr systems; one unit file is one row.
-        directory = in_root(root, listed)
+        directory = in_root(root, listed, listings)
         if directory is None or not directory.is_dir() or directory in seen:
             continue
         seen.add(directory)
@@ -113,7 +119,7 @@ def _units(root: Path, directories: list[Path]) -> list[Unit]:
             elif path.name.endswith(SUFFIXES):
                 # WHY: evidence identity: `systemctl link` and Alias= leave absolute links; they name a file of the
                 # evidence, never one of the analysis machine.
-                file = in_root(root, path)
+                file = in_root(root, path, listings)
                 if file is None or not file.is_file():
                     if target:
                         missing.setdefault(path.name, []).append((path, target))
@@ -125,11 +131,11 @@ def _units(root: Path, directories: list[Path]) -> list[Unit]:
                     effective[path.name] = unit
                 units.append(unit)
             elif path.name.endswith(tuple(f"{suffix}.d" for suffix in SUFFIXES)):
-                folder = in_root(root, path)
+                folder = in_root(root, path, listings)
                 if folder is None or not folder.is_dir():
                     continue
                 for config in sorted(folder.glob("*.conf")):
-                    file = in_root(root, config)
+                    file = in_root(root, config, listings)
                     if file is None or not file.is_file():
                         if target := _link_target(config):
                             missing.setdefault(path.name[:-2], []).append((config, target))

@@ -148,7 +148,7 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_pdf_form_invocation(self):
         extra = "/XObject << /D 6 0 R >>"
-        self.assertEqual(self.pdf("(final) Tj", extra), "final\nnext")
+        self.assertEqual(self.pdf("(final) Tj", extra), "final\nnext\n[페이지에서 그리는 명령을 찾지 못한 양식의 글]\ndraft")
         self.assertEqual(
             self.pdf("(final) Tj ET /D Do BT (after) Tj", extra),
             "final\ndraft\nafter\nnext",

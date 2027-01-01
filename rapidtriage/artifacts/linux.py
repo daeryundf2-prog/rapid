@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import bz2
 import datetime as dt
 import gzip
@@ -63,7 +64,8 @@ SSHD_RESULT = re.compile(
 # WHY: format of sudo's log line (sudoers(5), "LOG FORMAT"; sudo logging.c new_logline): fields in this order. A refusal
 # reason is sudo's own text and never starts with a field, so " ; TTY=" in the command cannot become the reason.
 SUDO_HEAD = re.compile(r"(?:(?P<reason>(?![A-Z]+=).*?) ; )?TTY=(?P<tty>[^ ;]*) ; PWD=")
-SUDO_AFTER_PWD = re.compile(r"USER=(?P<user>[^ ;]*)(?: ; GROUP=[^ ;]*)?(?: ; TSID=[^ ;]*)?(?: ; ENV=.*)?")
+SUDO_AFTER_PWD = re.compile(r"USER=(?P<user>[^ ;]*)(?: ; GROUP=[^ ;]*)?(?: ; TSID=[^ ;]*)?")
+MAX_SUDO_READINGS = 20
 NEW_USER = re.compile(r"new user: name=(?P<user>[^,]+)")
 CRON_COMMAND = re.compile(r"\((?P<user>[^)]*)\) CMD \((?P<command>.*)\)\s*$")
 SUSPICIOUS_COMMAND_TOKENS = (
@@ -796,25 +798,36 @@ def auth_event(program: str, message: str) -> dict[str, object]:
     return {}
 
 
-def _sudo_cwd(path: str) -> bool:
-    """A folder as getcwd(3) names it: absolute, no empty, "." or ".." part, no slash at the end; sudo logs that."""
-    if path in {"/", "unknown"}:
-        return True
-    return path.startswith("/") and not path.endswith("/") and not set(path[1:].split("/")) & {"", ".", ".."}
+def _sudo_cwd_ends(rest: str, ends: list[int]) -> list[int]:
+    """Those of ``ends`` at which ``rest`` so far is a folder as getcwd(3) names it, which sudo logs: absolute, no empty,
+    "." or ".." part, no slash at the end."""
+    if not rest.startswith("/"):
+        return [end for end in ends if rest[:end] == "unknown"]
+    broken = re.search(r"/\.{0,2}/", rest)
+    limit = broken.end() if broken else len(rest) + 1
+    return [end for end in ends if end == 1 or (end < limit and not rest.endswith(("/", "/.", "/.."), 0, end))]
 
 
-def sudo_field_splits(rest: str) -> list[tuple[str, str, str]]:
-    """Every (PWD, USER, COMMAND) that the text after "PWD=" can be read as, in sudo's field order."""
-    users = [match.start() for match in re.finditer(" ; USER=", rest)]
+def sudo_readings(rest: str) -> tuple[list[tuple[int, str, int]], bool]:
+    """Every (end of PWD, USER, start of COMMAND) that the text after "PWD=" can be read as, in sudo's field order, and
+    whether one of them has more than one COMMAND; the start is that of the longest command.
+
+    WHY: evidence can hold a log line made to have very many readings: each is kept as its place, never as a copy of the line."""
     commands = [match.start() for match in re.finditer(" ; COMMAND=", rest)]
-    splits = []
-    for at_user in users:
-        for at_command in commands:
-            if at_command > at_user and (after := SUDO_AFTER_PWD.fullmatch(rest, at_user + 3, at_command)):
-                splits.append((rest[:at_user], after["user"], rest[at_command + len(" ; COMMAND="):]))
-    # WHY: evidence attribution: a split whose PWD getcwd could not have given is no reading of the line; when none
-    # is such a folder (a hand-made line) all of them stay.
-    return [split for split in splits if _sudo_cwd(split[0])] or splits
+    found: dict[int, tuple[str, int, bool]] = {}
+    for match in re.finditer(" ; USER=", rest):
+        if (after := SUDO_AFTER_PWD.match(rest, match.start() + 3)) is None:
+            continue
+        # WHY: log format: the command follows the fields at once; only ENV, the last of them, holds free text.
+        first = bisect.bisect_left(commands, after.end())
+        exact = first < len(commands) and commands[first] == after.end()
+        free = rest.startswith(" ; ENV=", after.end())
+        if exact or (free and first < len(commands)):
+            found[match.start()] = after["user"], commands[first] + len(" ; COMMAND="), free and len(commands) - first > 1
+    # WHY: evidence attribution: a reading whose PWD getcwd could not have given is none; when no folder is one (a hand-made
+    # line) all readings stay.
+    kept = _sudo_cwd_ends(rest, list(found)) or list(found)
+    return [(end, *found[end][:2]) for end in kept], any(found[end][2] for end in kept)
 
 
 def sudo_event(message: str) -> dict[str, object]:
@@ -823,25 +836,29 @@ def sudo_event(message: str) -> dict[str, object]:
     The working folder and the command are named by the user and can hold " ; USER=" and " ; COMMAND=": the fields are
     taken in the order sudo writes them, a user name (USER=) holds no space and the folder is one getcwd gives. When the
     line can still be read in more than one way, a field the readings disagree on is left empty and its readings are
-    listed (``run_as_candidates``, ``cwd_candidates``); the command keeps the longest reading, which holds the others."""
+    listed (``run_as_candidates``, ``cwd_candidates``); the command keeps the longest reading, which holds the others.
+    Past ``MAX_SUDO_READINGS`` readings the lists stop and ``sudo_reading_count`` says how many there are."""
     user, separator, entry = message.strip().partition(" : ")
     if not separator:
         return {}
     head = SUDO_HEAD.match(entry)
-    splits = sudo_field_splits(entry[head.end():]) if head else []
+    rest = entry[head.end():] if head else ""
+    readings, several_commands = sudo_readings(rest)
     extra: dict[str, object] = {}
-    if splits:
+    if readings:
         tty, refused = head["tty"], head["reason"] or ""
-        cwds, run_as, commands = (list(dict.fromkeys(values)) for values in zip(*splits))
-        cwd = cwds[0] if len(cwds) == 1 else ""
-        command = max(commands, key=len)
-        if len(splits) > 1:
+        users = list(dict.fromkeys(user for _end, user, _start in readings))
+        command = rest[min(start for _end, _user, start in readings):]
+        cwd = rest[: readings[0][0]] if len(readings) == 1 else ""
+        run_as_value = users[0] if len(users) == 1 else ""
+        if len(readings) > 1 or several_commands:
             extra["sudo_fields_ambiguous"] = True
-            if len(run_as) > 1:
-                extra["run_as_candidates"] = run_as
-            if len(cwds) > 1:
-                extra["cwd_candidates"] = cwds
-        run_as_value = run_as[0] if len(run_as) == 1 else ""
+        if len(users) > 1:
+            extra["run_as_candidates"] = users[:MAX_SUDO_READINGS]
+        if len(readings) > 1:
+            extra["cwd_candidates"] = [rest[:end] for end, _user, _start in readings[:MAX_SUDO_READINGS]]
+        if len(readings) > MAX_SUDO_READINGS:
+            extra["sudo_reading_count"] = len(readings)
     else:
         match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
         if match is None:

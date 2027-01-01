@@ -22,6 +22,8 @@ from .values import cloud_time_fields, first_value, flag_value
 # WHY: format of a Microsoft Graph message: createdDateTime is when the mailbox item was made, which a migration sets anew.
 MAIL_TIME_KINDS = {"receivedDateTime": "received", "createdDateTime": "mailbox-item-created"}
 
+MAX_BODY_DEPTH = 50
+
 
 def mbox_message_row(raw: bytes) -> dict[str, object]:
     message = email.message_from_bytes(raw, policy=MAIL_POLICY)
@@ -45,9 +47,17 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
 
 def extract_email_text_body(message: email.message.Message) -> str:
     """Join body sections in MIME order, selecting one rendition of each alternative."""
-    allowed = {id(part) for part in message_body_parts(message)}
+    bodies = list(message_body_parts(message))
+    if not message.is_multipart() and message.get_content_type() in {"text/plain", "text/html"}:
+        bodies = [message]
+    allowed = {id(part) for part in bodies}
 
-    def render(part: email.message.Message) -> str:
+    def render(part: email.message.Message, depth: int = 0) -> str:
+        if depth > MAX_BODY_DEPTH:
+            # WHY: evidence: a mail can hold more levels than Python calls; below this one the first text stands for the rest.
+            inner = [child for child in part.walk() if id(child) in allowed]
+            inner.sort(key=lambda child: child.get_content_type() != "text/plain")
+            return next((text for child in inner if (text := render(child)).strip()), "")
         if id(part) in allowed:
             text = optional_text(part_text(part))
             return strip_html(text) if part.get_content_type() == "text/html" else text
@@ -56,10 +66,14 @@ def extract_email_text_body(message: email.message.Message) -> str:
         children = part.get_payload()
         if part.get_content_type() == "multipart/alternative":
             for child in sorted(children, key=lambda child: child.get_content_type() != "text/plain"):
-                if (text := render(child)).strip():
+                if (text := render(child, depth + 1)).strip():
                     return text
             return ""
-        return "\n".join(text for child in children if (text := render(child)).strip())
+        texts = []
+        for child in children:
+            if (text := render(child, depth + 1)).strip():
+                texts.append(text)
+        return "\n".join(texts)
 
     return render(message)
 

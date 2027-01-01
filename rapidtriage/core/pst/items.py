@@ -12,7 +12,7 @@ from email.headerregistry import Address
 from functools import cached_property
 from typing import Protocol
 
-from ..html_tags import TAG_REST
+from ..html_tags import TAG_REST, replace_tags
 from .errors import (
     ATTACHMENT_UNREADABLE,
     TABLE_UNREADABLE,
@@ -64,17 +64,22 @@ _FLAG_RENDERED_IN_BODY = 0x4
 _SMTP_SHAPE = re.compile(r"[^\s<>@]+@[^\s<>@]+")
 
 
+MAX_ADDRESS_LENGTH = 64 + 1 + 255
+
+
 def display_address(name: str, address: str) -> str:
     if not name or not address or name == address:
         return address or name
     local, separator, domain = address.rpartition("@")
-    if separator and local and domain:
+    # WHY: format: no mail address is longer (RFC 5321 4.5.3.1); the standard parser needs minutes or ends in a recursion error for
+    # a long damaged one of the evidence.
+    if separator and local and domain and len(address) <= MAX_ADDRESS_LENGTH:
         try:
             stored = Address(addr_spec=address.strip())
             if stored.addr_spec == address.strip():
                 return str(Address(display_name=name, username=stored.username, domain=stored.domain))
-        except (HeaderParseError, ValueError, AttributeError, IndexError):
-            # WHY: evidence: the standard library also fails with the last two on stored text that is no address.
+        except (HeaderParseError, ValueError, AttributeError, IndexError, RecursionError):
+            # WHY: evidence: the standard library also fails with the last three on stored text that is no address.
             pass
         try:
             return str(Address(display_name=name, username=local, domain=domain))
@@ -379,6 +384,6 @@ def html_text(content: str) -> str:
     if not content:
         return ""
     text = _INVISIBLE.sub("", content)
-    text = _LINE_ENDS.sub("\n", " ".join(text.split()))
-    lines = (" ".join(line.split()) for line in html.unescape(_TAGS.sub("", _CELLS.sub(" ", text))).splitlines())
+    text = replace_tags(_LINE_ENDS, "\n", " ".join(text.split()))
+    lines = (" ".join(line.split()) for line in html.unescape(replace_tags(_TAGS, "", replace_tags(_CELLS, " ", text))).splitlines())
     return "\n".join(line for line in lines if line)
