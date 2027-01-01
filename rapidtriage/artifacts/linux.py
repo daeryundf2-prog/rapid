@@ -28,7 +28,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, system_units, timer_details
 from .windows.system_extras.ssh import b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v3"
+PARSER_VERSION = "linux-system-v2"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
