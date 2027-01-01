@@ -285,7 +285,8 @@ def _ewf_header_number(path: Path) -> int:
 def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -> ImageParts:
     """The segment files of an E01 or Ex01 image. ``max_sections`` is for the whole set.
 
-    WHY: evidence: only behind a missing number are files not read. The chunk tables of version 1 have no chunk number, so libewf puts those
+    WHY: evidence: files are not read only behind a missing number, or behind the last file of an image
+    that has all its data. The chunk tables of version 1 have no chunk number, so libewf puts those
     behind a lost one too early; but which file lost one cannot always be told, so that is said beside the results."""
     found = tuple(found)
     if max_sections is not None:

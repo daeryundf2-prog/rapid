@@ -55,5 +55,5 @@ class MailSourceTests(unittest.TestCase):
 
     def test_whitespace(self):
         for body in ("a\r\nb", "a  b", "a b", "x" * 4001):
-            (self.root / "item.eml").write_text("Subject: x\n\n" + body)
+            (self.root / "item.eml").write_text("Subject: x\n\n" + body, encoding="utf-8")
             self.assertEqual(self.messages()[0]["body_truncated"], len(" ".join(body.split())) > 4000)
