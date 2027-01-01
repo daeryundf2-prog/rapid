@@ -184,7 +184,13 @@ class EggTests(unittest.TestCase):
                     listing = list_egg(self.write("cut.egg", egg_archive(first, cut, third)))
                     self.assertEqual([entry["name"] for entry in listing["entries"]], ["1.txt", "", "3.txt"])
                     self.assertEqual([entry["sha256"] for entry in listing["entries"]], [sha256(str(number).encode()).hexdigest() for number in (1, 2, 3)])
-                    self.assertEqual((listing["analysis_status"], listing["notes"]), ("egg-partial", ["항목 2: 이름이 비었거나 잘려 읽지 못했습니다"]))
+                    self.assertEqual((listing["analysis_status"], listing["notes"]), ("egg-partial", ["이름이 비었거나 잘려 읽지 못한 항목 1개(순서: 2)"]))
+
+    def test_many_cut_names_take_one_short_note(self) -> None:
+        unnamed = egg_file("", b"x")
+        listing = list_egg(self.write("unnamed.egg", egg_archive(*[unnamed] * 300)))
+        self.assertEqual(len(listing["entries"]), 300)
+        self.assertEqual(listing["notes"], ["이름이 비었거나 잘려 읽지 못한 항목 300개(순서: 1, 2, 3, 4, 5 등)"])
 
     def test_methods_extract_and_list(self) -> None:
         body = "고객 명단 synthetic ".encode() * 50
