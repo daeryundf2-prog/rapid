@@ -160,8 +160,26 @@ def test_backup_of_a_database_that_is_no_case_db_is_refused_unchanged(tmp_path: 
             shutil.copy(tmp_path / "live.db-wal", tmp_path / "evidence.db-wal")
     seized = {path.name: path.read_bytes() for path in tmp_path.glob("evidence.db*")}
 
-    with pytest.raises(backup.BackupError, match="unversioned database"):
+    with pytest.raises(backup.BackupError, match="케이스 DB가 아니라"):
         backup.build_case_backup(database_path=evidence, output_dir=tmp_path / "b")
 
-    assert {name: (tmp_path / name).read_bytes() for name in seized} == seized
+    assert {path.name: path.read_bytes() for path in tmp_path.glob("evidence.db*")} == seized
     assert not (tmp_path / "b").exists()
+
+
+def test_a_case_whose_tables_are_only_in_its_wal_is_backed_up(tmp_path: Path) -> None:
+    live, copied = tmp_path / "live.db", tmp_path / "case.db"
+    with contextlib.closing(sqlite3.connect(live)) as holder:
+        holder.execute("PRAGMA journal_mode = WAL")
+        holder.execute("BEGIN")
+        holder.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        with contextlib.closing(sqlite3.connect(live)) as writer:
+            writer.execute("PRAGMA wal_autocheckpoint = 0")
+            writer.execute("CREATE TABLE schema_info (key TEXT PRIMARY KEY, value TEXT)")
+            writer.execute("INSERT INTO schema_info VALUES ('schema_version', ?)", (str(backup.SCHEMA_VERSION),))
+            writer.commit()
+            shutil.copy(live, copied)
+            shutil.copy(tmp_path / "live.db-wal", tmp_path / "case.db-wal")
+    assert b"schema_info" not in copied.read_bytes()
+
+    backup._refuse_other_database(copied)

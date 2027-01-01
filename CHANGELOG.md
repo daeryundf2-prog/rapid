@@ -67,9 +67,10 @@
   the list again and keeps the decisions on it.
 - The registry explorer shows the values of the key that is open. In a hive with keys of the same name, such as `Parameters`, it could show the
   values of another one.
-- One damaged value no longer costs the record that holds it or the records after it: a photo with an impossible GPS time, a chat
-  message with an oversized time, a line of a Linux log at the edge of the calendar, a file in the Recycle Bin of an image whose name only looks like an index, a time zone that does not
-  exist (`+24:00`), and a cut file name in an EGG archive. The value is left out or kept as written, and the rest is read.
+- One damaged value no longer costs the record that holds it or the records after it: a photo with an impossible GPS time, a chat message
+  with an oversized time, a line of a Linux log at the edge of the calendar, a file in the Recycle Bin of an image whose name only looks
+  like an index, a time zone that does not exist (`+24:00`), and a cut file name in an EGG archive. The value is left out or kept as
+  written, and the rest is read.
 - `rapidtriage case-backup` refuses a database that is no case of Rapid and leaves it as it is. It could write into an evidence database that was named by mistake.
 - The files of one category open at once in a large case after the first page. Every page read the whole list of files again.
 
