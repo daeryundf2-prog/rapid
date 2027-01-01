@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 class RuleDateZoneTests(unittest.TestCase):
-    """R-1: a date condition reads a time in the zone the timeline gives it; a wall clock of unknown zone is no time."""
+    """R-1: a date condition reads a time in the zone the timeline gives it; an unknown zone matches only when every zone does."""
 
     @staticmethod
     def matched(artifact_type: str, details: dict, date: dict) -> list[str]:
@@ -27,6 +27,35 @@ class RuleDateZoneTests(unittest.TestCase):
         self.assertEqual(self.matched("email-message", details, {"after": "2024-03-01T20:00:00+00:00"}), ["undated"])
         # WHY: the declared zone of the sent_at timestamp is "" (undetermined) even without the row label.
         self.assertEqual(self.matched("email-message", {"sent_at": "2024-03-01T23:30:00"}, {"after": "2024-03-01T20:00:00+00:00"}), ["undated"])
+
+    def test_unknown_zone_is_settled_by_every_zone_and_else_counted(self) -> None:
+        from rapidtriage.core.rules import (
+            StreamingTimelineAnnotator,
+            annotate_artifacts_payload,
+            date_undecided_message,
+            parse_rule_set,
+        )
+
+        rules = parse_rule_set(Path("rules.json"), json.dumps([
+            {"id": "certain", "date": {"after": "2023-01-01", "before": "2030-01-01"}},
+            {"id": "missed", "date": {"after": "2026-05-03"}},
+            {"id": "close", "date": {"after": "2026-05-01T09:00:00Z"}},
+            {"id": "close-other-text", "keyword": "absent", "date": {"after": "2026-05-01T09:00:00Z"}},
+            {"id": "day", "date": {"on": "2026-05-01"}},
+        ]))
+        local = {"timestamp": "2026-05-01T10:00:00", "timestamp_timezone": "local-unknown"}
+        rows = {"artifacts": [{"artifact_type": "mobile-message", "path": "a", "details": dict(local)} for _ in range(2)]}
+        events = {"events": [{"timestamp": "2026-05-01T10:00:00", "timezone": "local-unknown", "source": "a", "details": {}} for _ in range(2)]}
+        annotate_artifacts_payload(rows, rules)
+        annotator = StreamingTimelineAnnotator(rules)
+        for event in events["events"]:
+            annotator.annotate(event)
+        annotator.apply(events)
+        for payload, name in ((rows, "artifacts"), (events, "events")):
+            with self.subTest(name):
+                self.assertEqual([row["matched_rules"] for row in payload[name]], [["certain"]] * 2)
+                self.assertEqual(payload["rule_set"]["date_undecided"], [{"rule": "close", "count": 2}, {"rule": "day", "count": 2}])
+                self.assertIn("close: 2건", date_undecided_message(payload))
 
     def test_mail_time_with_offset_matches(self) -> None:
         details = {"sent_at": "2024-03-01T23:30:00+09:00", "sent_at_timezone": "UTC"}

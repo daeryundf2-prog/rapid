@@ -12,7 +12,7 @@ from ..docs.extraction import UNREAD_OUTLOOK_FILE
 from ..extract import extract_manifest_disabled
 from ..report_codes import names_unread_records
 from ..report_text import NO_ROWS_NOTICE
-from ..rules import RuleSet, skipped_rules_message
+from ..rules import RuleSet, date_undecided_message, skipped_rules_message
 
 __all__ = [
     "annotate_step",
@@ -22,6 +22,7 @@ __all__ = [
     "apply_row_truncation_warnings",
     "apply_silent_failure_verdicts",
     "apply_skipped_rules_warning",
+    "apply_undecided_date_warnings",
     "build_extract_step",
     "build_silent_failure_step",
     "build_step_rows",
@@ -390,6 +391,14 @@ def apply_skipped_rules_warning(rows: list[dict[str, object]], rule_set: RuleSet
     for row in rows:
         if message and row.get("name") == "indicators":
             _add_step_warning(row, message, cap="indicators:rules-skipped")
+
+
+def apply_undecided_date_warnings(rows: list[dict[str, object]], outputs: Mapping[str, Mapping[str, object]]) -> None:
+    """A step whose rows hold times of unknown zone at the bound of a dated rule says how many were not decided."""
+    for row in rows:
+        payload = outputs.get(str(row.get("name")))
+        if payload is not None and (message := date_undecided_message(payload)):
+            _add_step_warning(row, message, cap="rules:date-zone-unknown")
 
 
 def apply_other_build_warnings(rows: list[dict[str, object]], other_builds: Mapping[str, object]) -> None:
