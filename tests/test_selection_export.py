@@ -8,7 +8,11 @@ import html
 import io
 import json
 import re
+import shutil
+import subprocess
+import sys
 import threading
+import time
 import zipfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -29,6 +33,7 @@ from rapidtriage.core.files.candidates import (
     NAME_TIMES_NOTE,
 )
 from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.run.plan import boot_id
 from rapidtriage.core.selection_export import copy_name
 from rapidtriage.core.source_file_info import (
     ACCESS_MAY_HAVE_CHANGED,
@@ -54,10 +59,10 @@ def sha256(data: bytes) -> str:
 class Run:
     """A finished run of an NTFS image with one row for each case an export has to tell apart."""
 
-    def __init__(self, folder: Path, *, source_type: str = "e01") -> None:
-        self.root, self.output, self.outside = folder / "evidence", folder / "run", folder / "outside.txt"
-        self.root.mkdir()
-        self.output.mkdir()
+    def __init__(self, folder: Path, *, source_type: str = "e01", evidence: str = "evidence", output: str = "run", read_only: bool = False) -> None:
+        self.root, self.output, self.outside = folder / evidence, folder / output, folder / "outside.txt"
+        self.root.mkdir(parents=True)
+        self.output.mkdir(parents=True, exist_ok=True)
         self.outside.write_bytes(b"not evidence")
         self.contents = {
             "계약서.txt": "계약 내용".encode(),
@@ -112,10 +117,11 @@ class Run:
             Path(paths[name]).write_text(json.dumps(payload), encoding="utf-8")
         summary = {
             "mode": "fraud", "root": str(self.root), "output_dir": str(self.output), "outputs": paths,
-            "source": {"type": source_type, "source_path": "C:/증거/kim.E01", "analysis_root": str(self.root), "file_times": "v1"},
+            "safety": {"read_only": read_only},
+            "source": {"type": source_type, "source_path": str(self.root) if source_type == "folder" else "C:/증거/kim.E01", "analysis_root": str(self.root), "file_times": "v1"},
         }
         (self.output / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
-        store = RunJobStore()
+        self.store = store = RunJobStore()
         self.run_id = store.import_completed_run(self.output).run_id
         self.client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
         self.url = f"/api/runs/{self.run_id}/selection-export"
@@ -342,3 +348,74 @@ def test_a_copy_name_is_one_windows_can_write() -> None:
     assert copy_name(3, "a:b?.txt. ") == "00003_a_b_.txt"
     long = copy_name(1, "가" * 300 + ".docx")
     assert long.endswith(".docx") and len(long) < 110
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+@pytest.mark.parametrize(("evidence", "output"), [("evidence", "evidence"), ("evidence", "evidence/run"), ("run/extract", "run"), ("run/extract/a/b", "run")])
+def test_copies_are_not_written_into_a_folder_that_overlaps_the_evidence(tmp_path: Path, evidence: str, output: str, read_only: bool) -> None:
+    run = Run(tmp_path.resolve(), source_type="folder", evidence=evidence, output=output, read_only=read_only)
+    before = sorted(run.root.rglob("*"))
+    with run.client:
+        answer = run.client.post(run.url, json={"rows": [run.file_row("계약서.txt")], "include_files": True})
+    assert answer.status_code == 409
+    assert "원본 파일의 사본을 만들지 않았습니다" in answer.json()["detail"]
+    assert sorted(run.root.rglob("*")) == before
+
+
+def test_a_read_only_run_beside_its_evidence_writes_the_copies_into_the_result_folder_only(tmp_path: Path) -> None:
+    run = Run(tmp_path.resolve(), source_type="folder", read_only=True)
+    before = {path: path.read_bytes() for path in run.root.rglob("*") if path.is_file()}
+    with run.client:
+        assert run.export([run.file_row("계약서.txt")], include_files=True)["file_count"] == 1
+    assert {path: path.read_bytes() for path in run.root.rglob("*") if path.is_file()} == before
+
+
+def leftover(run: Run, name: str, *, kind: str = "selection-export", pid: int, boot: int | None = None) -> Path:
+    """The folder of an export whose process ended while it wrote, with one copy in it."""
+    folder = run.output / "analyses" / f"20260301T000000-{name}"
+    (folder / "work" / "원본 파일").mkdir(parents=True)
+    (folder / "work" / "원본 파일" / "00001_a.txt").write_bytes(b"copy")
+    owner = {"pid": pid, "boot_id": boot_id() if boot is None else boot, "heartbeat_at": time.time()}
+    state = {"analysis_id": folder.name, "kind": kind, "status": "running", "created_at": "2026-03-01T00:00:00+00:00", "_owner": owner}
+    (folder / "analysis.json").write_text(json.dumps(state), encoding="utf-8")
+    return folder / "work"
+
+
+def test_the_next_start_removes_the_copies_a_killed_export_left(run: Run) -> None:
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as other:
+        ended = leftover(run, "aaaaaaaa", pid=other.pid, boot=1)
+        running = leftover(run, "bbbbbbbb", pid=other.pid)
+        analysis = leftover(run, "cccccccc", kind="ntfs-meta", pid=other.pid, boot=1)
+        with TestClient(create_app(run.store, auth_token=TOKEN)):
+            pass
+        assert not ended.exists() and ended.parent.is_dir()
+        assert running.is_dir() and analysis.is_dir()
+        other.communicate(b"\n")
+    with TestClient(create_app(run.store, auth_token=TOKEN)):
+        pass
+    assert not running.exists()
+    assert run.store.state_notices == ()
+
+
+def test_a_linked_folder_is_not_followed_and_copies_that_cannot_be_removed_are_named(run: Run, tmp_path: Path) -> None:
+    linked, held = leftover(run, "aaaaaaaa", pid=1, boot=1), leftover(run, "bbbbbbbb", pid=1, boot=1)
+    elsewhere = tmp_path / "elsewhere"
+    linked.rename(elsewhere)
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(elsewhere), str(linked))
+    else:
+        linked.symlink_to(elsewhere, target_is_directory=True)
+    remove = shutil.rmtree
+
+    def refuse(path: Path, **options: object) -> None:
+        if Path(path) == held:
+            raise PermissionError(13, "in use")
+        remove(path, **options)
+
+    with patch("rapidtriage.api.app.runops.selection_export.shutil.rmtree", refuse), TestClient(create_app(run.store, auth_token=TOKEN)):
+        pass
+    assert (elsewhere / "원본 파일" / "00001_a.txt").read_bytes() == b"copy"
+    (notice,) = run.store.state_notices
+    assert str(held) in notice and "지우지 못했습니다" in notice
