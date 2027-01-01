@@ -4165,6 +4165,17 @@
       "api": [],
       "context": "features/case/CaseFileDialogs.tsx#MoveProgress"
     },
+    "case-file-stopped": {
+      "label": "case-file-stopped",
+      "kind": "panel",
+      "selector": {
+        "testId": "case-file-stopped"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#StoppedBefore"
+    },
     "case-info": {
       "label": "case-info",
       "kind": "panel",
@@ -6644,17 +6655,6 @@
       ],
       "context": "features/explorers/ExplorerTree.tsx#ExplorerTree"
     },
-    "export-case-dialog.button.summary": {
-      "label": "summary",
-      "kind": "action",
-      "selector": {
-        "testId": "export-case-dialog.button.summary"
-      },
-      "route": "/v2/#/case/{runId}/intake",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
-    },
     "export-case-dialog.checkbox.extracted": {
       "label": "extracted",
       "kind": "action",
@@ -8123,6 +8123,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/case/Landing.tsx#Landing"
+    },
+    "left-out.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "left-out.button.summary"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#LeftOut"
     },
     "link-case-dialog.combobox.case-id": {
       "label": "caseId",

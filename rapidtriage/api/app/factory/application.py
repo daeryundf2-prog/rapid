@@ -18,6 +18,7 @@ from ....core.jobs import RunJobStore, default_job_store
 from ..analyses import ANALYSIS_RUNNER, TERMINAL_HOOKS, AnalysisOwner
 from ..body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
 from ..case_access import case_access_dependency
+from ..case_moves import CaseMoves
 from ..case_workspace import CaseWorkspace
 from ..client_watch import install_client_gone
 from ..download_log import DownloadLog
@@ -66,7 +67,7 @@ from .validation_errors import _install_validation_errors
 
 
 def _lifespan(
-    store: RunJobStore, analysis_owner: AnalysisOwner, run_waits: RunWaits
+    store: RunJobStore, analysis_owner: AnalysisOwner, run_waits: RunWaits, case_moves: CaseMoves
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     """The app's startup and shutdown work."""
 
@@ -81,6 +82,7 @@ def _lifespan(
             output_dir = job_output_dir(job)
             if output_dir is not None and output_dir.is_dir():
                 ensure_lazy_trees_below(output_dir)
+        case_moves.clear_up_after_a_stop()
         try:
             yield
         finally:
@@ -100,6 +102,7 @@ def _include_routers(
     case_workspace: CaseWorkspace,
     analysis_owner: AnalysisOwner,
     run_waits: RunWaits,
+    case_moves: CaseMoves,
     case_db_roots: frozenset[str | Path],
 ) -> None:
     def open_request_case_database(raw_path: str | Path) -> CaseDatabase:
@@ -112,7 +115,7 @@ def _include_routers(
     api.include_router(build_memory_router(store, case_db_router, case_workspace))
     api.include_router(build_runs_router(store, run_waits, case_workspace))
     api.include_router(build_run_plan_router(store))
-    api.include_router(build_cases_router(store, case_workspace, run_waits))
+    api.include_router(build_cases_router(store, case_workspace, run_waits, case_moves))
     api.include_router(build_flags_router())
     api.include_router(build_derived_router(store))
     api.include_router(build_user_activity_router(store))
@@ -165,12 +168,13 @@ def create_app(
     # Identifies this app's analyses in the process-wide runner.
     analysis_owner = AnalysisOwner(auto_search_index=auto_search_index)
     run_waits = RunWaits()
+    case_moves = CaseMoves(store, case_workspace)
     # WHY: FastAPI's native OpenTelemetry logs exception messages and tracebacks (evidence paths)
     # and FASTAPI_OTEL_AUTO_CONFIGURE=true would add OTLP exporters; explicit off overrides both.
     api = FastAPI(
         title="rapidtriage local API",
         version=__version__,
-        lifespan=_lifespan(store, analysis_owner, run_waits),
+        lifespan=_lifespan(store, analysis_owner, run_waits, case_moves),
         telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False},
         **DEFAULT_RESPONSE,
     )
@@ -213,6 +217,7 @@ def create_app(
         case_workspace=case_workspace,
         analysis_owner=analysis_owner,
         run_waits=run_waits,
+        case_moves=case_moves,
         case_db_roots=api.state.case_db_roots,
     )
     _register_whoami(api, per_user_tokens=auth.user_tokens is not None)

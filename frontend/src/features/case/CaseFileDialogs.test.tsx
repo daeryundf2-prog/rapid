@@ -37,6 +37,7 @@ const contents = {
   runs: 1,
   evidence: 1,
   images: 0,
+  left_out: [] as files.CaseFileLeftOut[],
   left_out_count: 0,
   size_bytes: 1,
   file_bytes: 1,
@@ -71,7 +72,7 @@ test("the notice about personal data stands before the start, and the end shows 
   expect(screen.getByTestId("case-file-private")).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: /증거에서 꺼낸 파일/ }));
   expect(screen.getByText(/원본 보기와 미리보기가 열리지 않습니다/)).toBeTruthy();
-  await screen.findByText(/폴더 증거 1개의 원본은 담지 않습니다/);
+  await screen.findByText(/\(폴더, 추출 파일\) 1개의 원본은 담지 않습니다/);
   expect(screen.getByText(/표시한 항목이 2개 있습니다/).textContent).toContain("이 PC에서 먼저 만드세요");
   fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
   expect(await screen.findByText("ab".repeat(32))).toBeTruthy();
@@ -96,7 +97,7 @@ test("a running export tells how far it is and how long it takes, and can be can
   vi.mocked(files.exportCaseFile).mockResolvedValue({ move });
   vi.mocked(files.cancelCaseFile).mockResolvedValue({ move: { ...move, status: "cancelled" } });
   shown(<ExportCaseDialog caseId="case-1" onClose={() => {}} />);
-  await screen.findByText(/폴더 증거 1개의 원본은 담지 않습니다/);
+  await screen.findByText(/\(폴더, 추출 파일\) 1개의 원본은 담지 않습니다/);
   vi.mocked(files.currentCaseFile).mockResolvedValue({ move });
   fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
   const progress = await screen.findByTestId("case-file-progress");
@@ -136,6 +137,38 @@ test("the received file is described, and a value that is no SHA-256 does not st
     folder: "C:\\r",
     expected_sha256: "ef".repeat(32),
   });
+});
+
+test("a small file that fills the drive, and what stayed on the other PC, are told before the import", async () => {
+  vi.mocked(files.inspectCaseFile).mockResolvedValue({
+    ...contents,
+    size_bytes: 900 * 1024 ** 3,
+    file_bytes: 1024 ** 3,
+    left_out: [{ name: "runs/1/NUL", reason: "Windows 장치 이름" }],
+    left_out_count: 7,
+  });
+  shown(<ImportCaseFileDialog onClose={() => {}} />);
+  fireEvent.change(screen.getByRole("textbox", { name: /사건 파일/ }), {
+    target: { value: "C:\\a.rapidcase" },
+  });
+  expect((await screen.findByText(/드라이브를 채우려고/)).textContent).toContain("900");
+  expect(screen.getByText("보낸 PC에서 담지 못한 것 7개")).toBeTruthy();
+  expect(screen.getByText("runs/1/NUL: Windows 장치 이름")).toBeTruthy();
+});
+
+test("what became of an import that the PC stopped is told, and not as the result of this one", async () => {
+  vi.mocked(files.currentCaseFile).mockResolvedValue({
+    move: {
+      id: "s",
+      kind: "import",
+      status: "failed",
+      after_a_stop: true,
+      error: "지난번 가져오기가 끝나지 않았습니다",
+    },
+  });
+  shown(<ImportCaseFileDialog onClose={() => {}} />);
+  expect((await screen.findByTestId("case-file-stopped")).textContent).toContain("지난번 가져오기가");
+  expect(screen.queryByText(/더해지지 않았습니다/)).toBeNull();
 });
 
 test("evidence of another size is named before it is placed", async () => {

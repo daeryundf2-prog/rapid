@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { announce } from "../../a11y";
 import {
+  type CaseFileLeftOut,
   type CaseFileMove,
   cancelCaseFile,
   currentCaseFile,
@@ -23,6 +24,7 @@ import { messageOf } from "./messageOf";
 import { ReasonButton } from "./ReasonButton";
 
 const KEY = ["case-file"];
+const [SWELLS, SWELLS_FROM] = [200, 1024 ** 3];
 const HASH_NOTE =
   "SHA-256은 파일이 손상되었는지 확인하는 값입니다. 누가 만들었는지를 증명하지는 않으므로, 값은 전화처럼 파일과 다른 길로 전하세요.";
 
@@ -36,7 +38,9 @@ function useMove(kind: "export" | "import") {
   });
   const current = query.data;
   const move =
-    current?.kind === kind && (current.status === "running" || current.id === startedId)
+    current?.kind === kind &&
+    !current.after_a_stop &&
+    (current.status === "running" || current.id === startedId)
       ? current
       : undefined;
   const runningId = move?.status === "running" ? move.id : undefined;
@@ -57,7 +61,9 @@ function useMove(kind: "export" | "import") {
     queryClient.setQueryData(KEY, next);
   };
   const again = () => setStartedId(null);
-  return { move, busy: current?.status === "running", started, again };
+  // WHY: evidence: what a stopped program left behind holds files of the evidence, so the examiner reads what became of it.
+  const stopped = current?.after_a_stop && current.status === "failed" ? current.error : undefined;
+  return { move, busy: current?.status === "running", started, again, stopped };
 }
 
 function MoveProgress({ move }: { move: CaseFileMove }) {
@@ -78,6 +84,32 @@ function MoveProgress({ move }: { move: CaseFileMove }) {
       <p className="case-help">창을 닫아도 계속됩니다. 끝나기 전에는 프로그램을 끄지 마세요.</p>
     </div>
   );
+}
+
+function LeftOut({ label, items, count }: { label: string; items: CaseFileLeftOut[]; count: number }) {
+  if (!count) return null;
+  return (
+    <details>
+      <summary>
+        {label} {count.toLocaleString()}개
+      </summary>
+      <ul>
+        {items.slice(0, 50).map((item) => (
+          <li key={item.name} className="break-all">
+            {item.name}: {item.reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function StoppedBefore({ error }: { error?: string }) {
+  return error ? (
+    <p className="case-output-check" data-level="warn" data-testid="case-file-stopped">
+      {error}
+    </p>
+  ) : null;
 }
 
 function PathInput({
@@ -136,7 +168,7 @@ const joined = (folder: string, name: string) =>
   `${folder.replace(/[\\/]+$/, "")}${folder.includes("\\") || /^[A-Za-z]:/.test(folder) ? "\\" : "/"}${name}`;
 
 export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose: () => void }) {
-  const { move, busy, started, again } = useMove("export");
+  const { move, busy, started, again, stopped } = useMove("export");
   const [typed, setPath] = useState<string | null>(null);
   const [extracted, setExtracted] = useState(true);
   const [images, setImages] = useState(false);
@@ -214,9 +246,10 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
       ) : (
         <div className="case-form">
           <p className="case-output-check" data-level="warn" data-testid="case-file-private">
-            이 파일에는 증거에서 나온 개인정보가 그대로 들어 있고 암호가 걸려 있지 않습니다. 암호화된 USB에
-            담아 옮기세요.
+            이 파일에는 증거에서 나온 개인정보와 이 PC의 폴더 경로, 사용자 이름이 그대로 들어 있고 암호가 걸려
+            있지 않습니다. 암호화된 USB에 담아 옮기세요.
           </p>
+          <StoppedBefore error={stopped} />
           <PathInput
             label="저장할 파일"
             value={path}
@@ -253,27 +286,18 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
               </p>
               {plan.data.folder_evidence > 0 && (
                 <p className="case-help">
-                  폴더 증거 {plan.data.folder_evidence}개의 원본은 담지 않습니다. 따로 옮기세요.
+                  이미지가 아닌 증거(폴더, 추출 파일) {plan.data.folder_evidence}개의 원본은 담지 않습니다.
+                  따로 옮기세요.
                 </p>
               )}
               {plan.data.folder_report_items > 0 && (
                 <p className="case-output-check" data-level="warn">
-                  폴더 증거에서 보고서에 넣기로 표시한 항목이 {plan.data.folder_report_items}개 있습니다. 받는
-                  PC에서는 이 항목이 든 보고서를 만들 수 없으니, 보고서는 이 PC에서 먼저 만드세요.
+                  이미지가 아닌 증거에서 보고서에 넣기로 표시한 항목이 {plan.data.folder_report_items}개
+                  있습니다. 받는 PC에서는 이 항목이 든 보고서를 만들 수 없으니, 보고서는 이 PC에서 먼저
+                  만드세요.
                 </p>
               )}
-              {plan.data.left_out_count > 0 && (
-                <details>
-                  <summary>담지 못하는 것 {plan.data.left_out_count.toLocaleString()}개</summary>
-                  <ul>
-                    {plan.data.left_out.slice(0, 50).map((item) => (
-                      <li key={item.name} className="break-all">
-                        {item.name}: {item.reason}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
+              <LeftOut label="담지 못하는 것" items={plan.data.left_out} count={plan.data.left_out_count} />
             </div>
           ) : null}
           {plan.error ? <ErrorText>{messageOf(plan.error)}</ErrorText> : null}
@@ -294,7 +318,7 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
 }
 
 export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
-  const { move, busy, started } = useMove("import");
+  const { move, busy, started, stopped } = useMove("import");
   const hashId = useId();
   const [path, setPath] = useState("");
   const [typedFolder, setFolder] = useState<string | null>(null);
@@ -378,10 +402,16 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
             <dt>SHA-256</dt>
             <dd className="mono break-all">{done.sha256}</dd>
           </dl>
+          {(done.notes ?? []).map((note) => (
+            <p key={note} className="case-output-check" data-level="warn">
+              {note}
+            </p>
+          ))}
           <p className="case-help">{HASH_NOTE}</p>
         </div>
       ) : (
         <div className="case-form">
+          <StoppedBefore error={stopped} />
           <PathInput label="사건 파일 (.rapidcase)" value={path} onChange={setPath} />
           {inspected.error ? <ErrorText>{messageOf(inspected.error)}</ErrorText> : null}
           {found && (
@@ -400,6 +430,13 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
                   {formatBytes(found.size_bytes)}
                 </dd>
               </dl>
+              {found.size_bytes > SWELLS_FROM && found.size_bytes > found.file_bytes * SWELLS && (
+                <p className="case-output-check" data-level="warn">
+                  {formatBytes(found.file_bytes)}짜리 파일이 풀면 {formatBytes(found.size_bytes)}가 됩니다.
+                  드라이브를 채우려고 만든 파일일 수 있으니, 보낸 사람에게 크기를 확인한 뒤 가져오세요.
+                </p>
+              )}
+              <LeftOut label="보낸 PC에서 담지 못한 것" items={found.left_out} count={found.left_out_count} />
               {!found.extracted_files && (
                 <p className="case-output-check" data-level="warn">
                   꺼낸 파일이 들어 있지 않아 원본 보기와 미리보기가 열리지 않습니다.
@@ -425,7 +462,10 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
                 <p className="case-help">적으면 파일의 값과 견주고, 다르면 가져오지 않습니다. {HASH_NOTE}</p>
               </div>
               <p className="case-help">
-                아는 사람에게서 받은 파일만 가져오세요. 원본 증거의 위치는 가져온 뒤 직접 지정합니다.
+                아는 사람에게서 받은 파일만 가져오세요.
+                {found.images < found.evidence
+                  ? " 담기지 않은 원본 증거의 위치는 가져온 뒤 직접 지정합니다."
+                  : ""}
               </p>
             </>
           )}

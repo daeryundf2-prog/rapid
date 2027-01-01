@@ -3,13 +3,18 @@ import { api } from "./client";
 
 const enc = encodeURIComponent;
 
+export interface CaseFileLeftOut {
+  name: string;
+  reason: string;
+}
+
 export interface CaseFilePlan {
   size_bytes: number;
   file_count: number;
   runs: number;
   images: number;
   extracted_bytes: number;
-  left_out: { name: string; reason: string }[];
+  left_out: CaseFileLeftOut[];
   left_out_count: number;
   folder_evidence: number;
   folder_report_items: number;
@@ -27,6 +32,7 @@ export interface CaseFileContents {
   runs: number;
   evidence: number;
   images: number;
+  left_out: CaseFileLeftOut[];
   left_out_count: number;
   size_bytes: number;
   file_bytes: number;
@@ -44,6 +50,8 @@ export interface CaseFileMove {
   total_bytes?: number;
   remaining_seconds?: number | null;
   error?: string;
+  /** WHY: evidence: this was no wish of the examiner: the program cleared up after it had been stopped in the middle. */
+  after_a_stop?: boolean;
   result?: {
     path?: string;
     size?: number;
