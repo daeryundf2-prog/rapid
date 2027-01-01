@@ -233,7 +233,7 @@ export function buildReviewToolGridCommands(hostRef: { current: GridCommandHost 
   return [
     {
       id: CSV_COMMAND,
-      label: "선택 행 CSV 내보내기",
+      label: "화면에 보이는 열을 CSV로 저장",
       group: "export",
       icon: "download",
       disabledReason: () => csvReason(host()),

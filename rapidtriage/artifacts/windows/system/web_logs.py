@@ -5,9 +5,9 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from urllib.parse import unquote_plus
+from urllib.parse import unquote, unquote_plus
 
 from ....core.audit import compute_sha256
 from ....core.evidence_json import evidence_json
@@ -79,7 +79,8 @@ def parse_web_server_log_lines(
 ) -> dict[str, object]:
     """Profile of all ``lines``; ``on_request`` gets every parsed row with its URI and log format."""
     fields: list[str] = []
-    tallies = {log_format: _LogTally() for log_format in WEB_LOG_FORMATS}
+    tally = _LogTally()
+    formats: set[str] = set()
     unparsed_count = 0
     for line in lines:
         if line.startswith("#Fields:"):
@@ -92,11 +93,11 @@ def parse_web_server_log_lines(
             unparsed_count += 1
             continue
         uri = normalized_request_uri(row)
-        tallies[log_format].add(row, uri)
+        formats.add(log_format)
+        tally.add(row, uri)
         if on_request is not None:
             on_request(row, uri, log_format)
-    log_format = next((name for name in WEB_LOG_FORMATS if tallies[name].row_count), "")
-    tally = tallies[log_format] if log_format else _LogTally()
+    log_format = "mixed" if len(formats) > 1 else next(iter(formats), "")
     return {
         "profile_version": "web-server-log-parse-profile-v1",
         "format": log_format or "unknown",
@@ -431,12 +432,12 @@ def extract_query_keys(uri: str, *, limit: int = 25) -> list[str]:
 
 
 def correlate_web_requests_to_files(
-    files_by_name: Mapping[str, Sequence[Path]], uris: Sequence[object]
+    files_by_name: Mapping[str, Sequence[Path]], uris: Sequence[object], *, iis_uris: Collection[str] = ()
 ) -> dict[str, object]:
     """Evidence files whose name a request names; every match is counted, the first 50 are hashed and listed."""
     matches: list[dict[str, object]] = []
     matched_count = 0
-    for name, basename_source in web_request_basename_sources(uris).items():
+    for name, basename_source in web_request_basename_sources(uris, iis_uris=iis_uris).items():
         for candidate in files_by_name.get(name, ()):
             matched_count += 1
             if len(matches) >= 50:
@@ -461,16 +462,15 @@ def correlate_web_requests_to_files(
     }
 
 
-def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dict[str, str]]:
+def web_request_basename_sources(uri_samples: Sequence[object], *, iis_uris: Collection[str] = ()) -> dict[str, dict[str, str]]:
     sources: dict[str, dict[str, str]] = {}
     for value in uri_samples:
         uri = str(value)
-        decoded_uri = decode_url_for_triage(uri)
-        for source, candidate_uri in (("raw", uri), ("decoded", decoded_uri)):
-            basename = Path(candidate_uri.split("?", 1)[0]).name.lower()
+        for path, decoded_uri in request_targets(uri, iis=uri in iis_uris):
+            basename = path.rstrip("/").rsplit("/", 1)[-1].lower()
             if basename and basename not in sources:
                 sources[basename] = {
-                    "source": source,
+                    "source": "raw" if path == uri.partition("?")[0] else "decoded",
                     "uri": uri[:500],
                     "decoded_uri": decoded_uri[:500],
                 }
@@ -482,7 +482,7 @@ WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx")
 
 def is_web_server_log(place: str) -> bool:
     """Whether a path as :func:`place_in_evidence` gives it is that of a web server log."""
-    if not place.endswith((".log", ".txt")):
+    if not place.endswith((".log", ".txt")) and not re.search(r"(?:^|/)access[.]log[.][0-9]+$", place):
         return False
     # WHY: evidence: pfirewall.log below LogFiles\Firewall has W3C fields too, but no web request, and edb*.log below the
     # DBStore\LogFiles of old Edge are transaction logs of a database.
@@ -495,9 +495,24 @@ def web_log_source_ip(row: Mapping[str, str]) -> str:
     return row.get("c-ip") or row.get("remote") or row.get("remote_addr") or row.get("client_ip") or row.get("source_ip") or ""
 
 
+def request_target(uri: str) -> tuple[str, str]:
+    """The path for file matching, decoded once as the server does, and the same path with its query made readable."""
+    raw, separator, query = uri.partition("?")
+    path = unquote(raw)
+    return path, path + separator + decode_url_for_triage(query)
+
+
+def request_targets(uri: str, *, iis: bool) -> list[tuple[str, str]]:
+    """The readings of a logged target, the likely one first."""
+    raw, separator, query = uri.partition("?")
+    # WHY: format: IIS writes a blank in cs-uri-stem as "+", and refuses a real "+" there unless double escaping is allowed.
+    spaced = [request_target(raw.replace("+", " ") + separator + query)] if iis and "+" in raw else []
+    return [*spaced, request_target(uri)]
+
+
 def script_uri_name(uri: str) -> str:
     """Lower-case name of the server-side script a request asks for, or ``""``."""
-    name = decode_url_for_triage(uri).split("?", 1)[0].rsplit("/", 1)[-1].lower()
+    name = request_target(uri)[0].rsplit("/", 1)[-1].lower()
     return name if name[name.rfind(".") :] in WEB_SOURCE_SUFFIXES else ""
 
 
@@ -510,6 +525,7 @@ def build_web_server_log_record(
     line_count = suspicious_line_count = 0
     suspicious_lines: list[str] = []
     script_uris: dict[str, str] = {}
+    iis_uris: set[str] = set()
 
     def counted_lines() -> Iterator[str]:
         nonlocal line_count, suspicious_line_count
@@ -524,13 +540,15 @@ def build_web_server_log_record(
 
     def observe(row: Mapping[str, str], uri: str, log_format: str) -> None:
         name = script_uri_name(uri)
+        if log_format == "iis-w3c" and "+" in uri and (len(iis_uris) < 1000 or (name and name not in script_uris)):
+            iis_uris.add(uri)
         if name:
             script_uris.setdefault(name, uri)
             on_request(row, uri, log_format)
 
     parsed_log = parse_web_server_log_lines(counted_lines(), on_request=observe)
     request_file_correlation = correlate_web_requests_to_files(
-        files_by_name, [*script_uris.values(), *parsed_log["uri_samples"]]
+        files_by_name, [*script_uris.values(), *parsed_log["uri_samples"]], iis_uris=iis_uris
     )
     stat_result = path.stat()
     return ArtifactRecord(

@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from ..case_report import CASE_REPORT_EXPORTS
+from ..reported_files import REPORTED_FILES_TEXT
+
 COURT_EXHIBIT_EXPORT_GAP_ID = "#94"
 TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID = "#100"
+FILE_LIST_CSV = "rapidtriage-case-report.csv"
 BUNDLE_MEMBERS = (
     ("rapidtriage-reviewer.html", "검토용 안내 페이지(먼저 열어 볼 파일)"),
     ("rapidtriage-case-report.md", "보고서 초안(Markdown)"),
     ("rapidtriage-case-report.html", "보고서 초안(HTML)"),
     ("rapidtriage-case-report.docx", "보고서 초안(Word)"),
     ("rapidtriage-case-report.pdf", "보고서 초안(PDF)"),
+    (CASE_REPORT_EXPORTS["xlsx"], f"{REPORTED_FILES_TEXT}(Excel)"),
+    (FILE_LIST_CSV, f"{REPORTED_FILES_TEXT}(CSV)"),
     ("rapidtriage-case-report.exports.json", "보고서 파일별 해시"),
     ("rapidtriage-submission-manifest.json", "선택한 증거의 경로·크기·해시 목록"),
     ("rapidtriage-selected-evidence.json", "선택한 증거의 검토 상태·메모"),

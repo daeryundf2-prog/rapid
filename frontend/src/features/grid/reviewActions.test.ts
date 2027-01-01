@@ -11,7 +11,6 @@ import { buildRowMarkCommands, type GridCommandHost } from "./gridCommands";
 import {
   applyReviewAction,
   CASE_DB_PREPARING_NOTICE,
-  EXTRACT_LIMIT,
   onReviewApplied,
   optimisticPatch,
   resetCaseDbHandles,
@@ -189,39 +188,6 @@ describe("applyReviewAction", () => {
     installFetch({ "/case-db/ensure": ENSURE, "/review-batch": () => jsonResponse({ detail: "nope" }, 400) });
     await expect(applyReviewAction("r1", [fileRow(1)], "relevant")).rejects.toThrow("nope");
   });
-
-  it("extract needs source paths and respects the per-call limit", async () => {
-    await expect(applyReviewAction("r1", [fileRow(1, { sourcePath: null })], "extract")).rejects.toThrow(
-      "원본 경로가 있는 행이 없습니다",
-    );
-    const many = Array.from({ length: EXTRACT_LIMIT + 1 }, (_, i) => fileRow(i));
-    await expect(applyReviewAction("r1", many, "extract")).rejects.toThrow(`${EXTRACT_LIMIT}건까지`);
-  });
-});
-
-describe("extract via POST /extract", () => {
-  it("sends unique paths with locators and returns the manifest", async () => {
-    const calls = installFetch({
-      "/extract": () =>
-        jsonResponse({
-          summary: { input_count: 2, selected_count: 2, extracted_count: 2, skipped_count: 0 },
-          entries: [],
-          skipped: [],
-          name: "extract-1",
-          download_url: "/api/runs/r1/extract/extract-1/file",
-        }),
-    });
-    const result = await applyReviewAction("r1", [fileRow(1), fileRow(1), fileRow(2)], "extract");
-    expect(calls[0]?.url).toBe("/api/runs/r1/extract");
-    expect(calls[0]?.body).toEqual({
-      rows: [
-        { path: "C:/ev/f1.txt", locator: "/candidates/1" },
-        { path: "C:/ev/f2.txt", locator: "/candidates/2" },
-      ],
-    });
-    expect(result.applied).toBe(2);
-    expect(result.extract?.download_url).toContain("/extract/extract-1/file");
-  });
 });
 
 describe("optimisticPatch", () => {
@@ -231,7 +197,6 @@ describe("optimisticPatch", () => {
     expect(optimisticPatch("tag", "x")(row).tags).toEqual(["x"]);
     expect(optimisticPatch("include-in-report")(row).fields.includeInReport).toBe(true);
     expect(optimisticPatch("bookmark")(row).tags).toEqual(["북마크"]);
-    expect(optimisticPatch("extract")(row)).toBe(row);
   });
 });
 
@@ -286,7 +251,7 @@ describe("row-menu review commands", () => {
       patchRows: () => () => {},
       toast: () => {},
       refetch: () => {},
-      showExtract: () => {},
+      openExport: () => {},
       openTagPrompt: () => {},
       ...over,
     },

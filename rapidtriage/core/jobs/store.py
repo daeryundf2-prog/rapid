@@ -170,7 +170,7 @@ class RunJobStore:
 
     @property
     def state_notices(self) -> tuple[str, ...]:
-        """What the user must know about the run list file (Korean; empty when it was read normally)."""
+        """What the user must know about the saved runs (Korean; empty when there is nothing)."""
         return tuple(self._state_notices)
 
     @property
@@ -920,7 +920,7 @@ class RunJobStore:
             self._state_read_only = True
             app_log.log_failure(exc, f"run list {self._state_path} could not be read")
             failure = explain_failure(exc)
-            self._report_state_problem(
+            self.add_notice(
                 f"처리 작업 목록 파일을 읽지 못했습니다: {self._state_path}. {failure['cause']} "
                 "원본 파일을 지키기 위해 이번 실행에서는 목록을 저장하지 않습니다. "
                 "파일을 쓰는 프로그램을 닫거나 접근 권한을 확인한 뒤 RapidTriage를 다시 시작하세요."
@@ -971,7 +971,7 @@ class RunJobStore:
             except OSError as exc:
                 app_log.log_failure(exc, f"run list {self._state_path} could not be saved at start")
                 failure = explain_failure(exc)
-                self._report_state_problem(
+                self.add_notice(
                     f"처리 작업 목록을 저장하지 못했습니다: {self._state_path}. {failure['cause']} {failure['action']}"
                 )
 
@@ -985,7 +985,8 @@ class RunJobStore:
                 time.sleep(STATE_READ_RETRY_SECONDS)
         return path.read_bytes()
 
-    def _report_state_problem(self, message: str) -> None:
+    def add_notice(self, message: str) -> None:
+        """Tell the user ``message`` with the state of the run list."""
         self._state_notices.append(message)
         _LOG.warning("%s", message)
 
@@ -1009,14 +1010,14 @@ class RunJobStore:
         except OSError as exc:
             self._state_read_only = True
             app_log.log_failure(exc, f"damaged run list {path} could not be kept as {target.name}")
-            self._report_state_problem(
+            self.add_notice(
                 f"처리 작업 목록 파일이 손상되었습니다: {path}. 이 파일을 따로 보관하지 못해 "
                 f"이번 실행에서는 목록을 저장하지 않습니다. {explain_failure(exc)['cause']} "
                 "파일을 다른 폴더로 옮긴 뒤 RapidTriage를 다시 시작하세요."
             )
             return False
         state = f"읽을 수 있는 처리 작업 {kept}건만 목록에 남겼습니다" if kept else "처리 작업 목록을 새로 시작합니다"
-        self._report_state_problem(
+        self.add_notice(
             f"처리 작업 목록 파일이 손상되어 {state}. 손상된 파일은 {target}에 보관했습니다. "
             "분석 결과 폴더는 그대로 있으니 빠진 처리 작업은 출력 폴더를 가져오기로 다시 등록하세요."
         )

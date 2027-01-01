@@ -171,7 +171,7 @@ def firefox_analytics_cookie_rows(
     """GA cookies (``__utma`` / ``__utmz`` / ``_ga``) of a Firefox ``moz_cookies`` table."""
     if not {"name", "host", "value"} <= set(columns):
         return []
-    created = "creationTime" if "creationTime" in columns else "NULL AS creationTime"
+    created = "creationTime" if "creationtime" in columns else "NULL AS creationTime"
     marks = ", ".join("?" for _ in ANALYTICS_COOKIE_NAMES)
     records = []
     query = (
@@ -218,7 +218,7 @@ def firefox_cookie_reader(context: BrowserRowContext):
         )
         select = ", ".join(column_or_null(columns, name) for name in wanted)
         value_length = "length(value) AS value_length" if "value" in columns else "0 AS value_length"
-        order = "creationTime, rowid" if "creationTime" in columns else "rowid"
+        order = "creationTime, rowid" if "creationtime" in columns else "rowid"
         schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
         expiry_to_iso = unix_millis_to_iso if schema_version >= FIREFOX_COOKIE_EXPIRY_MILLIS_SCHEMA else unix_seconds_to_iso
         records: list[ArtifactRecord] = []

@@ -14,6 +14,7 @@ from .archive_entry import is_unsafe_entry_name
 from .evidence_text import json_text, plain_text
 from .extract import DEFAULT_EXTRACT_MANIFEST_NAME
 
+EXTRACT_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024
 _MANIFEST_LIMIT = 64 * 1024 * 1024
 _BUFFER = 1024 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -94,6 +95,22 @@ def _archive_digest(path: Path, maximum: int) -> str:
                 raise ExtractZipError("archive bytes exceed the serialized size limit", 413)
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def check_extract_size(folder: Path, *, max_bytes: int) -> None:
+    """Raise :class:`ExtractZipError` for an export that could not be downloaded later."""
+    _read_manifest(folder, max_bytes)
+
+
+def single_extract_file(folder: Path, *, max_bytes: int) -> Path | None:
+    """The one file of an export without copies of originals, checked against its manifest; ``None`` when a ZIP is due."""
+    raw, members = _read_manifest(folder, max_bytes)
+    if json.loads(raw).get("list_only") is not True or len(members) != 1:
+        return None
+    ((name, (_size, digest)),) = members.items()
+    if _archive_digest(folder / name, max_bytes) != digest:
+        raise ExtractZipError("extract member bytes differ from the manifest")
+    return folder / name
 
 
 def verified_extract_zip(folder: Path, *, max_bytes: int) -> Path:

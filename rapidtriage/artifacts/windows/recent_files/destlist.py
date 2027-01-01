@@ -528,6 +528,16 @@ def destlist_validation_checks(
     }
 
 
+def unique_stream_starts(destinations: Sequence[Mapping[str, object]]) -> dict[str, int]:
+    """Index only the first LNK at offset zero of an unambiguous compound stream."""
+    starts: dict[str, int] = {}
+    for index, destination in enumerate(destinations):
+        name = str(destination.get("stream_name") or "").casefold()
+        if name and destination.get("lnk_offset") == 0:
+            starts[name] = index if name not in starts else -1
+    return {name: index for name, index in starts.items() if index >= 0}
+
+
 def enrich_destinations_with_destlist_candidates(
     destinations: list[dict[str, object]],
     destlist_candidates: object,
@@ -538,19 +548,20 @@ def enrich_destinations_with_destlist_candidates(
     for candidate in destlist_candidates:
         if not isinstance(candidate, dict):
             continue
-        for match in candidate.get("matched_lnk_stream_candidates", []):
-            if not isinstance(match, dict):
-                continue
-            stream_name = str(match.get("stream_name_candidate") or "")
-            if stream_name:
-                by_stream.setdefault(stream_name, []).append(candidate)
-    for destination in destinations:
-        stream_name = str(destination.get("stream_name") or "")
-        matches = by_stream.get(stream_name, [])
-        if not matches:
+        # WHY: Multiple offsets of a legacy candidate can refer to the same stream. Keep each offset in the citation.
+        names = {
+            str(match["stream_name_candidate"]).casefold()
+            for match in candidate.get("matched_lnk_stream_candidates", [])
+            if isinstance(match, dict) and match.get("stream_name_candidate")
+        }
+        for name in names:
+            by_stream.setdefault(name, []).append(candidate)
+    for name, index in unique_stream_starts(destinations).items():
+        matches = by_stream.get(name, [])
+        if len(matches) != 1:
             continue
         match = matches[0]
-        destination.update(
+        destinations[index].update(
             {
                 "destlist_entry_index_candidate": match.get("index"),
                 "destlist_entry_offset_candidate": match.get("entry_offset"),

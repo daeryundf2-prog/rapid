@@ -249,7 +249,7 @@ def build_submission_report_reproducibility_profile(
     bundle_manifest_path: Path,
 ) -> dict[str, object]:
     output_hashes = []
-    for label in ("md", "html", "docx", "pdf", "manifest"):
+    for label in ("md", "html", "docx", "pdf", "xlsx", "manifest"):
         value = report_exports.get(label)
         if not value:
             continue

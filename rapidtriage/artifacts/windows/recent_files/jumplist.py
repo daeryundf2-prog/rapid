@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from .constants import (
 from .destlist import (
     enrich_destinations_with_destlist_candidates,
     parse_destlist_metadata,
+    unique_stream_starts,
 )
 from .jumplist_review import (
     jumplist_analyst_review_profile,
@@ -281,18 +283,21 @@ def jumplist_entry_payloads(
     """One payload per DestList entry (joined to its LNK stream by entry
     number = hex stream name), plus LNK streams without a DestList entry and
     custom-destination LNKs. No cap: every entry becomes a ``jumplist-entry`` row."""
-    by_stream = {str(item.get("stream_name") or ""): item for item in destinations if item.get("stream_name")}
-    used_streams: set[str] = set()
+    starts = unique_stream_starts(destinations)
+    # WHY: Duplicate DestList numbers leave the shortcut timestamp ambiguous.
+    owners = Counter(str(entry.get("lnk_stream_name") or "").casefold() for entry in destlist_entries if entry.get("layout_status") is not None)
+    joined: set[int] = set()
     payloads: list[dict[str, object]] = []
     for entry in destlist_entries:
         if entry.get("layout_status") is None:
             continue  # legacy heuristic candidates are not emitted as rows
         payload: dict[str, object] = {"destlist_entry_present": True}
         payload.update({target: entry.get(source) for source, target in JUMPLIST_ENTRY_DESTLIST_FIELDS if source in entry})
-        stream_name = str(entry.get("lnk_stream_name") or "")
-        destination = by_stream.get(stream_name)
-        if destination:
-            used_streams.add(stream_name)
+        stream_name = str(entry.get("lnk_stream_name") or "").casefold()
+        if stream_name in starts and owners[stream_name] == 1:
+            index = starts[stream_name]
+            joined.add(index)
+            destination = destinations[index]
             payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
         payload["timestamp"] = str(entry.get("last_modified_at") or "")
         # The DestList FILETIME to the tick (row time sort, timeline order).
@@ -301,9 +306,8 @@ def jumplist_entry_payloads(
         payload["timestamp_source"] = "destlist_entry_last_modified" if payload["timestamp"] else "missing_destlist_time"
         payload["timestamp_kind"] = "last-access"
         payloads.append(payload)
-    for destination in destinations:
-        stream_name = str(destination.get("stream_name") or "")
-        if stream_name in used_streams:
+    for index, destination in enumerate(destinations):
+        if index in joined:
             continue
         payload = {"destlist_entry_present": False}
         payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})

@@ -318,8 +318,10 @@ def table_path_bounds(data: bytes, at: int, layout: EntryTableLayout) -> tuple[i
 
 def detect_entry_table_layout(
     data: bytes, header_size: int, count: int, layouts: Sequence[EntryTableLayout]
-) -> EntryTableLayout | None:
-    """Layout under which the first readable entry points at a path behind the table (32 and 64 bit share the signature)."""
+) -> tuple[EntryTableLayout, int] | None:
+    """``(layout, entries in the table)``: the layout under which the first readable entry points at a path behind the
+    table (32 and 64 bit share the signature). A header count larger than the table is answered by
+    :func:`entries_before_paths`."""
     for index in range(count):
         for layout in layouts:
             at = header_size + index * layout.entry_size
@@ -328,10 +330,32 @@ def detect_entry_table_layout(
             size, maximum, offset = table_path_bounds(data, at, layout)
             table_end = header_size + count * layout.entry_size
             if size and size % 2 == 0 and maximum >= size and table_end <= offset <= len(data) - size:
-                return layout
+                return layout, count
         if header_size + index * layouts[-1].entry_size >= len(data):
             break
+    for layout in layouts:
+        entries = entries_before_paths(data, header_size, count, layout)
+        if entries:
+            return layout, entries
     return None
+
+
+def entries_before_paths(data: bytes, header_size: int, count: int, layout: EntryTableLayout) -> int:
+    """Entries of a table whose header ``count`` reaches past its first path: the table ends at the lowest path offset.
+
+    WHY: a header count that is too high (a cache copied while it was rewritten) moves the computed table end behind
+    the paths, though entries and paths are intact; 0 when no entry points at a path behind itself."""
+    lowest = len(data)
+    for index in range(count):
+        at = header_size + index * layout.entry_size
+        if at + layout.entry_size > lowest:
+            break
+        size, maximum, offset = table_path_bounds(data, at, layout)
+        if size and size % 2 == 0 and maximum >= size and at + layout.entry_size <= offset <= len(data) - size:
+            lowest = min(lowest, offset)
+    if lowest == len(data):
+        return 0
+    return min(count, (lowest - header_size) // layout.entry_size)
 
 
 def decode_entry_table_cache(
@@ -340,15 +364,19 @@ def decode_entry_table_cache(
     """Windows 2003, Vista, 2008 (``nt5.2``) and Windows 7, 2008 R2 (``nt6.1``): entry table, paths behind it."""
     count = read_u32(data, 4)
     profile.update(format=name, expected_entry_count=count)
-    layout = detect_entry_table_layout(data, header_size, count, layouts)
-    if layout is None:
+    detected = detect_entry_table_layout(data, header_size, count, layouts)
+    if detected is None:
         profile["decode_status"] = "entry-layout-undetermined" if count else "no-entries"
         return [], profile
+    layout, table_count = detected
     profile["entry_bits"] = layout.bits
     profile["decode_status"] = "decoded"
+    if table_count < count:
+        profile["decode_status"] = "fewer-entries-than-header"
+        profile["stopped_at_offset"] = header_size + table_count * layout.entry_size
     entries: list[dict[str, object]] = []
     words: list[tuple[int, int]] = []
-    for index in range(min(count, SHIMCACHE_MAX_ENTRIES)):
+    for index in range(min(table_count, SHIMCACHE_MAX_ENTRIES)):
         at = header_size + index * layout.entry_size
         if at + layout.entry_size > len(data):
             profile["decode_status"] = "entry-table-out-of-bounds"
@@ -380,7 +408,7 @@ def decode_entry_table_cache(
     else:
         profile["flag_words"] = "undetermined"
     profile["entry_count"] = len(entries)
-    profile["truncated_by_cap"] = count > SHIMCACHE_MAX_ENTRIES
+    profile["truncated_by_cap"] = table_count > SHIMCACHE_MAX_ENTRIES
     return entries, profile
 
 
