@@ -186,7 +186,7 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.files = [{**row, "size": 6} for row in self.files[1:]]
         self.events = [
             {"timestamp": "2023-01-01T00:00:00Z", "event_type": "login", "path": "C:/x", "summary": "new", "details": {}},
-            *({**row, "summary": f"로그온 {row['summary']}"} for row in self.events),
+            *self.events,
         ]
         with mock.patch("rapidtriage.core.review_carryover.resume_bookmarks.load_source_payload", lambda path: json.loads(path.read_text(encoding="utf-8"))):
             record = self.persist()
@@ -202,22 +202,33 @@ class ResumeReviewLinkTests(unittest.TestCase):
             self.assertEqual([new[key] for key in kept], [old[key] for key in kept])
             self.assertEqual(new["review_history"][:-1], old["review_history"])
 
-        found = self.database.search_case(case_id=self.case_id, keywords=["로그온 day 2"])["matches"]
+        found = self.database.search_case(case_id=self.case_id, keywords=["day 2"])["matches"]
         self.assertEqual([(match["target_id"], match["review"]["status"]) for match in found], [(targets[1][1], "relevant")])
         self.assertEqual(self.found("user2"), 1)
         self.persist()
         self.assertEqual([self.row_of(target) for target in targets], [self.files[1], self.events[2], self.visits[1]])
 
-    def test_an_event_that_says_something_else_waits_for_the_examiner(self) -> None:
+    def test_an_event_follows_the_record_it_is_made_from(self) -> None:
+        """Its text has words of the program and values of the record in one, so only the record says whether a value changed."""
+        def sent(number: int, text: str) -> dict[str, object]:
+            return {
+                "timestamp": f"2024-05-0{number + 1}T00:00:00Z", "event_type": "visit", "path": "C:/History", "summary": text,
+                "details": {"source_record": {"output": "artifacts_browser", "row_index": number}},
+            }
+
+        self.events = [sent(0, "메일 발송: a"), sent(1, "src=10.0.0.1"), sent(2, "3회"), {**sent(0, ""), "details": {}}]
         self.persist()
-        targets = [self.mark("timeline", f"/events/{n}") for n in range(3)]
-        self.events[1]["summary"] = "day"
+        targets = [self.mark("timeline", f"/events/{n}") for n in range(4)]
+        self.reread([0, 1, 2])
+        self.visits[1]["details"]["url"] = "https://e.test/15"  # type: ignore[index]
+        self.events = [sent(0, "메일: a"), sent(1, "src=10.0.0.15"), sent(2, "3회"), {**sent(0, "user=lee"), "details": {}}]
         record = self.persist()
-        self.assertEqual((record["review_marks"]["linked"], [item["target_id"] for item in record["review_marks"]["not_linked"]]), (2, [targets[1][1]]))
+        self.assertEqual(record["review_marks"]["linked"], 2)
+        self.assertEqual([item["target_id"] for item in record["review_marks"]["not_linked"]], [targets[1][1], targets[3][1]])
         with self.database.connect() as connection:
-            (waiting,) = earlier_decisions(connection, self.case_id)
-            proposed = rows_to_confirm(connection, [waiting])
-            self.assertEqual(connection.execute("SELECT description FROM event WHERE id = ?", (proposed[targets[1]],)).fetchone()[0], "day")
+            waiting = earlier_decisions(connection, self.case_id)
+            proposed = rows_to_confirm(connection, waiting)
+            self.assertEqual(connection.execute("SELECT description FROM event WHERE id = ?", (proposed[targets[1]],)).fetchone()[0], "src=10.0.0.15")
 
     def reread(self, urls: list[int]) -> None:
         """The visits as a later parser version writes them: with one more field."""

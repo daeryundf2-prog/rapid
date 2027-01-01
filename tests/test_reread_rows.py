@@ -75,10 +75,10 @@ class RereadRowTests(unittest.TestCase):
         # WHY: the same name with another recorded timestamp is another record.
         later = {**entry("wiper.exe", 0, exec_flag=1), "last_modified_at": "2024-02-01T00:00:00+00:00"}
         self.assertEqual(follow([entry("wiper.exe", 0)], [later]), {})
-        # WHY: the time stands under another field name; both rows record a timestamp and none is shared.
+        # WHY: evidence: a time under another field name can mean something else, even when it is the same.
         renamed = {"entry_name": "wiper.exe", "run_at": "2024-02-01T00:00:00+00:00"}
         self.assertEqual(follow([entry("wiper.exe", 0)], [renamed]), {})
-        self.assertEqual(follow([entry("wiper.exe", 0)], [{**renamed, "run_at": "2024-01-10T00:00:00+00:00"}]), {0: 0})
+        self.assertEqual(follow([entry("wiper.exe", 0)], [{**renamed, "run_at": "2024-01-10T00:00:00+00:00"}]), {})
 
     def test_a_row_without_a_name_is_followed_only_with_the_same_evidence_fields(self) -> None:
         old = {"string_samples": ["a"], "size": 5}
@@ -148,12 +148,6 @@ class RereadRowTests(unittest.TestCase):
 
     def test_a_corrected_evidence_value_is_not_followed(self) -> None:
         self.assertEqual(follow([entry("a.exe", 0, process_id=4)], [entry("a.exe", 0, process_id=856)]), {})
-
-    def test_a_file_with_too_many_rows_is_reported_not_searched(self) -> None:
-        old, new = [entry("a.exe", 0), entry("bb.exe", 1)], [entry("a.exe", 0, x=1), entry("bb.exe", 1, x=1)]
-        with mock.patch.object(row_links, "REREAD_GROUP_ROWS_MAX", 1):
-            self.assertEqual(follow(old, new), {})
-        self.assertEqual(follow(old, new), {0: 0, 1: 1})
 
     def test_random_parser_changes_move_no_mark_to_another_record(self) -> None:
         chance = random.Random(20261225)

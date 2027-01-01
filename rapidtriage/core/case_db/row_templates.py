@@ -11,7 +11,7 @@ import json
 import logging
 import sqlite3
 import zlib
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from ..artifact_profiles import (
@@ -48,21 +48,24 @@ def keep_row_templates(connection: sqlite3.Connection, source_id: int, outputs: 
     )
     output = f"json_extract(data_json, '$.{ARTIFACT_DATA_LOCATOR_KEY}.output_name')"
     kept = {(str(row[0]), str(row[1])) for row in connection.execute(f"SELECT output_name, artifact_type FROM {ROW_TEMPLATE_TABLE} WHERE evidence_source_id = ?", (source_id,))}
-    first = connection.execute(
-        f"SELECT {output}, artifact_type, MIN(id) FROM artifact WHERE evidence_source_id = ? AND {output} IS NOT NULL GROUP BY 1, 2", (source_id,)
+    types = connection.execute(
+        f"SELECT DISTINCT {output}, artifact_type FROM artifact WHERE evidence_source_id = ? AND {output} IS NOT NULL", (source_id,)
     ).fetchall()
     profiles: dict[str, Mapping[str, object]] = {}
-    for name, artifact_type, row_id in first:
-        if (name, artifact_type) in kept:
-            continue
+    for name, artifact_type in types:
         if name not in profiles:
             profiles[name] = _profiles(outputs.get(name))
-        row = connection.execute(f"SELECT {artifact_data_select_sql(connection)} FROM artifact WHERE id = ?", (row_id,)).fetchone()
-        template = _proven_template(json.loads(artifact_row_data_json(row)), profiles[name])
-        if template is not None:
-            connection.execute(
-                f"INSERT INTO {ROW_TEMPLATE_TABLE} VALUES (?, ?, ?, ?)", (source_id, name, artifact_type, zlib.compress(json_text(template).encode("utf-8")))
-            )
+        profile = profiles[name].get(artifact_type)
+        if (name, artifact_type) in kept or not isinstance(profile, Mapping):
+            continue
+        rows = connection.execute(
+            f"SELECT {artifact_data_select_sql(connection)} FROM artifact WHERE evidence_source_id = ? AND {output} = ? AND artifact_type = ? ORDER BY id",
+            (source_id, name, artifact_type),
+        )
+        stored = next((data for row in rows if PROFILE_REF_KEY in (data := json.loads(artifact_row_data_json(row)))), None)
+        if stored is not None and _is_proven(stored, profile):
+            shared = json_text(profile.get("details") or {})
+            connection.execute(f"INSERT INTO {ROW_TEMPLATE_TABLE} VALUES (?, ?, ?, ?)", (source_id, name, artifact_type, zlib.compress(shared.encode("utf-8"))))
 
 
 def _profiles(output: object) -> Mapping[str, object]:
@@ -73,18 +76,13 @@ def _profiles(output: object) -> Mapping[str, object]:
     return found if isinstance(found, Mapping) else {}
 
 
-def _proven_template(stored: dict[str, object], profiles: Mapping[str, object]) -> dict[str, object] | None:
-    stored.pop(ARTIFACT_DATA_LOCATOR_KEY, None)
-    stored.pop(SHARED_DETAILS_KEY, None)
+def _is_proven(stored: dict[str, object], profile: Mapping[str, object]) -> bool:
+    """Whether the row with the shared values of ``profile`` is the one the import recorded the digest of."""
     digest = stored.pop("indexed_row_sha256", None)
-    if PROFILE_REF_KEY not in stored:
-        return {}
-    profile = profiles.get(str(stored[PROFILE_REF_KEY]))
-    if digest is None or not isinstance(profile, Mapping):
-        return None
-    template = {key: profile[key] for key in ("details", ENVELOPE_KEY) if key in profile}
-    whole = expand_profile(stored, {str(stored[PROFILE_REF_KEY]): template}, copy_templates=False)
-    return template if stable_payload_sha256(whole) == digest else None
+    for name in (ARTIFACT_DATA_LOCATOR_KEY, SHARED_DETAILS_KEY):
+        stored.pop(name, None)
+    shared = {key: profile[key] for key in ("details", ENVELOPE_KEY) if key in profile}
+    return digest == stable_payload_sha256(expand_profile(stored, {str(stored[PROFILE_REF_KEY]): shared}, copy_templates=False))
 
 
 def keep_templates_before_resume(database: Path, artifacts_dir: Path) -> None:
@@ -106,16 +104,12 @@ def keep_templates_before_resume(database: Path, artifacts_dir: Path) -> None:
         logger.warning("could not keep the shared row values of the earlier results: %s", exc)
 
 
-def row_templates(connection: sqlite3.Connection, previous: int, current: int) -> dict[TemplateKey, Mapping[str, object]]:
-    """The shared ``details`` of each output and artifact type that both imports have them for."""
+def row_templates(connection: sqlite3.Connection, source_ids: Collection[int]) -> dict[TemplateKey, Mapping[str, object]]:
+    """The ``details`` that all rows of a type share, of each output and artifact type of these imports as far as they are known."""
     if not has_table(connection, ROW_TEMPLATE_TABLE):
         return {}
     rows = connection.execute(
-        f"SELECT evidence_source_id, output_name, artifact_type, template FROM {ROW_TEMPLATE_TABLE} WHERE evidence_source_id IN (?, ?)", (previous, current)
-    ).fetchall()
-    held = {(int(row[0]), str(row[1]), str(row[2])) for row in rows}
-    return {
-        (int(source), str(output), str(artifact_type)): json.loads(zlib.decompress(template)).get("details") or {}
-        for source, output, artifact_type, template in rows
-        if (previous, output, artifact_type) in held and (current, output, artifact_type) in held
-    }
+        f"SELECT evidence_source_id, output_name, artifact_type, template FROM {ROW_TEMPLATE_TABLE} "
+        "WHERE evidence_source_id IN (SELECT value FROM json_each(?))", (json.dumps([*source_ids]),)
+    )
+    return {(int(row[0]), str(row[1]), str(row[2])): json.loads(zlib.decompress(row[3])) for row in rows}

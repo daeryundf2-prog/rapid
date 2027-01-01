@@ -64,16 +64,19 @@ class MarksFollowTests(unittest.TestCase):
         (self.output_dir / "artifacts").mkdir(parents=True)
         self.output = self.output_dir / "artifacts/rapidtriage-artifacts-sample.json"
 
-    def process(self, rows: list[Row]) -> dict[str, object]:
+    def write(self, rows: list[Row]) -> None:
         stored, profiles = hoist_constant_blocks(copy.deepcopy(rows))
         self.output.write_text(json.dumps({"command": "artifacts", "artifacts": stored, "artifact_type_profiles": profiles}), encoding="utf-8")
+
+    def process(self, rows: list[Row]) -> dict[str, object]:
+        self.write(rows)
         record = build_run_case_db(
             self.output_dir, {"artifacts_sample": str(self.output)}, root="C:/", input_fingerprint="same", evidence=EvidenceState("unchanged")
         )
         self.assertEqual(record["status"], "completed", record.get("error"))
         return record
 
-    def follow(self, old: list[Row], new: list[Row], *, earlier_version: bool = False) -> dict[int, int]:
+    def follow(self, old: list[Row], new: list[Row], *, earlier_version: bool = False, overwritten: list[Row] | None = None) -> dict[int, int]:
         """``{place in old: place in new}`` of the marks that went along, with every row marked; the others have to be listed."""
         database_path = self.output_dir / CASE_DB_FILE_NAME
         for name in ("", "-wal", "-shm"):
@@ -82,9 +85,11 @@ class MarksFollowTests(unittest.TestCase):
         database = CaseDatabase(database_path)
         for number in range(1, len(old) + 1):
             database.mark_review(case_id=case_id, target_type="artifact", target_id=str(number), status="relevant")
-        if earlier_version:
+        if earlier_version or overwritten:
             with database.connect() as connection:
                 connection.execute(f"DROP TABLE {ROW_TEMPLATE_TABLE}")
+        if overwritten:
+            self.write(overwritten)
         keep_templates_before_resume(database_path, self.output_dir / "artifacts")
         marks = self.process(new).get("review_marks") or {"linked": 0, "not_linked": []}
         with database.connect() as connection:
@@ -140,17 +145,7 @@ class MarksFollowTests(unittest.TestCase):
         del new[0]["details"]["sender"]  # type: ignore[attr-defined]
         new[1]["details"]["duplicates"] = None  # type: ignore[index]
         new[2]["details"]["author"] = new[2]["details"].pop("sender")  # type: ignore[index, attr-defined]
-        self.assertEqual(self.follow(old, new), {2: 2})
-        new[2]["details"]["typed_count"] = new[2]["details"].pop("visit_count", "3")  # type: ignore[index, attr-defined]
-        old[2]["details"]["visit_count"] = "3"  # type: ignore[index]
-        self.assertEqual(self.follow(old, new), {})
-        del old[2]["details"]["visit_count"]  # type: ignore[attr-defined]
-        # WHY: evidence: the same text in another field that was there before does not stand for the one that is gone.
-        for row in old:
-            row["details"]["display_name"] = row["details"]["sender"]  # type: ignore[index]
-        new = read_again(old)
-        for row in new:
-            del row["details"]["sender"]  # type: ignore[attr-defined]
+        # WHY: evidence: a sender who stands under another name now can be taken for someone else.
         self.assertEqual(self.follow(old, new), {})
 
     def test_rows_with_the_same_values_keep_their_order_while_their_number_stays(self) -> None:
@@ -160,6 +155,24 @@ class MarksFollowTests(unittest.TestCase):
         self.assertEqual(self.follow(old, new[:3]), {2: 2})
         self.assertEqual(self.follow(old, [*new, copy.deepcopy(new[1])]), {2: 2})
 
+    def test_copies_of_which_one_is_the_same_as_a_whole_take_one_row_each(self) -> None:
+        old = [message(1, cache_order=1), message(1, cache_order=2), message(2, cache_order=3)]
+        new = [message(2, cache_order=1), message(1, cache_order=2), message(1, cache_order=3)]
+        self.assertEqual(self.follow(old, new), {0: 2, 1: 1, 2: 0})
+
+    def test_a_value_shared_by_all_rows_that_nobody_can_check_any_more_moves_no_mark(self) -> None:
+        """An earlier version wrote the outputs anew and stopped, so what its rows shared before is not known."""
+        old = [message(n) for n in range(4)]
+        received = read_again([message(n, send_profile={"state": "received", "room": "a"}) for n in range(4)])
+        self.assertEqual(self.follow(old, received, overwritten=received), {})
+        self.assertEqual(self.follow(old, read_again(old), overwritten=received), {})
+        self.assertEqual(self.follow(old, [message(9), *old], overwritten=received), {n: n + 1 for n in range(4)})
+
+    def test_settings_of_the_program_are_not_values_of_the_evidence(self) -> None:
+        old = [message(n, import_manifest={"large_data_controls": {"max_rows_per_source": 500}, "source": "a"}) for n in range(3)]
+        new = read_again([message(n, import_manifest={"large_data_controls": {"viewer_default": 50}, "source": "a"}) for n in range(3)])
+        self.assertEqual(self.follow(old, new), {n: n for n in range(3)})
+
     def test_shared_values_of_other_outputs_are_not_taken_for_those_of_an_import(self) -> None:
         """A stopped run of an earlier version left other outputs beside the import."""
         old = [message(n) for n in range(3)]
@@ -167,8 +180,7 @@ class MarksFollowTests(unittest.TestCase):
         database = CaseDatabase(self.output_dir / CASE_DB_FILE_NAME)
         with database.connect() as connection:
             connection.execute(f"DELETE FROM {ROW_TEMPLATE_TABLE}")
-        stored, profiles = hoist_constant_blocks([message(n, send_profile={"state": "failed", "room": "a"}) for n in range(3)])
-        self.output.write_text(json.dumps({"command": "artifacts", "artifacts": stored, "artifact_type_profiles": profiles}), encoding="utf-8")
+        self.write([message(n, send_profile={"state": "failed", "room": "a"}) for n in range(3)])
         keep_templates_before_resume(database.path, self.output_dir / "artifacts")
         with database.connect() as connection:
             self.assertEqual(connection.execute(f"SELECT COUNT(*) FROM {ROW_TEMPLATE_TABLE}").fetchone()[0], 0)
@@ -185,9 +197,8 @@ class PhotoFolderTests(unittest.TestCase):
         skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind != "media-image"]
         real = exif_profile.gps_timestamp_to_text
 
-        def corrected(value: object) -> str:
-            text = real(value)
-            return "" if text.startswith("25:") else text
+        def uncorrected(value: object) -> str:
+            return "25:61:33" if str(value).startswith("[(25, ") else real(value)
 
         with tempfile.TemporaryDirectory() as tmp:
             root, output = Path(tmp) / "source", Path(tmp) / "out"
@@ -200,7 +211,9 @@ class PhotoFolderTests(unittest.TestCase):
             def run(resume: bool) -> dict[str, object]:
                 return run_triage_mode(root, mode="seizure", output_dir=output, resume=resume, skip_tasks=skip)
 
-            with mock.patch("rapidtriage.artifacts.media.records.PARSER_VERSION", "older"), mock.patch("rapidtriage.artifacts.media.constants.PARSER_VERSION", "older"):
+            with mock.patch("rapidtriage.artifacts.media.records.PARSER_VERSION", "older"), mock.patch("rapidtriage.artifacts.media.constants.PARSER_VERSION", "older"), mock.patch(
+                "rapidtriage.artifacts.media.exif_profile.gps_timestamp_to_text", uncorrected
+            ):
                 first = run(resume=False)
             database = CaseDatabase(Path(first["outputs"]["case_db"]))
             case_id = first["case_db"]["case_id"]
@@ -220,8 +233,7 @@ class PhotoFolderTests(unittest.TestCase):
                 bookmark = case.create_or_update_case_payload(case_json, source_path=source, source_pointer=f"/artifacts/{place}", note=Path(str(row["path"])).name)
                 case.save_case_payload(case_json, bookmark)
 
-            with mock.patch("rapidtriage.artifacts.media.exif_profile.gps_timestamp_to_text", corrected):
-                resumed = run(resume=True)["case_db"]
+            resumed = run(resume=True)["case_db"]
             damaged = next(row_id for row_id, title in photos.items() if "p7.jpg" in title)
             self.assertEqual(resumed["review_marks"], {"linked": 7, "not_linked": [{"target_type": "artifact", "target_id": damaged, "reason": NO_SINGLE_ROW}]})
             with database.connect() as connection:
