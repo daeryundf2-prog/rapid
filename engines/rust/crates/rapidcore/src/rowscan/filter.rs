@@ -32,8 +32,8 @@ struct FilterScan {
     profiles: ProfileSpecs,
 }
 
-/// A profile can change the time or raise when expanding even an unrelated coded
-/// column. Let Python handle those rows before applying any predicate to them.
+/// A profile can change the time, and a code outside its list becomes an error
+/// record. Let Python handle those rows before applying any predicate to them.
 fn profile_safe(row: &Map<String, Value>, profiles: &ProfileSpecs, uses_time: bool) -> bool {
     if profiles.is_empty() {
         return true;
@@ -59,9 +59,7 @@ fn profile_safe(row: &Map<String, Value>, profiles: &ProfileSpecs, uses_time: bo
         return false;
     }
     codes.iter().all(|(key, length)| match details.get(key) {
-        Some(Value::Number(n)) => n
-            .as_i64()
-            .is_some_and(|i| i >= -(*length as i64) && i < *length as i64),
+        Some(Value::Number(n)) => n.as_i64().is_some_and(|i| i >= 0 && i < *length as i64),
         _ => true,
     })
 }

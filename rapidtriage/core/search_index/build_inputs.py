@@ -16,6 +16,7 @@ from ..analysis_state import STATE_FILE_NAME, TERMINAL_STATUSES, read_analysis_s
 from ..artifact_profiles import (
     PROFILE_REF_KEY,
     PROFILES_PAYLOAD_KEY,
+    decoded_details,
     expand_profile,
     payload_row_kernels,
     read_artifact_output_head,
@@ -72,14 +73,7 @@ def _varying_details(raw: Mapping[str, object], profiles: Mapping[str, object]) 
     details = raw.get("details") if isinstance(raw.get("details"), Mapping) else {}
     profile = profiles.get(str(raw.get(PROFILE_REF_KEY) or ""))
     codes = profile.get("codes") if isinstance(profile, Mapping) else None
-    if not isinstance(codes, Mapping):
-        return details
-    resolved = dict(details)
-    for key, values in codes.items():
-        index = resolved.get(key)
-        if isinstance(index, int) and not isinstance(index, bool) and isinstance(values, list) and 0 <= index < len(values):
-            resolved[key] = values[index]
-    return resolved
+    return decoded_details(details, codes) if isinstance(codes, Mapping) else details
 
 
 def large_types(head: Mapping[str, object]) -> set[str]:

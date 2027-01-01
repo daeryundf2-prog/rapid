@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.system.webshell import (
@@ -22,10 +23,14 @@ class ServerLogTests(TemporaryRoot):
         }
 
     def test_path_decoding(self):
-        names = ["a+b.php", "a b.php", "a%20b.php", "a?b.php"]
+        targets = {"a+b.php": "a+b.php", "a b.php": "a%20b.php", "a%20b.php": "a%2520b.php"}
+        # WHY: no evidence file on a Windows volume has "?" in its name.
+        if os.name != "nt":
+            targets["a?b.php"] = "a%3Fb.php"
+        names = list(targets)
         log = "\n".join(
             self.apache.replace("/b", "/" + target + "?q=x+y").replace("192.0.2.2", f"192.0.2.{i}")
-            for i, target in enumerate(("a+b.php", "a%20b.php", "a%2520b.php", "a%3Fb.php"), 2)
+            for i, target in enumerate(targets.values(), 2)
         )
         hits = self.matches(log, names)
         for i, name in enumerate(names, 2):

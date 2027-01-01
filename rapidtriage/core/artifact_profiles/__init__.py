@@ -27,7 +27,7 @@ per-record candidate lists (§7 I12).
 
 from __future__ import annotations
 
-from .expansion import _merge, _merge_shared, expand_profile
+from .expansion import _merge, _merge_shared, decoded_details, expand_profile
 from .hoist_rules import (
     _MISSING,
     ENVELOPE_KEY,
@@ -75,6 +75,7 @@ __all__ = [
     "_split",
     "_strip_level",
     "cap_list_field",
+    "decoded_details",
     "expand_profile",
     "hoist_constant_blocks",
     "is_hoistable_detail_key",
