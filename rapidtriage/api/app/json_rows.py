@@ -33,10 +33,10 @@ import os
 import re
 import threading
 from array import array
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, overload
+from typing import IO, Any, TypeVar, overload
 
 from ...core.jobs import (
     OUTPUT_JSON_CACHE_MAX_BYTES,
@@ -55,6 +55,7 @@ _BREAKS = (b"\n", b"\r\n")
 _ELEMENT_GAPS = (b",\n", b",\r\n")
 _ARRAY_TAILS = (b"\n  ", b"\r\n  ")
 INDEX_CACHE_SIZE = 4
+DerivedT = TypeVar("DerivedT")
 # Bytes read per step of the layout scan and of the element check.
 SCAN_CHUNK_BYTES = 16 * 1024 * 1024
 # Raw JSON bytes of parsed top-level values one index keeps (larger values are parsed on use).
@@ -237,6 +238,7 @@ class JsonRowIndex:
         self._values = values  # parsed top-level values kept (shared, read-only)
         self._value_bytes = sum(members[key][1] - members[key][0] for key in values)
         self._lock = threading.Lock()
+        self._derived: SingleFlightIndexCache[Any] = SingleFlightIndexCache(INDEX_CACHE_SIZE)
 
     @property
     def stamp(self) -> tuple[object, ...]:
@@ -301,6 +303,11 @@ class JsonRowIndex:
                 self._values[key] = parsed
                 self._value_bytes += end - start
         return parsed
+
+    def derived(self, key: tuple[object, ...], build: Callable[[], DerivedT]) -> DerivedT:
+        """``build()`` computed once per ``key`` for this file revision (single-flight; it is dropped
+        with the index, so a rewritten output never serves an older value)."""
+        return self._derived.get_or_build((key,), build)
 
     def payload_with_placeholders(self, row_keys: Iterable[str]) -> dict[str, object]:
         """The top-level object in file order; members in ``row_keys`` are empty lists (never parsed)."""
