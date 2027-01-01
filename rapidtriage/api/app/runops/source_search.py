@@ -301,10 +301,6 @@ def build_archived_source_search(
         item["source_name"] = entry_path.name
         item["container_path"] = str(archive_path)
         item["archive_entry"] = archive_entry
-        item["citation"] = (
-            f"{archive_path.name}::{displayed_entry} line {item.get('line')} "
-            f"offset {item.get('offset')} keyword {item.get('keyword')}"
-        )
         if isinstance(item.get("citation_profile"), MutableMapping):
             item["citation_profile"]["source_path"] = display_path
             item["citation_profile"]["source_name"] = entry_path.name

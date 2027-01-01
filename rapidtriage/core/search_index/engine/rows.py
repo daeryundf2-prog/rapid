@@ -96,6 +96,7 @@ def _row_payload(
     fields.pop(INVALID_UNICODE_FIELD, None)
     names = indexed_attachments(fields) if first is not None else []
     ts = row["ts"]
+    labels = row["ts_labels"].split(",") if "ts_labels" in row.keys() else []
     payload: dict[str, object] = {
         "doc_id": int(row["doc_id"]),
         "group_id": int(row["group_id"]),
@@ -113,7 +114,7 @@ def _row_payload(
         "ts_local": ms_to_iso(ts, tz) if ts is not None else None,
         "ts_wall": row["ts_wall"] or None,
         "ts_kind": row["ts_kind"] or None,
-        "ts_kinds": ts_kinds if ts_kinds is not None else ([row["ts_kind"]] if row["ts_kind"] else []),
+        "ts_kinds": ts_kinds if ts_kinds is not None else list(dict.fromkeys(filter(None, (row["ts_kind"], *labels)))),
         "actor": row["actor"],
         "computer": row["computer"],
         "hashes": {"md5": row["md5"] or None, "sha1": row["sha1"] or None, "sha256": row["sha256"] or None},
@@ -127,6 +128,15 @@ def _row_payload(
         "pii": None,
         "masked_preview": [],
     }
+    if "candidates" in row.keys() and row["candidates"]:
+        candidates: dict[str, list[str]] = {}
+        for pair in row["candidates"].split(","):
+            algorithm, _, digest = pair.partition(":")
+            candidates.setdefault(algorithm, []).append(digest)
+        for algorithm, values in candidates.items():
+            if len(values) > 1:
+                payload["hashes"][algorithm] = None
+                payload.setdefault("hash_candidates", {})[algorithm] = values
     return flagged(payload, path)
 
 
@@ -135,7 +145,9 @@ def fetch_rows(connection: sqlite3.Connection, doc_ids: list[int]) -> dict[int, 
         return {}
     marks = ", ".join("?" for _ in doc_ids)
     rows = connection.execute(
-        "SELECT d.*, p.text AS ptext, p.fields_json AS pfields FROM search_doc d JOIN search_doc p ON p.doc_id = d.group_id "
+        "SELECT d.*, p.text AS ptext, p.fields_json AS pfields, "
+        "(SELECT group_concat(algorithm || ':' || value) FROM search_hash h WHERE h.doc_id = p.doc_id) AS candidates "
+        "FROM search_doc d JOIN search_doc p ON p.doc_id = d.group_id "
         f"WHERE d.doc_id IN ({marks})",
         doc_ids,
     ).fetchall()

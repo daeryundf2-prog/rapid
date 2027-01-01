@@ -17,8 +17,8 @@ from ....core.docs import redact_document_text
 from ....core.textnorm import (
     FoldedText,
     first_hits,
+    normalize_nfc,
     normalize_search_term,
-    normalize_search_text,
 )
 from ..constants import SOURCE_TEXT_MAX_BYTES, SOURCE_TEXT_REDACTION_MARGIN_BYTES
 from ..helpers import optional_int_for_api
@@ -31,6 +31,16 @@ _CHARACTER_BREAK = re.compile(rb"[\x00-\x40]")
 _REPLACED = re.compile("\ufffd")
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 MASKED_HIT_SNIPPET = "(가린 비밀 값과 겹치는 일치입니다. 내용은 이 위치의 헥스에서 확인하세요)"
+
+
+def source_terms(keywords: Sequence[str]) -> list[str]:
+    """One resume position per distinct normalized term, in input order."""
+    terms: dict[str, str] = {}
+    for item in keywords:
+        term = normalize_nfc(item.strip()).lower()
+        if term:
+            terms.setdefault(normalize_search_term(term), term)
+    return list(terms.values())
 
 
 def search_text_content(text: str, keywords: Sequence[str], *, limit: int, context: int) -> list[dict[str, object]]:
@@ -243,6 +253,25 @@ def text_encoding_diagnostics(source_path: Path) -> dict[str, object]:
     return _encoding_diagnostics(encoding, {encoding.codec}, damaged, encoding.start + first if damaged else None)
 
 
+def _window_hits(window: _Window, shown: str, terms: list[str], ends: list[int]) -> Iterator[tuple[int, int, int]]:
+    """Merge independent searches in source order, breaking ties by keyword order."""
+    folded = FoldedText(shown[window.first:])
+
+    def hits(index: int, term: str) -> Iterator[tuple[int, int, int]]:
+        start = window.first
+        remaining = ends[index] - window.start
+        while remaining > 0 and start < window.last:
+            remaining -= _source_length(window.text[start], window.codec)
+            start += 1
+        if start >= window.last:
+            return
+        text = folded if start == window.first else FoldedText(shown[start:])
+        for begin, end, _ in first_hits(text, [term]):
+            yield start + begin, start + end, index
+
+    return heapq.merge(*(hits(i, term) for i, term in enumerate(terms)), key=lambda hit: (hit[0], hit[2]))
+
+
 def search_large_byte_window_file(
     source_path: Path,
     keywords: Sequence[str],
@@ -264,8 +293,12 @@ def search_large_byte_window_file(
     start_offset = min(max(encoding.start, resume_offset), file_size)
     start_offset -= (start_offset - encoding.start) % encoding.unit
     scan_stop = min(file_size, start_offset + max(4, int(max_scan_bytes)))
-    terms = [keyword for keyword in keywords if keyword]
-    pattern = re.compile("|".join(f"({re.escape(normalize_search_term(term))})" for term in terms))
+    terms = source_terms(keywords)
+    # WHY: A search can stop inside overlapping hits. Each term resumes at its first unread byte.
+    resume_ends = (resume_state or {}).get("term_ends")
+    ends = [start_offset] * len(terms)
+    if isinstance(resume_ends, list) and len(resume_ends) == len(terms):
+        ends = [max(start_offset, optional_int_for_api(value) or 0) for value in resume_ends]
     longest = max((len(unicodedata.normalize("NFD", term)) for term in terms), default=0)
     margin = max(SOURCE_TEXT_REDACTION_MARGIN_BYTES, 4 * longest)
     margin += -margin % 4
@@ -282,15 +315,9 @@ def search_large_byte_window_file(
             shown = _LONE_SURROGATE.sub("\ufffd", window.text)
             masked: str | None = None
             measured, offset, last, position = window.first, window.start, window.last, window.end
-            folded = FoldedText(shown)
-            previous = window.first - 1
-            for found in pattern.finditer(folded.folded, len(normalize_search_text(shown[: window.first]))):
-                begin, end = folded.span(*found.span())
+            for begin, end, term_index in _window_hits(window, shown, terms, ends):
                 if begin >= window.last:
                     break
-                if begin <= previous:
-                    continue
-                previous = begin
                 offset += _source_length(window.text[measured:begin], window.codec)
                 measured = begin
                 byte_length = _source_length(window.text[begin:end], window.codec)
@@ -298,7 +325,7 @@ def search_large_byte_window_file(
                     masked = redact_document_text(source_path, shown)
                 matches.append(
                     {
-                        "keyword": terms[(found.lastindex or 1) - 1],
+                        "keyword": terms[term_index],
                         "line": f"byte:{offset}",
                         "offset": offset,
                         "offset_hex": f"0x{offset:08x}",
@@ -306,10 +333,10 @@ def search_large_byte_window_file(
                         "snippet": _masked_snippet(source_path, shown, masked, begin, end, context=context),
                     }
                 )
+                ends[term_index] = offset + byte_length
                 if len(matches) >= limit:
-                    last, position = end, offset + byte_length
+                    last, position = (end, offset + byte_length) if len(terms) == 1 else (begin, offset)
                     break
-                position = max(window.end, offset + byte_length)
             read = window.text[window.first : last]
             if not read.isascii():
                 codecs_used.add(window.codec)
@@ -331,6 +358,8 @@ def search_large_byte_window_file(
             "scanned_bytes": position - start_offset,
             "match_count": len(matches),
         }
+        if any(end > position for end in ends):
+            next_resume_state["term_ends"] = ends
         if limit_reached:
             next_resume_state["last_match_offset"] = matches[-1]["offset"]
     truncated = next_resume_state is not None
