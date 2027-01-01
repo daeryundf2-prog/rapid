@@ -4,11 +4,12 @@
 
 ### What you will notice first
 
-- A case that is processed again keeps the marks, bookmarks and notes on every record whose values did not change. The others are listed to be looked at again.
+- Evidence that is processed again into the same folder keeps the marks, bookmarks and notes on every record whose values did not change. The others
+  are listed to be looked at again.
 - A whole case goes to another PC as one file and goes on there. The file has no password.
 - A file named with `~` in the evidence no longer opens the one in the home folder of the examiner.
-- Many records that were left out or read wrongly are there: mail, documents, phones, messengers, the registry and the event logs. Resume a case of an
-  earlier version, or process it anew, to read them.
+- Many records that were left out or read wrongly are there: mail, documents, phones, messengers, the registry and the event logs. Process the evidence
+  of an earlier case again to read them; 이어서 실행 is only for a job that did not finish.
 - Ticked rows, all results and the report carry the information of the original files, as Excel, CSV or JSON.
 
 ### Added
