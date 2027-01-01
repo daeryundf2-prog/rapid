@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import io
 import json
 import os
 import random
@@ -41,8 +42,14 @@ from rapidtriage.core.e01_lazy import (
 )
 from rapidtriage.core.e01_native.ntfs_streams import EXTEND_RECORD
 from rapidtriage.core.ewf_chunks import structure_digest
+from rapidtriage.core.image_io import imread_unicode_safe
 from rapidtriage.core.jobs.execution import execute_run_request
 from rapidtriage.core.jobs.records import RunRequest
+from rapidtriage.core.kakaotalk_residue_memory import (
+    ResidueSourceStatus,
+    iter_native_segments,
+)
+from rapidtriage.core.memscan import resolve_memscan_engine
 from rapidtriage.core.native_engines import E01_MATERIALIZE_ENV
 from rapidtriage.core.run.source import unread_evidence_note
 from rapidtriage.core.run.stage_reuse import NON_REUSABLE_COLLECTION_STATUSES
@@ -565,6 +572,32 @@ class OnDemandExtractionTests(unittest.TestCase):
             # WHY: format: a registry hive is no database; SQLite says so only after it read the content.
             with self.assertRaisesRegex(sqlite3.DatabaseError, "not a database"):
                 connection.execute("SELECT * FROM sqlite_master")
+
+    def test_programs_that_open_a_path_without_python_are_given_whole_files(self) -> None:
+        with mock.patch.dict(os.environ, {"RAPIDTRIAGE_MEMSCAN_ENGINE": "rust"}):
+            engine = resolve_memscan_engine()
+        if engine.active != "rust":
+            self.skipTest("rapid_memscan_native is not built")
+
+        class KnownByItsHead(type(Path())):  # type: ignore[misc]
+            """WHY: provenance: the index answers ``open`` with the stored head, so Python opens nothing that would fill the evidence file."""
+
+            def open(self, *_args: object, **_options: object) -> io.BytesIO:
+                return io.BytesIO()
+
+        names = ["Windows/System32/config/SOFTWARE", "Windows/System32/config/SAM"]
+        sizes = [(self.full_root / name).stat().st_size for name in names]
+        status = ResidueSourceStatus(self.lazy_root / names[0], "pagefile", sizes[0])
+        segments = iter_native_segments(engine, KnownByItsHead(self.lazy_root / names[0]), status, 1 << 24)
+        pages = sizes[0] // 4096 * 4096
+        self.assertEqual(b"".join(data[start:end] for data, _pages, start, end in segments)[:pages], (self.full_root / names[0]).read_bytes()[:pages])
+
+        def native(path: str) -> bytes:
+            return next(engine.module.ResidueReader.raw(path, sizes[1], 1 << 24))[0]
+
+        read = imread_unicode_safe(SimpleNamespace(imread=native), self.lazy_root / names[1])
+        pages = sizes[1] // 4096 * 4096
+        self.assertEqual(read[:pages], (self.full_root / names[1]).read_bytes()[:pages])
 
     def test_a_name_that_is_not_there_stays_missing(self) -> None:
         with self.assertRaises(FileNotFoundError):
