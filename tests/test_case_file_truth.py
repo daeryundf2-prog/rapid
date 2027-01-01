@@ -22,8 +22,10 @@ from rapidtriage.core.case_db.row_templates import keep_row_templates
 from rapidtriage.core.case_db.run_search_rows import create_row_indexes
 from rapidtriage.core.case_db.schema import apply_schema
 from rapidtriage.core.case_package import PackageStopped, stale_hash
-from rapidtriage.core.case_package.databases import database_problem, known_shapes
+from rapidtriage.core.case_package.databases import database_problem, is_database, known_shapes
+from rapidtriage.core.run.pipeline import run_triage_mode
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
+from tests.earlier_decision_support import LIVE, SKIPPED, stick
 from tests.fat_volume_gen import FatBuilder
 from tests.test_case_file_image import _ok, _tree
 from tests.test_case_files import (  # noqa: F401 - pc and given are fixtures
@@ -180,6 +182,42 @@ def test_every_table_that_the_program_adds_later_is_known(tmp_path: Path) -> Non
         connection.execute("ANALYZE")
         connection.commit()
     assert database_problem(database) == ""
+
+
+def test_a_case_that_was_processed_again_and_worked_on_arrives(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
+    here, there, image, folder = pc("sender"), pc("receiver"), tmp_path / "증거" / "stick.dd", tmp_path / "run"
+    image.parent.mkdir()
+    image.write_bytes(stick())
+    case = _ok(here.post("/api/cases", json={"case_number": "7"}))["case"]["case_id"]
+    item = _ok(here.post(f"/api/cases/{case}/evidence", json={"path": str(image), "source_type": "raw", "evidence_number": "1"}))["evidence"]
+    run = _ok(here.post(f"/api/cases/{case}/runs", json={"evidence_citation_id": item["citation_id"], "mode": "fraud", "output_dir": str(folder), "wait": True}))["run"]["run_id"]
+    url = f"/api/runs/{run}"
+    opened = _ok(here.post(f"{url}/case-db/ensure", json={}))
+    place = {"database": opened["database"], "case_id": opened["case_id"]}
+
+    targets = [{"collection": "files", "locator": "/candidates/0"}, {"collection": "timeline", "locator": "/events/0"}]
+    _ok(here.post("/api/case-db/review-batch", json={**place, "run_id": run, "status": "relevant", "targets": targets}))
+    image.write_bytes(stick(LIVE))
+    run_triage_mode(image, mode="fraud", output_dir=folder, read_only=True, skip_groups=SKIPPED, resume=True)
+    waiting = _ok(here.get(f"{url}/earlier-decisions"))
+    assert waiting["entries"]
+    _ok(here.post(f"{url}/earlier-decisions", json={"answer": "confirm", "ids": [waiting["entries"][0]["id"]], "outputs_id": waiting["outputs_id"]}))
+    _ok(here.post("/api/case-db/saved-searches", json={**place, "name": "메모", "keywords": ["note"]}))
+    _ok(here.post(f"/api/cases/{opened['case_id']}/tags", params={"run_id": run}, json={"name": "확인", "color_token": "tag-1"}))
+    _ok(here.post(f"{url}/memory", json={"entries": [{"kind": "open_item", "text": "남은 일"}]}))
+    _ok(here.post(f"{url}/search/index/build", json={}))
+    ready_by = time.monotonic() + 60
+    while (state := here.get(f"{url}/search/index").json()["status"]) in {"none", "building"} and time.monotonic() < ready_by:
+        time.sleep(0.05)
+    assert state == "ready"
+    _ok(here.post(f"{url}/search/query", json={"q": "note"}))
+
+    databases = [file for file in folder.rglob("*") if file.is_file() and is_database(file)]
+    assert len(databases) >= 2
+    assert {file.name: problem for file in databases if (problem := database_problem(file))} == {}
+    path, result = _sent(here, case, tmp_path)
+    assert result["left_out"] == []
+    _import(there, path)
 
 
 def test_files_of_the_evidence_that_are_called_like_those_of_rapid_arrive(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
