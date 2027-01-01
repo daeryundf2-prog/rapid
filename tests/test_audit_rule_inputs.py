@@ -163,6 +163,26 @@ class MessageFieldTests(unittest.TestCase):
 
 
 class ShortcutTimeTests(unittest.TestCase):
+    def test_zero_target_times_use_the_header_for_local_and_network_links(self) -> None:
+        from rapidtriage.artifacts.windows.recent_files import (
+            parse_lnk_metadata_from_bytes,
+        )
+        from tests.test_d19_formats import lnk_header
+        from tests.test_parser_quality_prefetch_lnk import (
+            link_info_local,
+            link_info_network,
+        )
+
+        local = link_info_local(1, "L", "C:\\Lab\\", "notes.txt")
+        network = link_info_network(r"\\lab\share", "notes.txt")
+        rows = []
+        for info, ticks in ((local, 0), (network, 0), (b"", 0), (network, 2**64 - 1), (local, 2**64 - 1)):
+            header = bytearray(lnk_header(2 if info else 0))
+            struct.pack_into("<Q", header, 0x24, ticks)
+            rows.append({"artifact_type": "recent-shortcut", "details": parse_lnk_metadata_from_bytes(bytes(header) + info + bytes(4))})
+        flags, _ = run_rows({"recent-files": rows})
+        self.assertEqual([r["index"] for r in flags["lnk.timestamp_anomaly"]], [0, 1])
+
     def test_shortcut_file_times_come_from_the_image_listing(self) -> None:
         """MS-SHLLINK holds no time of the link file itself; $STANDARD_INFORMATION of the listing does. A copy's time is none."""
         folder = r"C:\Users\kim\Recent"
