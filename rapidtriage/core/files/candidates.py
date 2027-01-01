@@ -470,6 +470,7 @@ _DELETED_PATH_NOTES = {
     PATH_PARENT_REUSED: "상위 폴더 기록이 다른 파일에 재사용되어 원래 경로의 앞부분을 알 수 없습니다.",
     PATH_UNNAMED: "레코드에 파일 이름이 없어 원래 이름과 경로를 알 수 없습니다.",
 }
+NAME_TIMES_NOTE = "시각은 $STANDARD_INFORMATION이 없어 $FILE_NAME에 적힌 값입니다."
 _DELETED_CONFIDENCE = {CONTENT_RESIDENT: "high", CONTENT_EMPTY: "high", CONTENT_FREE: "medium"}
 
 
@@ -510,7 +511,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
             if written and isinstance(valid, int)
             else "",
             _DELETED_PATH_NOTES.get(path_state, ""),
-            "시각은 $STANDARD_INFORMATION이 없어 $FILE_NAME에 적힌 값입니다." if row.get("time_source") == "$FILE_NAME" else "",
+            NAME_TIMES_NOTE if row.get("time_source") == "$FILE_NAME" else "",
             _name_times_note(row.get("name_times")),
             "폴더 목록에 항목이 남아 기존 파일 위치에도 추출했지만 MFT에는 삭제로 기록되어 있습니다."
             if row.get("still_indexed")

@@ -56,7 +56,7 @@ from .ocr import (
     korean_ocr_row_details,
     ocr_engine_error,
 )
-from .registry import ARTIFACT_EXPORT_KIND, KIND_RUNNERS
+from .registry import ARTIFACT_EXPORT_KIND, KIND_RUNNERS, SELECTION_EXPORT_KIND
 from .row_titles import analysis_kind_label, analysis_row_title
 from .url_carve import UrlCarveOptions
 from .vsc import reject_output_in_evidence
@@ -68,6 +68,7 @@ __all__ = [
     "OCR_ENGINE_MISSING_MESSAGE",
     "OCR_ROW_FAILED_PREFIX",
     "OCR_ROW_REASONS",
+    "SELECTION_EXPORT_KIND",
     "USN_WINDOW_BYTES",
     "USN_WINDOW_OVERLAP",
     "UrlCarveOptions",
