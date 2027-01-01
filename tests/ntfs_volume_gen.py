@@ -563,7 +563,7 @@ class VolumeBuilder:
         for cluster in range(total_clusters):
             if cluster not in self.free_clusters:
                 volume_bitmap[cluster // 8] |= 1 << (cluster % 8)
-        # The bitmap of the $MFT lies in the last cluster of $Bitmap, behind the end of its data, so that it moves nothing.
+        # WHY: format: the bitmap of the $MFT lies in the last cluster of $Bitmap, behind the end of its data, so that it moves nothing.
         assert (total_clusters + 7) // 8 <= 3 * CLUSTER and mft_clusters * CLUSTER // RECORD <= 8 * CLUSTER
         self.write_runs([(bitmap_lcn, 4)], bytes(volume_bitmap))
         mft_size = mft_clusters * CLUSTER
