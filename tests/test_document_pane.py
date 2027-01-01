@@ -310,7 +310,7 @@ def test_a_hwp_record_that_goes_back_does_not_have_its_text_read_again(tmp_path:
 
 
 def test_a_secret_that_the_end_of_the_drawing_cuts_in_two_is_not_drawn(tmp_path: Path) -> None:
-    key = "".join(f"<w:r><w:t>{part}</w:t></w:r>" for part in ("-----BEGIN RSA PRI", "VATE KEY----- MIIE"))
+    key = "".join(f"<w:r><w:t>{part}</w:t></w:r>" for part in ("-----BEGIN RSA PRI", "VATE KEY----- " + "MIIE" * 16))
     look = _pane(_docx(tmp_path / "a.docx", f"<w:p><w:r><w:t>{'가' * 11_990}</w:t></w:r></w:p><w:p>{key}</w:p>"))
     assert "비밀값" in look["reason"]
     groups = "\n".join(f"{at},,{group}," for at, group in enumerate(["123453", "234564", "345675", "456786", "567897", "111111", "222222", "333333"]))
