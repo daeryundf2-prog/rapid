@@ -148,6 +148,25 @@ class ExifMeaningTests(unittest.TestCase):
         self.assertEqual((profile["make"], profile["datetime_original_iso"], profile["latitude"], profile["longitude"]), ("Apple", "2024-08-21T22:55:34+09:00", -37.5583333, -127.0))
         self.assertEqual(profile["gps_timestamp"], "2026-05-14T10:20:30.500000Z")
 
+    def test_a_position_without_its_hemisphere_is_no_place(self) -> None:
+        """Exif 4.6.6: GPSLatitudeRef (N/S) and GPSLongitudeRef (E/W) give the sign; without them Sydney (33°52'S,
+        151°12'E) could be anywhere of four places, so there is no map marker, only the stored degrees."""
+        position = [(2, 5, [(33, 1), (52, 1), (0, 1)]), (4, 5, [(151, 1), (12, 1), (0, 1)])]
+        for refs, expected in (
+            ([(1, 2, "S"), (3, 2, "E")], ("parsed", True, -33.8666667, 151.2, "ready", None)),
+            ([], ("gps-hemisphere-unknown", False, None, None, "not-ready", {"latitude": 33.8666667, "longitude": 151.2})),
+            ([(1, 2, "X"), (3, 2, "E")], ("gps-hemisphere-unknown", False, None, 151.2, "not-ready", {"latitude": 33.8666667})),
+        ):
+            with self.subTest(refs=refs):
+                data = build_tiff("<", [], None, refs + position)
+                profile = exif_profile.build_native_exif_profile({"exif": tiff.parse_tiff_exif(data, 0, len(data))}, label="x")
+                self.assertEqual(
+                    (profile["status"], profile["has_gps"], profile["latitude"], profile["longitude"], profile["map_marker"]["status"],
+                     profile.get("coordinate_degrees_without_hemisphere")),
+                    expected,
+                )
+                self.assertEqual("gps_latitude" in exif_profile.image_exif_top_level_fields(profile), expected[1])
+
 
 class BaseMediaBoxTests(unittest.TestCase):
     def test_ftyp_sizes(self) -> None:
