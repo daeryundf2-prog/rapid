@@ -17,9 +17,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
-from ..e01_lazy import PLAN_FILE_NAME, STATS_FILE_NAME
 from ..evidence_text import plain_text
-from ..run.output_claim import RUN_LOCK_NAME
 from ..run_summary_file import RECEIVED_NAME, RUN_SUMMARY_NAME
 from .contents import (
     CASE_NAME,
@@ -37,6 +35,7 @@ from .contents import (
     most_manifest_bytes,
     name_problem,
     named_as_database,
+    only_for_one_pc,
     os_problem,
     program_database,
     remove_folder,
@@ -44,8 +43,6 @@ from .contents import (
 )
 from .databases import database_problem, is_database
 
-# WHY: format: the plan of an image that is read on demand names files of the PC that made it, and a program is started for it.
-_NEVER_TAKEN = frozenset({PLAN_FILE_NAME, STATS_FILE_NAME, RUN_LOCK_NAME, RECEIVED_NAME})
 _SPARE_BYTES = 1024**3
 _DAMAGED = "옮기는 동안 손상되었을 수 있습니다"
 
@@ -60,6 +57,8 @@ class Package:
 
     def __init__(self, stream: BinaryIO) -> None:
         self.length = os.fstat(stream.fileno()).st_size
+        self.not_taken: list[str] = []
+        """Entries that were checked and not written, by name."""
         try:
             self.archive = zipfile.ZipFile(stream)
             infos = self.archive.infolist()
@@ -89,6 +88,20 @@ class Package:
                 self.times[entry["path"]] = entry["mtime_ns"]
         self._check(len(infos) - 1, len(listed) if isinstance(listed, list) else 0)
         self.size = sum(size for size, _digest in self.entries.values())
+        self.image_order = self._image_order()
+        self.images = {name.rpartition("/")[0]: hashlib.sha256() for name in self.image_order}
+        """The digest of the files of each image, one after the other, while they are unpacked."""
+
+    def _image_order(self) -> dict[str, int]:
+        """The files of the images in the order in which they are one stream of bytes."""
+        order: dict[str, int] = {}
+        images = self.manifest.get("images")
+        for image in images if isinstance(images, list) else []:
+            parts = image.get("parts") if isinstance(image, Mapping) else None
+            beside = str(image.get("path") or "").rpartition("/")[0] if isinstance(image, Mapping) else ""
+            for part in parts if isinstance(parts, list) else []:
+                order.setdefault(f"{beside}/{part}", len(order))
+        return {name: order.get(name, len(order)) for name in self.entries if name.startswith("images/")}
 
     def _json(self, info: zipfile.ZipInfo, most: int) -> dict[str, object]:
         if info.file_size > most:
@@ -180,7 +193,7 @@ def unpack_package(path: Path, folder: Path, *, expected_sha256: str, progress: 
         try:
             for name in package.entries:
                 _check_sidecar(name)
-            for name in sorted(package.entries):
+            for name in sorted(package.entries, key=lambda name: (package.image_order.get(name, -1), name)):
                 stop_if(cancelled)
                 done = _unpack(package, name, folder, done, total, progress, cancelled)
             case = package.case()
@@ -196,9 +209,13 @@ def _unpack(package: Package, name: str, folder: Path, done: int, total: int, pr
     target = folder.joinpath(*name.split("/"))
     digest, read = hashlib.sha256(), 0
     text = long_path(target)
-    keep = target.name.lower() not in _NEVER_TAKEN
+    parts = name.split("/", 2)
+    keep = parts[0] != "runs" or not only_for_one_pc(parts[2])
+    image = package.images.get(name.rpartition("/")[0])
     if keep:
         os.makedirs(os.path.dirname(text), exist_ok=True)
+    else:
+        package.not_taken.append(name)
     try:
         with package.archive.open(package.infos[name]) as source, open(text if keep else os.devnull, "xb" if keep else "wb") as output:
             while piece := source.read(CHUNK):
@@ -207,6 +224,8 @@ def _unpack(package: Package, name: str, folder: Path, done: int, total: int, pr
                 if read > size:
                     raise PackageError("목록에 적힌 크기보다 큰 파일이 있어 받지 않습니다")
                 digest.update(piece)
+                if image is not None:
+                    image.update(piece)
                 output.write(piece)
                 progress("풀고 확인", done + read, total)
         if keep and name in package.times:
@@ -249,6 +268,8 @@ class ReceivedRun(NamedTuple):
     """Its id on the other PC."""
     evidence: str
     """The citation of its evidence on the other PC."""
+    earlier: list[dict[str, str]]
+    """The runs that it went on from in the same folder there."""
 
 
 def received_runs(package: Package, folder: Path, digest: str) -> list[ReceivedRun]:
@@ -261,7 +282,12 @@ def received_runs(package: Package, folder: Path, digest: str) -> list[ReceivedR
             raise PackageError("처리 작업의 요약 파일이 없어 받을 수 없습니다")
         here = folder.joinpath(*place.split("/"))
         (here / RECEIVED_NAME).write_text(json.dumps({"case_file_sha256": digest}), encoding="utf-8")
-        found.append(ReceivedRun(here, _said(run.get("run_id"), 64), str(run.get("evidence") or "")))
+        listed = run.get("earlier")
+        earlier = [
+            {key: _said(item.get(key), 64) for key in ("run_id", "status", "started_at", "completed_at")}
+            for item in (listed if isinstance(listed, list) else [])[:100] if isinstance(item, Mapping)
+        ]  # fmt: skip
+        found.append(ReceivedRun(here, _said(run.get("run_id"), 64), str(run.get("evidence") or ""), earlier))
     unnamed = {"/".join(name.split("/", 2)[:2]) for name in package.entries if name.startswith("runs/")} - {
         f"runs/{run.folder.name}" for run in found
     }  # fmt: skip
@@ -275,6 +301,8 @@ class ReceivedImage(NamedTuple):
     path: Path
     parts: dict[str, tuple[int, str]]
     """Size and SHA-256 of each file of the image, by its name."""
+    whole: str
+    """SHA-256 of these files, one after the other."""
 
 
 def received_images(package: Package, folder: Path) -> list[ReceivedImage]:
@@ -287,5 +315,5 @@ def received_images(package: Package, folder: Path) -> list[ReceivedImage]:
             raise PackageError("원본 이미지의 목록이 들어 있는 파일과 다릅니다")
         beside = place.rpartition("/")[0] + "/"
         parts = {name.removeprefix(beside): entry for name, entry in package.entries.items() if name.startswith(beside)}
-        found.append(ReceivedImage(str(image.get("evidence") or ""), folder.joinpath(*place.split("/")), parts))
+        found.append(ReceivedImage(str(image.get("evidence") or ""), folder.joinpath(*place.split("/")), parts, package.images[beside[:-1]].hexdigest()))
     return found

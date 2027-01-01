@@ -236,8 +236,8 @@ def _hash_facts(
     elif status == "mismatched":
         text = f"{subject}{reference}({algorithm})와 일치하지 않습니다. 증거를 다시 확인해야 합니다."
     elif status == "not-requested" and computed:
-        # WHY: provenance: the evidence of a case from another PC was given another place after it had been hashed.
-        text = "위의 해시는 증거의 위치를 바꾸기 전에 계산한 값입니다. 지금 지정한 파일은 아직 해시하지 않아 같은지 확인하지 못했습니다."
+        # WHY: provenance: the evidence of a case from another PC was given another place or file after it had been hashed.
+        text = f"{markdown_text(intake.get('hash_message') or '')}. 위의 해시는 지금 지정한 파일의 값으로 확인되지 않았습니다."
     elif kind == "e01" and any(digest for _path, _size, digest in parts):
         text = "SHA-256은 분석할 때 이미지 파일을 읽어 계산한 값입니다. 디스크 내용의 해시를 저장된 취득 해시와 비교한 기록은 없습니다."
     elif any(digest for _path, _size, digest in parts):

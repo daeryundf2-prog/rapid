@@ -398,7 +398,8 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
       ) : done ? (
         <div className="case-form" data-testid="case-file-done">
           <p>
-            사건 <strong>{done.case_number}</strong>을 가져왔습니다. 모든 파일이 보낼 때와 같습니다.
+            사건 <strong>{done.case_number}</strong>을 가져왔습니다. 모든 파일의 SHA-256이 사건 파일의 목록과
+            같습니다.
           </p>
           <dl className="detail-grid">
             <dt>SHA-256</dt>

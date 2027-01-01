@@ -17,14 +17,12 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ... import __version__
-from ..e01_lazy import PLAN_FILE_NAME, STATS_FILE_NAME
 from ..evidence_text import json_text
 from ..files import MOBILE_INNER_DIR_NAME
-from ..report_evidence import integrity_rows
 from ..run.output_claim import RUN_LOCK_NAME
 from ..run_summary_file import (
     RECEIVED_NAME,
@@ -51,16 +49,18 @@ from .contents import (
     most_manifest_bytes,
     name_problem,
     named_as_database,
+    only_for_one_pc,
+    os_problem,
     program_database,
     remove_folder,
     stop_if,
 )
 from .databases import database_problem, is_database
+from .images import image_notes, stale_hash
 
 _PACKED_ALREADY = frozenset(
     [".7z", ".aac", ".avi", ".cab", ".docx", ".e01", ".ex01", ".gif", ".gz", ".heic", ".hwpx", ".jar", ".jpeg", ".jpg", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".odp", ".ods", ".odt", ".ogg", ".png", ".pptx", ".rar", ".webm", ".webp", ".xlsx", ".xz", ".zip"]
 )
-_NOT_SENT = frozenset({RUN_LOCK_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, RECEIVED_NAME})
 # WHY: evidence: only names that the program gives its own unfinished files; the evidence may hold others that end like them.
 _TEMPORARY = re.compile(r"\.?rapidtriage[-.].*\.(?:tmp|part|lock)|\..+\.[0-9a-f]{32}\.(?:tmp|part)|\.[0-9a-f]{12}\.part", re.DOTALL)
 FAT32_LIMIT = 4 * 1024**3 - 1
@@ -79,13 +79,15 @@ class RunToSend(NamedTuple):
     run_id: str
     folder: Path
     evidence: str
+    earlier: tuple[Mapping[str, object], ...] = ()
+    """The runs that this one went on from in the same folder: ``run_id``, ``status``, ``started_at`` and ``completed_at``."""
 
 
 class ImageToSend(NamedTuple):
     evidence: str
     parts: tuple[Path, ...]
     recorded: Mapping[str, Mapping[str, object]]
-    """:func:`recorded_parts` of the run that processed it."""
+    """``recorded_parts`` of the run that processed it."""
 
 
 @dataclass
@@ -113,17 +115,28 @@ def _files(folder: Path, below: str, stayed: list[dict[str, str]]) -> Iterator[t
     waiting = [(long_path(folder), below)]
     while waiting:
         path, name = waiting.pop()
-        with os.scandir(path) as entries:
-            for entry in sorted(entries, key=lambda item: item.name):
-                inside = f"{name}/{entry.name}"
-                if _is_link(entry):
-                    stayed.append(left_out(inside, "링크는 담지 않음"))
-                elif entry.is_dir(follow_symlinks=False):
-                    waiting.append((entry.path, inside))
-                elif entry.is_file(follow_symlinks=False):
-                    yield inside, entry
-                else:
-                    stayed.append(left_out(inside, "파일이 아님"))
+        try:
+            with os.scandir(path) as found:
+                entries = sorted(found, key=lambda item: item.name)
+        except OSError as exc:
+            raise _unreadable(name, exc) from exc
+        for entry in entries:
+            inside = f"{name}/{entry.name}"
+            if _is_link(entry):
+                stayed.append(left_out(inside, "링크는 담지 않음"))
+            elif entry.is_dir(follow_symlinks=False):
+                waiting.append((entry.path, inside))
+            elif entry.is_file(follow_symlinks=False):
+                yield inside, entry
+            else:
+                stayed.append(left_out(inside, "파일이 아님"))
+
+
+def _unreadable(name: str, exc: OSError) -> PackageError:
+    return PackageError(
+        f"읽을 수 없는 파일이 있습니다({os_problem(exc)}): {left_out(name, '')['name']}. 다른 프로그램이나 백신이 막고 있는지 확인하세요. "
+        "증거에서 꺼낸 파일이면 그 항목을 빼고 내보낼 수 있습니다"
+    )
 
 
 def extracted_folder(run: Path) -> str:
@@ -154,7 +167,12 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
         into.append(Member(name, Path(source), found.st_size, found.st_mtime_ns))
 
     for number, run in enumerate(runs, start=1):
-        taken_out = extracted_folder(run.folder)
+        try:
+            taken_out = extracted_folder(run.folder)
+        except OSError as exc:
+            raise _unreadable(f"runs/{number}/{RUN_SUMMARY_NAME}", exc) from exc
+        except ValueError as exc:
+            raise PackageError(f"처리 작업 {run.run_id}의 요약 파일이 손상되어 담을 수 없습니다") from exc
         for name, entry in _files(run.folder, f"runs/{number}", plan.left_out):
             inside = name.split("/", 2)[2]
             found = entry.stat(follow_symlinks=False)
@@ -164,7 +182,13 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
                 if extracted:
                     add(plan.members, name, entry.path, found)
                 continue
-            if entry.name in _NOT_SENT or _TEMPORARY.fullmatch(entry.name):
+            if only_for_one_pc(inside):
+                if "/" in inside or not inside.startswith((RUN_LOCK_NAME, RECEIVED_NAME)):
+                    plan.left_out.append(left_out(name, "원본 이미지를 바로 읽는 기록이라 이 PC에서만 씀"))
+                continue
+            if _TEMPORARY.fullmatch(entry.name):
+                if size:
+                    plan.left_out.append(left_out(name, "쓰다 만 임시 파일"))
                 continue
             if inside.startswith(MOBILE_INNER_DIR_NAME + "/"):
                 add(plan.members, name, entry.path, found)
@@ -175,35 +199,15 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
                     plan.left_out.append(left_out(name, "데이터베이스 없이 남은 변경 기록"))
                 continue
             # WHY: evidence: the backup of a database has other bytes than the file, so a copy of evidence goes along as it is.
-            own_database = program_database(inside) and (named_as_database(inside) or is_database(Path(entry.path)))
+            try:
+                own_database = program_database(inside) and (named_as_database(inside) or is_database(Path(entry.path)))
+            except OSError as exc:
+                raise _unreadable(name, exc) from exc
             add(plan.databases if size and own_database else plan.members, name, entry.path, found)
     for number, image in enumerate(images, start=1):
         for part in image.parts:
             add(plan.members, f"images/{number}/{part.name}", part, part.stat())
     return plan
-
-
-def recorded_parts(summary: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
-    """What a run recorded of each file of its image (``size``, ``sha256``), by the name of the file."""
-    return {PureWindowsPath(str(row["path"])).name.casefold(): row for row in integrity_rows(summary) if row.get("path")}
-
-
-def image_notes(parts: Mapping[str, tuple[int, str]], recorded: Mapping[str, Mapping[str, object]]) -> list[str]:
-    """Where an image (size and SHA-256 by file name) differs from the one that was processed, as far as the run recorded it."""
-    notes, unread = [], []
-    for name, (size, digest) in parts.items():
-        then = recorded.get(name.casefold(), {})
-        if then.get("sha256"):
-            if str(then["sha256"]).lower() != digest:
-                notes.append(f"{name}: 처리할 때와 SHA-256이 다름")
-        elif then.get("size") is not None and str(then["size"]) != str(size):
-            notes.append(f"{name}: 처리할 때와 크기가 다름")
-        else:
-            unread.append(name)
-    if unread:
-        more = f" 외 {len(unread) - 1}개" if len(unread) > 1 else ""
-        notes.append(f"{unread[0]}{more}: 처리 기록에 SHA-256이 없어 처리한 파일과 같은지 확인하지 못함")
-    return notes
 
 
 class _Package:
@@ -263,11 +267,14 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
     WHY: evidence: an image with 80,000 small files took 26 minutes to pack, and two thirds of it went into opening files for the first
     time, 13 ms each while a virus scanner looks at them. Eight at a time take 2 ms each."""
 
-    def pieces(stream: BinaryIO, first: bytes) -> Iterator[bytes]:
+    def pieces(name: str, stream: BinaryIO, first: bytes) -> Iterator[bytes]:
         piece = first
         while piece:
             yield piece
-            piece = stream.read(CHUNK)
+            try:
+                piece = stream.read(CHUNK)
+            except OSError as exc:
+                raise _unreadable(name, exc) from exc
 
     waiting: deque[tuple[Member, Future[tuple[BinaryIO, bytes]]]] = deque()
     left = iter(members)
@@ -279,9 +286,12 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
                 if not waiting:
                     return
                 member, opened = waiting.popleft()
-                stream, first = opened.result()
+                try:
+                    stream, first = opened.result()
+                except OSError as exc:
+                    raise _unreadable(member.name, exc) from exc
                 with stream:
-                    yield member, pieces(stream, first)
+                    yield member, pieces(member.name, stream, first)
         finally:
             for _member, opened in waiting:
                 if not opened.cancel() and opened.exception() is None:
@@ -311,6 +321,8 @@ def write_package(
             try:
                 copy_database(source, copy)
                 problem = database_problem(copy)
+            except OSError as exc:
+                raise _unreadable(name, exc) from exc
             except sqlite3.Error:
                 problem = "데이터베이스를 읽을 수 없음"
             if problem:
@@ -318,7 +330,9 @@ def write_package(
                 raise PackageError(f"다른 PC에서 받을 수 없는 데이터베이스가 있습니다({problem}): {name.split('/', 2)[2]}")
             members.append(Member(name, copy, copy.stat().st_size, mtime_ns))
             done += size
-        members.sort(key=lambda member: member.name)
+        # WHY: EWF: the files of an image keep their order, in which they are one stream of bytes with one digest.
+        images = [member for member in members if member.name.startswith("images/")]
+        members = sorted(member for member in members if not member.name.startswith("images/")) + images
         case = json_text(plan.case, sort_keys=True).encode("utf-8")
         if len(case) > MAX_CASE_BYTES:
             raise PackageError(f"메모와 감사 기록이 {MAX_CASE_BYTES // 1024**2} MB를 넘어 사건 파일에 담을 수 없습니다")
@@ -329,9 +343,10 @@ def write_package(
             "kind": KIND, "format": FORMAT, "version": __version__, "created_at": created_at, "actor": actor, "extracted_files": plan.extracted,
             "case_number": str(plan.case["case"]["case_number"]),  # type: ignore[index]
             "evidence": len(plan.case["evidence"]),  # type: ignore[arg-type]
-            "runs": [{"folder": f"runs/{number}", "run_id": run.run_id, "evidence": run.evidence} for number, run in enumerate(plan.runs, start=1)],
+            "runs": [{"folder": f"runs/{number}", "run_id": run.run_id, "evidence": run.evidence, "earlier": list(run.earlier)} for number, run in enumerate(plan.runs, start=1)],
             "images": [
-                {"evidence": image.evidence, "path": place} for number, image in enumerate(plan.images, start=1)
+                {"evidence": image.evidence, "path": place, "parts": [part.name for part in image.parts if f"images/{number}/{part.name}" in packed]}
+                for number, image in enumerate(plan.images, start=1)
                 if (place := f"images/{number}/{image.parts[0].name}") in packed
             ],
             "left_out": plan.left_out[:MAX_LEFT_OUT], "left_out_count": len(plan.left_out),
@@ -348,13 +363,17 @@ def write_package(
             pass
         done = copied
         digests: dict[str, tuple[int, str]] = {}
+        streams = {f"images/{number}": hashlib.sha256() for number in range(1, len(plan.images) + 1)}
         with closing(_read_ahead(members)) as ahead:
             for entry, (member, pieces) in zip(entries[1:], ahead, strict=True):
                 digest, size = hashlib.sha256(), 0
+                stream_of_image = streams.get(member.name.rpartition("/")[0])
                 stop_if(cancelled)
                 for piece in package.add(member.name, pieces, packed=member.source.suffix.lower() in _PACKED_ALREADY):
                     stop_if(cancelled)
                     digest.update(piece)
+                    if stream_of_image is not None:
+                        stream_of_image.update(piece)
                     size += len(piece)
                     done += len(piece)
                     progress("파일 담기", done, total)
@@ -371,10 +390,14 @@ def write_package(
                 whole.update(piece)
                 size += len(piece)
                 progress("파일 전체의 SHA-256 계산", done + plan.size // 3 * size // length, total)
-        notes = [
-            note for number, image in enumerate(plan.images, start=1)
-            for note in image_notes({part.name: digests[f"images/{number}/{part.name}"] for part in image.parts if f"images/{number}/{part.name}" in digests}, image.recorded)
-        ]  # fmt: skip
+        evidence = {item["citation_id"]: item for item in plan.case["evidence"]}  # type: ignore[attr-defined]
+        notes: list[str] = []
+        for number, image in enumerate(plan.images, start=1):
+            parts = {part.name: digests[f"images/{number}/{part.name}"] for part in image.parts if f"images/{number}/{part.name}" in digests}
+            item = evidence[image.evidence]
+            notes += image_notes(parts, image.recorded)
+            if stale := stale_hash(item, plan.case["audit"], parts, streams[f"images/{number}"].hexdigest(), image.recorded):
+                notes.append(f"증거 {item['evidence_number']}: {stale}")
         complete(whole.hexdigest(), size)
         _put_in_place(temporary, destination)
     except BaseException:
