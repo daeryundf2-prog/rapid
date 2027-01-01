@@ -35,7 +35,6 @@ from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_tools import target_hashes
 from .case_db.run_locator import RunLocatorIndex, location_source
-from .moved_run import evidence_locator
 from .submission import bookmarks_here
 
 # Why a mark has no citable output row (``reference.case_db.unresolved_reason``).
@@ -136,7 +135,7 @@ def with_review_marks(case_payload: Mapping[str, object], marks: list[dict[str, 
 
 def present_case(case_path: Path, summary: Mapping[str, object]) -> dict[str, object]:
     """The case JSON of a run with the decisions on its present results, its files where they are now (:func:`split_earlier`)."""
-    return split_earlier(bookmarks_here(load_case_payload(case_path), evidence_locator(summary)))
+    return split_earlier(bookmarks_here(load_case_payload(case_path), summary))
 
 
 def split_earlier(case_payload: Mapping[str, object]) -> dict[str, object]:

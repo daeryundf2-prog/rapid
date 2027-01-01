@@ -64,7 +64,7 @@ _PACKED_ALREADY = frozenset(
 # WHY: evidence: only names that the program gives its own unfinished files; the evidence may hold others that end like them.
 _TEMPORARY = re.compile(
     r"\.?rapidtriage[-.].*\.(?:tmp|part|lock)|\..+\.[0-9a-f]{32}\.(?:tmp|part)|\.[0-9a-f]{12}\.part"
-    r"|rapidtriage-.+\.tmp\.sqlite3(?:-wal|-shm|-journal)?", re.DOTALL
+    r"|rapidtriage-(?:.+\.tmp\.sqlite3|search\.db\.building)(?:-wal|-shm|-journal)?", re.DOTALL
 )
 FAT32_LIMIT = 4 * 1024**3 - 1
 _ZERO = "0" * 64

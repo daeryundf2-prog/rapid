@@ -17,7 +17,13 @@ from .extraction_failures.stage_files import (
     RAW_IMAGE_STAGE_STATUS_NAME,
 )
 from .local_paths import names_remote_or_device
-from .run_summary_file import RECEIVED_KEY, confined_place, recorded_path_here
+from .run_summary_file import (
+    NOT_INCLUDED_NAME,
+    RECEIVED_KEY,
+    confined_place,
+    recorded_path_here,
+)
+from .source_paths import recorded_path
 
 
 def _source(summary: Mapping[str, object]) -> Mapping[str, object]:
@@ -78,6 +84,22 @@ def evidence_locator(summary: Mapping[str, object]) -> Callable[[str], str]:
         if foreign and here != recorded and here.startswith(recorded_path_here(summary, stage)):
             return recorded
         return here
+
+    return locate
+
+
+def output_locator(summary: Mapping[str, object]) -> Callable[[str], str]:
+    """Where an output file of the run that a saved decision names is now."""
+    if not summary.get(RECEIVED_KEY):
+        return evidence_locator(summary)
+    outputs = summary.get("outputs")
+    own = {Path(str(path)).name: str(path) for path in outputs.values() if path} if isinstance(outputs, Mapping) else {}
+    nowhere = Path(str(summary.get("output_dir") or "")) / NOT_INCLUDED_NAME
+
+    def locate(recorded: str) -> str:
+        # WHY: evidence: the decision was written on another PC and can name any file of this one, or one on a server.
+        name = recorded_path(recorded).name
+        return own.get(name) or str(nowhere / name)
 
     return locate
 

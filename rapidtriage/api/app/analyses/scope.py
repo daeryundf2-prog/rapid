@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from ....core.jobs import RunJob, RunJobStore
 from ....core.local_paths import ANALYSIS_OUTPUT_ROOTS_ENV
 from ....core.moved_run import evidence_locator
-from ....core.run_summary_file import confined_place
+from ....core.run_summary_file import RECEIVED_KEY, confined_place
 from ..helpers import allowed_source_roots, get_job, served_run_output_dir
 from .path_policy import (
     _root_forms,
@@ -68,7 +68,9 @@ class RunScope:
         inputs, outputs = confine_run_roots(_root_forms(run_inputs), _root_forms(run_outputs))
         named = [root for root in (*inputs, *outputs) if confined_place(self.summary, root.resolve()) == root.resolve()]
         roots = _root_forms([*named, *allowed_source_roots(self.summary, job=self.job)])
-        roots.extend(root for root in extra_analysis_roots() if root not in roots)
+        # WHY: evidence: the rows and options of a run from another PC can name any path, also one below the evidence folders of this PC.
+        extra = () if self.summary.get(RECEIVED_KEY) else extra_analysis_roots()
+        roots.extend(root for root in extra if root not in roots)
         return roots
 
     def output_roots(self) -> list[Path]:

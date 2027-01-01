@@ -15,6 +15,7 @@ from .collector_errors import (
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
 from .local_paths import lexically_within, names_remote_or_device
+from .moved_run import evidence_locator, output_locator
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -28,13 +29,14 @@ def bookmark_in_report(bookmark: Mapping[str, object]) -> bool:
     return isinstance(review, Mapping) and bool(review.get("include_in_report"))
 
 
-def bookmarks_here(case_payload: Mapping[str, object], locate: Callable[[str], str]) -> Mapping[str, object]:
-    """``case_payload`` with the evidence and output files of its bookmarks where ``locate`` says they are now.
+def bookmarks_here(case_payload: Mapping[str, object], run_summary: Mapping[str, object]) -> Mapping[str, object]:
+    """``case_payload`` with the evidence and output files of its bookmarks where they are now.
 
     A bookmark whose evidence moved keeps the path its output row names as ``reference.recorded_path``."""
     bookmarks = case_payload.get("bookmarks")
     if not isinstance(bookmarks, list):
         return case_payload
+    locate, locate_output = evidence_locator(run_summary), output_locator(run_summary)
 
     def moved(bookmark: object) -> object:
         if not isinstance(bookmark, Mapping):
@@ -43,13 +45,13 @@ def bookmarks_here(case_payload: Mapping[str, object], locate: Callable[[str], s
         snapshot = dict(snapshot) if isinstance(snapshot, Mapping) else {}
         reference = dict(reference) if isinstance(reference, Mapping) else {}
         path, file = str(snapshot.get("path") or ""), str(reference.get("file") or "")
-        if locate(path) == path and locate(file) == file:
+        if locate(path) == path and (not file or locate_output(file) == file):
             return bookmark
         if locate(path) != path:
             reference["recorded_path"] = path
             snapshot["path"] = locate(path)
         if file:
-            reference["file"] = locate(file)
+            reference["file"] = locate_output(file)
         return {**bookmark, "snapshot": snapshot, "reference": reference}
 
     return {**case_payload, "bookmarks": [moved(bookmark) for bookmark in bookmarks]}

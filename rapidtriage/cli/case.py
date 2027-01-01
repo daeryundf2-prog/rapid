@@ -31,7 +31,6 @@ from ..core.cross_case import (
 )
 from ..core.docs import write_result
 from ..core.keyword_packs import KeywordPackError, resolve_keyword_packs
-from ..core.moved_run import evidence_locator
 from ..core.report_number_check import check_report_numbers
 from ..core.report_run_record import load_run_records
 from ..core.review_submission import split_earlier
@@ -635,7 +634,7 @@ def handle_report_numbers(args: argparse.Namespace, parser: argparse.ArgumentPar
             parser.error(str(exc))
         if isinstance(records.get("case"), dict) and isinstance(records["case"].get("bookmarks"), list):
             # WHY: evidence: a report counts only the decisions on the present results.
-            records["case"] = split_earlier(bookmarks_here(records["case"], evidence_locator(records.get("run_summary") or {})))
+            records["case"] = split_earlier(bookmarks_here(records["case"], records.get("run_summary") or {}))
         result = check_report_numbers(markdown, records)
         if args.json:
             print_json(result)

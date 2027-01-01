@@ -99,7 +99,7 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
     except CaseDatabaseUnreadableError as exc:
         raise unreadable_case_database(exc) from exc
     payload = with_review_marks(case_payload, marks) if marks else case_payload
-    payload = split_earlier(bookmarks_here(payload, evidence_locator(job.summary)))
+    payload = split_earlier(bookmarks_here(payload, job.summary))
     waiting = [*payload.get("earlier_decisions", []), *not_carried_by_replay(served_run_output_dir(job))]  # type: ignore[misc]
     return {**payload, "earlier_decisions": waiting} if waiting else payload
 

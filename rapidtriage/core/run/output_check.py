@@ -18,6 +18,7 @@ from ..e01_native.limits import native_min_free_bytes
 from ..e01_native.media import NativeImageError, open_image_media
 from ..evidence import discover_raw_parts_for_guidance
 from ..local_paths import path_within
+from ..run_summary_file import received_case_sha256
 from ..write_probe import probe_write
 from .output_claim import other_evidence_problem
 
@@ -208,6 +209,9 @@ def check_run_output(
     """
 
     def check() -> OutputCheck:
+        if received_case_sha256(output_dir):
+            # WHY: evidence: a run into it would read records that someone else wrote as its own, and its results would be taken for theirs.
+            return blocked(output_dir, f"다른 PC에서 받은 처리 결과가 있는 폴더입니다: {output_dir}. 이 폴더에서는 처리하거나 이어서 실행할 수 없습니다. 다른 폴더를 지정하세요.")
         problem = _placement_problem(source, output_dir, allow_in_evidence=allow_in_evidence, read_only=read_only)
         if problem is not None:
             return blocked(output_dir, problem)

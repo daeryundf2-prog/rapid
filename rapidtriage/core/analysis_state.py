@@ -13,7 +13,17 @@ REPLACE_ATTEMPTS = 5
 
 
 def read_analysis_state(path: Path, *, attempts: int = REPLACE_ATTEMPTS) -> dict[str, object] | None:
-    """Prefer a finished primary checkpoint, then a finished alternate, then progress."""
+    """Prefer a finished primary checkpoint, then a finished alternate, then progress.
+
+    ``analysis_id`` is the name of the folder that the checkpoint lies in, whatever the checkpoint says."""
+    state = _preferred_checkpoint(path, attempts=attempts)
+    if state is not None:
+        # WHY: evidence: readers join this id to a folder that they read or delete, and a checkpoint can come from someone else.
+        state["analysis_id"] = path.parent.name
+    return state
+
+
+def _preferred_checkpoint(path: Path, *, attempts: int) -> dict[str, object] | None:
     state = _read_checkpoint(path, attempts=attempts)
     if state is not None and state.get("status") in TERMINAL_STATUSES:
         return state

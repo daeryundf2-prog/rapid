@@ -94,10 +94,11 @@ def resolve_analysis_row_source(
         # the option (a temp dir behind a symlink, a Windows 8.3 short name) is then
         # still walked by ``precheck_links`` from its own root, so a link inside it is
         # reported as a link instead of as an unrelated outside path.
-        roots.extend(form for form in _root_forms([value, root, str(root)]) if form not in roots)
+        roots.extend(form for form in _root_forms([scope.locate(value), root, str(root)]) if form not in roots)
     if not roots:
         raise HTTPException(status_code=403, detail=f"원본 파일이 허용된 증거 루트와 {ANALYSIS_SOURCE_SCOPE} 밖에 있습니다: {lexical}")
-    resolved = confine_path(lexical, roots, label="원본 파일", scope=ANALYSIS_SOURCE_SCOPE)
+    # WHY: evidence: the place where a path of a moved run is now was checked above, never the one that the row itself names.
+    resolved = confine_path(scope.locate(lexical), roots, label="원본 파일", scope=ANALYSIS_SOURCE_SCOPE)
     if resolved.is_file() or (allow_directory and resolved.is_dir()):
         return resolved
     raise HTTPException(

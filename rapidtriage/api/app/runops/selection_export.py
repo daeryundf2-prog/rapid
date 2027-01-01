@@ -197,10 +197,12 @@ def remove_interrupted_copies(output_dir: Path) -> list[str]:
     for state in ANALYSIS_RUNNER.list_states(output_dir):
         if state.get("kind") != SELECTION_COMMAND or state.get("status") in ACTIVE_STATUSES or state.get("interrupted_reason") in _MAY_STILL_RUN:
             continue
-        directory = analyses_root(output_dir) / str(state["analysis_id"])
-        work = directory / "work"
+        root = analyses_root(output_dir)
+        analysis_id = str(state["analysis_id"])
+        work = root / analysis_id / "work"
         try:
-            if any(map(lstat_is_link, (directory.parent, directory, work))):
+            # WHY: evidence: what is deleted is the folder of one analysis of this run; a link or another name could lead to any folder.
+            if not ANALYSIS_ID_PATTERN.fullmatch(analysis_id) or any(map(lstat_is_link, (root, work.parent, work))):
                 continue
             shutil.rmtree(work)
         except FileNotFoundError:

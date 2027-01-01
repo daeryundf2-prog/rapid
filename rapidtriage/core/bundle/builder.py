@@ -151,8 +151,7 @@ def build_submission_bundle(
     case_json = case_json.expanduser().resolve()
     output_dir = output_dir.expanduser().resolve()
     if case_payload is None:
-        locate = evidence_locator(run_summary) if run_summary else str
-        case_payload = split_earlier(bookmarks_here(load_case_payload(case_json), locate))
+        case_payload = split_earlier(bookmarks_here(load_case_payload(case_json), run_summary or {}))
     manifest = build_submission_manifest(
         case_payload,
         allowed_roots=allowed_roots,
