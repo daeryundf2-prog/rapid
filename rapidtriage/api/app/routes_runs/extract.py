@@ -6,7 +6,7 @@ import contextlib
 import datetime as dt
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +16,17 @@ from fastapi.responses import FileResponse
 from ....core.case_db.run_locator import canonical_run_case
 from ....core.evidence_display import EvidenceDisplay
 from ....core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
-from ....core.extract_zip import ExtractZipError, verified_extract_zip
+from ....core.extract_zip import (
+    EXTRACT_ZIP_MAX_BYTES,
+    ExtractZipError,
+    single_extract_file,
+    verified_extract_zip,
+)
 from ....core.jobs import RunJobStore, confined_run_output_dir
 from ....core.local_paths import lexically_within, names_remote_or_device
 from ....core.moved_run import evidence_locator
+from ..analyses import ANALYSIS_RUNNER, RunScope, analysis_directory, run_scope
+from ..analysis_kinds import SELECTION_EXPORT_KIND
 from ..finished_runs import get_finished_job
 from ..helpers import (
     allowed_source_roots,
@@ -27,9 +34,8 @@ from ..helpers import (
     served_run_output_dir,
     server_actor,
 )
-from ..models import RunExtractRequest
+from ..models import RunExtractRequest, SelectionExportRequest
 
-EXTRACT_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024
 EXTRACT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
@@ -130,8 +136,45 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
     return manifest
 
 
-def register_extract_routes(router: APIRouter, store: RunJobStore) -> None:
-    """Extraction of selected rows' source files."""
+def _selection_state(scope: RunScope, state: Mapping[str, object] | None) -> dict[str, object]:
+    """What the console shows of one export job; 404 for any other job."""
+    if state is None or state.get("kind") != SELECTION_EXPORT_KIND:
+        raise HTTPException(status_code=404, detail="내보내기 작업을 찾을 수 없습니다")
+    shown = {key: state.get(key) for key in ("status", "error", "progress", "summary")}
+    return {"run_id": scope.run_id, "export_id": state["analysis_id"], **shown}
+
+
+def _register_selection_routes(router: APIRouter, store: RunJobStore, owner: object | None) -> None:
+    """The background export of selected rows."""
+
+    @router.post("/api/runs/{run_id}/selection-export", status_code=202)
+    def create_selection_export(run_id: str, request: SelectionExportRequest) -> dict[str, object]:
+        """선택한 행을 원본 파일 정보와 함께 XLSX·CSV·HTML·JSON으로 내보내는 작업을 시작합니다(원본 파일을 함께 넣으면 ZIP)."""
+        scope = run_scope(store, run_id)
+        actor = server_actor() or "local-user"
+        state = ANALYSIS_RUNNER.submit(scope, SELECTION_EXPORT_KIND, request.model_dump(), owner=owner, requested_by=actor)
+        return _selection_state(scope, state)
+
+    @router.get("/api/runs/{run_id}/selection-export/{export_id}")
+    def get_selection_export(run_id: str, export_id: str) -> dict[str, object]:
+        """Progress and result of one export job."""
+        scope = run_scope(store, run_id, require_ready=False)
+        return _selection_state(scope, _job_state(scope, export_id))
+
+    @router.post("/api/runs/{run_id}/selection-export/{export_id}/cancel")
+    def cancel_selection_export(run_id: str, export_id: str) -> dict[str, object]:
+        scope = run_scope(store, run_id, require_ready=False)
+        _selection_state(scope, _job_state(scope, export_id))
+        return _selection_state(scope, ANALYSIS_RUNNER.cancel(scope.output_dir, export_id, by=server_actor()))
+
+
+def _job_state(scope: RunScope, export_id: str) -> dict[str, object] | None:
+    return ANALYSIS_RUNNER.load_state(scope.output_dir, analysis_directory(scope.output_dir, export_id).name)
+
+
+def register_extract_routes(router: APIRouter, store: RunJobStore, owner: object | None = None) -> None:
+    """Extraction of selected rows' source files and the export of selected rows."""
+    _register_selection_routes(router, store, owner)
 
     @router.post("/api/runs/{run_id}/extract")
     def extract_run_rows(run_id: str, request: RunExtractRequest) -> dict[str, Any]:
@@ -153,6 +196,9 @@ def register_extract_routes(router: APIRouter, store: RunJobStore) -> None:
         if not folder.is_dir() or folder.is_symlink() or folder.resolve().parent != base:
             raise HTTPException(status_code=404, detail="extract not found")
         try:
+            single = single_extract_file(folder, max_bytes=EXTRACT_ZIP_MAX_BYTES)
+            if single is not None:
+                return FileResponse(single, filename=f"{name}{single.suffix}")
             archive = verified_extract_zip(folder, max_bytes=EXTRACT_ZIP_MAX_BYTES)
         except ExtractZipError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc

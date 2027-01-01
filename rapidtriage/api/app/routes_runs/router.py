@@ -21,6 +21,7 @@ def build_runs_router(
     store: RunJobStore,
     run_waits: RunWaits,
     workspace: CaseWorkspace,
+    owner: object | None = None,
 ) -> APIRouter:
     router = APIRouter()
     register_lifecycle_routes(router, store, run_waits, workspace)
@@ -29,7 +30,7 @@ def build_runs_router(
     register_timeline_routes(router, store)
     register_indicator_routes(router, store)
     register_artifact_routes(router, store)
-    register_extract_routes(router, store)
+    register_extract_routes(router, store, owner)
     register_file_routes(router, store)
     register_document_routes(router, store)
     return router

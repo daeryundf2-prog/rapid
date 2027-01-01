@@ -65,6 +65,10 @@ size?: number
  */
 entry_type?: "folder"
 item_path?: string
+/**
+ * WHY: provenance: the path the run recorded for the file of an indicator, when the file is at another place now
+ */
+recorded_path?: string
 modified_at?: string
 modified_at_source?: string
 modified_at_subject?: ("acquisition-copy" | "original-filesystem" | "unrecorded")

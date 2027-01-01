@@ -286,7 +286,7 @@ function gridHost(
     patchRows: vi.fn(() => () => {}),
     toast: vi.fn(),
     refetch: vi.fn(),
-    showExtract: vi.fn(),
+    openExport: vi.fn(),
     openTagPrompt: vi.fn(),
     ...partial,
   };

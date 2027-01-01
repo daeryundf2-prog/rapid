@@ -124,7 +124,7 @@ class ImageAndScanContract(unittest.TestCase):
             return engines, rows, manifest, stage in opts["reused_outputs"]
 
         volume = SimpleNamespace(
-            mft_record_count=0, mft_records_not_there=0, volume_name="", serial=None, dump_mft=Mock(side_effect=KeyError("no system records")),
+            mft_record_count=0, mft_records_not_there=0, mft_size=0, volume_name="", serial=None, dump_mft=Mock(side_effect=KeyError("no system records")),
             iter_records=lambda: iter(()), open_stream=lambda _record: None,
         )
         with (
