@@ -1,0 +1,57 @@
+name: Image checks (temporary)
+on:
+  push:
+    branches: [cataly/on-demand-image-draft-0101]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-image-checks-${{ github.sha }}
+jobs:
+  plan:
+    if: contains(github.event.head_commit.message, '[parts ')
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - id: parts
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          echo "parts=$(printf '%s' "$MESSAGE" | head -1 | sed 's/.*\[parts \([^]]*\)\].*/\1/' | jq -Rc 'split(" ")|map(split(":")|{os:(if .[0]=="l" then "ubuntu-latest" else "windows-latest" end),part:.[1]})')" >> "$GITHUB_OUTPUT"
+  part:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.parts) }}
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: new}
+      - uses: actions/checkout@v4
+        with: {path: before, ref: main}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: |
+          python -m pip install -q -U pip
+          python -m pip install -q -e "./new[web,test,native-e01,native-e01-reference]"
+          python -m pip install -q numpy pillow opencv-python-headless py-spy psutil
+      - run: python scripts/build-native-accel.py --json
+        working-directory: new
+      - run: python scripts/build-native-accel.py --json
+        working-directory: before
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q ntfs-3g exfatprogs dosfstools sleuthkit
+      - if: startsWith(matrix.part, 'tests')
+        run: python -m pytest -q -x --maxfail=40 tests/test_e01_lazy.py tests/test_e01_catalog.py tests/test_e01_catalog_stage.py tests/test_collection_index_e01_catalog.py tests/test_collection_index_head_first.py tests/test_collect_packed_listing.py tests/test_ntfs_valid_data_length.py tests/test_moved_run_sources.py tests/test_run_output_check.py tests/test_input_handling.py tests/test_run_row_spools.py tests/test_parallel_fts.py
+        working-directory: new
+      - if: ${{ !startsWith(matrix.part, 'tests') }}
+        run: python .github/tmp/ways.py ../before ../work ${{ matrix.part }}
+        working-directory: new
