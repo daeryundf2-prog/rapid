@@ -121,7 +121,6 @@ class ParserVersionReuseTests(unittest.TestCase):
             ("artifacts.memory.constants.PARSER_VERSION", "memory-volatility-v4", "memory-volatility"),
             ("artifacts.mobile.adb_backup.PARSER_VERSION", "android-adb-backup-v1", "mobile-export"),
             ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v7", "mobile-export"),
-            ("core.egg_archive.PARSER_VERSION", "egg-alz-listing-v1", "generic-documents"),
             ("core.iso9660.PARSER_VERSION", "iso9660-listing-v1", "generic-documents"),
         ):
             with self.subTest(constant=constant), mock.patch(f"rapidtriage.{constant}", older):

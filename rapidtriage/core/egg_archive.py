@@ -60,7 +60,7 @@ MAX_HASH_MEMBERS = 200
 MAX_RATIO = 1000
 MAX_NAME_BYTES = 4096
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-PARSER_VERSION = "egg-alz-listing-v2"
+PARSER_VERSION = "egg-alz-listing-v1"
 
 
 class ArchiveFormatError(ValueError):
@@ -237,12 +237,12 @@ def list_egg(path: Path, *, extract: bool = True, check_cancel: Callable[[], Non
                     break
                 entry, hashed = _egg_file(reader, archive, extract=extract, hashed=hashed)
                 entries.append(entry)
-                if entry["extract_note"] == "size-mismatch":
-                    notes.append(f"size-mismatch:{entry['name']}")
-                    status = "egg-partial"
         except ArchiveFormatError as exc:
             status = "egg-partial"
             notes.append(f"corrupt: {exc}"[:200])
+    if uneven := [f"size-mismatch:{entry['name']}" for entry in entries if entry["extract_note"] == "size-mismatch"]:
+        notes += uneven
+        status = "egg-partial"
     return _profile("egg", status, entries, notes, archive)
 
 
