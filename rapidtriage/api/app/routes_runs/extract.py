@@ -52,7 +52,7 @@ def _extract_items(
         path = locate(row.path)
         local = not names_remote_or_device(path) or any(lexically_within(path, str(root)) for root in roots)
         try:
-            resolved = Path(path).expanduser().resolve() if local else None
+            resolved = Path(path).resolve() if local else None
         except OSError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         if resolved is None or not any(resolved.is_relative_to(root) for root in roots):
