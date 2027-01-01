@@ -69,7 +69,7 @@ from ..failures import (
     incomplete_image_error,
     missing_tools_error,
 )
-from ..image_parts import raw_image_parts
+from ..image_parts import is_numbered, raw_image_parts
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
     RAW_IMAGE_NATIVE_CAPABILITIES,
@@ -259,6 +259,10 @@ def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = 
     if checked.problem or checked.doubt:
         # WHY: versions without this mark joined what was left of an incomplete set of evidence parts; their copies are not reused.
         parts[0]["incomplete_set"] = True
+    numbers = [int(path.suffix[1:]) for path in image_paths if is_numbered(path)]
+    if len(set(numbers)) < len(numbers):
+        # WHY: versions without this mark joined evidence parts of one number; their copies are not reused.
+        parts[0]["repeated_number"] = True
     return {
         "profile_version": "raw-image-source-signature-v2",
         "parts": parts,
