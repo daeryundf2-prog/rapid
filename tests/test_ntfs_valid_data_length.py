@@ -24,7 +24,16 @@ from rapidtriage.core.e01_extract_engine import load_extract_extension
 from rapidtriage.core.e01_native.ntfs_named_streams import recover_named_streams
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata_native
-from tests.ntfs_volume_gen import CLUSTER, RECORD, VolumeBuilder
+from tests.ntfs_volume_gen import (
+    BASE_TIME,
+    CLUSTER,
+    RECORD,
+    VolumeBuilder,
+    mft_record,
+    nonresident_attr,
+    resident_attr,
+    standard_information,
+)
 
 OLD = b"deleted mail of an earlier file "
 
@@ -190,6 +199,59 @@ class ValidDataLengthTests(unittest.TestCase):
                 written = [path.stat().st_size for path in out.rglob("*") if path.is_file()]
                 self.assertLessEqual(max(written), len(volume))
                 self.assertGreater(result["stats"]["mft_records_not_there"], 0)
+
+    def test_an_mft_never_ends_behind_its_image(self) -> None:
+        """The size of the volume in the boot sector is as damaged as the run list and the size of the table."""
+        volume = bytearray(self.image.read_bytes())
+        start = struct.unpack_from("<Q", volume, 0x30)[0] * CLUSTER
+        data = start + volume[start : start + RECORD].index(b"\x80\0\0\0")
+        struct.pack_into("<Q", volume, 0x28, 1 << 20)
+        struct.pack_into("<q", volume, data + 0x30, 1 << 28)
+        runs = data + struct.unpack_from("<H", volume, data + 0x20)[0]
+        _length, *first = volume[runs + 1 : runs + 6]
+        disk = bytearray(2048 * 512)
+        # The partition table states 512 MB as well.
+        struct.pack_into("<B3xB3xII", disk, 0x1BE, 0, 7, 2048, 1 << 20)
+        disk[510:512] = b"\x55\xaa"
+        module, _problem = load_extract_extension()
+        for name, damaged in {"a run before the last": bytes([0x12, 0, 0x40, *first, 0]), "the last run": bytes([0x12, 0, 0x40, first[0], 0])}.items():
+            volume[runs : runs + 8] = damaged.ljust(8, b"\0")
+            for place, image in {"volume": bytes(volume), "partition": bytes(disk) + bytes(volume)}.items():
+                self.image.write_bytes(image)
+                for engine in ("python", "rust") if module is not None else ("python",):
+                    with self.subTest(name, place=place, engine=engine):
+                        out = self.temp / f"{engine}-{place}-{len(name)}"
+                        result = self.extract(engine, 1, out)
+                        written = [path.stat().st_size for path in out.rglob("*") if path.is_file()]
+                        self.assertLessEqual(max(written), len(volume) + CLUSTER)
+                        self.assertGreater(result["stats"]["mft_records_not_there"], 0)
+
+    def test_an_mft_copy_that_does_not_fit_on_the_drive_is_left_out_and_told(self) -> None:
+        with patch.object(e01_native.limits.ExtractSpaceGuard, "_probe", return_value=self.mft_size - 1):
+            result = self.extract("python", 1, self.temp / "full")
+        self.assertFalse((self.temp / "full" / "system" / "MFT.bin").exists())
+        self.assertNotIn("mft", result["system_artifacts"])
+        self.assertTrue(any("$MFT" in text and "공간" in text for text in native_coverage_notes(result["stats"])[0]))
+
+    def test_a_missing_piece_of_the_table_does_not_hide_the_pieces_behind_it(self) -> None:
+        """An image that ends early and is smaller than its $MFT, whose last piece lies before that end."""
+        volume = bytearray(self.image.read_bytes())
+        first, second = NtfsMetadataStreams(io.BytesIO(volume))._runs
+        held = len(volume) // CLUSTER
+        runs = [first, (held + 1_000, held + 50), second]
+        size = sum(count for _place, count in runs) * CLUSTER
+        attributes = [resident_attr(0x10, standard_information((BASE_TIME,) * 4)), nonresident_attr(0x80, runs, size, instance=2)]
+        volume[first[0] * CLUSTER : first[0] * CLUSTER + RECORD] = mft_record(0, attributes, flags=1)
+        struct.pack_into("<Q", volume, 0x28, 8 * (3 * held + 2_000))
+        self.image.write_bytes(bytes(volume))
+        behind = NtfsMetadataStreams(io.BytesIO(volume)).read_mft((first[1] + held + 50) * CLUSTER, RECORD)
+        self.assertEqual(behind, volume[second[0] * CLUSTER :][:RECORD])
+        module, _problem = load_extract_extension()
+        for engine in ("python", "rust") if module is not None else ("python",):
+            with self.subTest(engine):
+                result = self.extract(engine, 1, self.temp / engine)
+                self.assertNotIn("mft_records_not_there", result["stats"])
+                self.assertIn("earlier-volume.bin", " ".join(path.name for path in (self.temp / engine / "fs" / "_deleted_mft").iterdir()))
 
     def test_a_damaged_length_of_an_mft_run_is_read_alike_by_both_engines(self) -> None:
         if load_extract_extension()[0] is None:

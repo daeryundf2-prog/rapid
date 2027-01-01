@@ -146,16 +146,21 @@ class NtfsVolumeFacts:
         self.volume_name = str(label or "")
 
     def _stored_mft_bytes(self) -> int:
-        """Where the clusters of ``$MFT`` end in it, never behind the size of the volume.
+        """Where the clusters of ``$MFT`` end in it, never behind the size of what the image has of the volume.
 
-        WHY: format: a damaged record can state any size and any length of a run, and nothing is stored behind the clusters."""
-        volume = max(self._volume_bytes, self._reader.seek(0, os.SEEK_END)) // self.cluster_size
+        WHY: format: damaged records can state any size of the table, of a run and of the volume, and nothing is stored behind the clusters."""
+        held = self._reader.seek(0, os.SEEK_END)
+        volume = max(self._volume_bytes, held) // self.cluster_size
+        # WHY: evidence: an image that ends early can lack a piece of the table and have the ones behind it, so its size does not end a table
+        # whose allocated size, run lengths and size agree.
+        agree = self._mft_allocated == sum(count for _lcn, count in self._runs) * self.cluster_size >= self.mft_size
+        most = volume if agree else -(-held // self.cluster_size)
         end = start = 0
         for lcn, count in self._runs:
             if (lcn or 0) in range(volume):
                 end = start + min(count, volume - (lcn or 0))
             start += count
-        return min(end, volume) * self.cluster_size
+        return min(end, most) * self.cluster_size
 
     def _open_mft(self, mft_offset: int) -> None:
         record = apply_fixups(self._read_volume(mft_offset, self.record_size))
@@ -166,6 +171,7 @@ class NtfsVolumeFacts:
         if data is None:
             raise NativeImageError("$MFT의 첫 레코드에 $DATA가 없어 파일 목록을 읽을 수 없습니다")
         self.mft_size = data.data_size()
+        self._mft_allocated = int.from_bytes(data.raw[0x28:0x30], "little")
         # WHY: a $MFT whose own record states no valid data at all is damaged evidence, not an empty table.
         self._mft_valid = min(data.valid_data_length() or self.mft_size, self.mft_size)
         self.mft_times = _restorable_times(attributes)
