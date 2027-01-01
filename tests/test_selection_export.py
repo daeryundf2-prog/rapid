@@ -7,6 +7,7 @@ import hashlib
 import html
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ import time
 import zipfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -405,6 +407,104 @@ def test_json_stays_valid_with_a_number_that_json_does_not_have(run: Run) -> Non
     rows = [record(len(run.records) - 1)]
     json.loads(run.client.get(str(run.export(rows)["download_url"])).content, parse_constant=refuse)
     assert "nan" in run.table(rows)[0].values()
+
+
+def test_two_files_with_one_path_keep_their_own_hash_and_copy(run: Run) -> None:
+    # WHY: evidence: names that lost letters in the recovery of a long path can become the same.
+    for name, data in (("lp-a.bin", b"first"), ("lp-b.bin", b"second!")):
+        (run.output / name).write_bytes(data)
+        recovery = {"content_path": str(run.output / name), "sha256": sha256(data)}
+        run.files.append({"path": str(run.root / "very" / "____.txt"), "name": "____.txt", "size": len(data), "recovery": recovery})
+    add_files(run, {}, [])
+    places = [{"collection": "files", "locator": f"/candidates/{len(run.files) - 2 + index}"} for index in range(2)]
+    rows = run.table(places, include_files=True)
+    assert [row["내보낼 때 계산한 SHA-256"] for row in rows] == [sha256(b"first"), sha256(b"second!")]
+    assert [row["두 해시 비교"] for row in rows] == ["같음", "같음"]
+    assert [row["ZIP에 넣은 원본 파일"] for row in rows] == ["원본 파일/00001_____.txt", "원본 파일/00002_____.txt"]
+
+
+def test_only_the_analysis_that_read_a_file_gives_its_hash_in_any_order(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = run.root.parent / "snap"
+    (other / "dir").mkdir(parents=True)
+    (other / "x.txt").write_bytes(b"from analysis")
+    monkeypatch.setenv("RAPIDTRIAGE_ANALYSIS_ROOTS", f"{run.root}{os.pathsep}{other}")
+    monkeypatch.setenv("RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS", str(run.output))
+    records = [{"path": str(other / name), "details": {"name": "n"}} for name in ("x.txt", "dir")]
+    reader, stranger = "20260301T000000-aaaaaaaa", "20260301T000000-bbbbbbbb"
+    for name, options in ((reader, {"snapshot_root": str(other)}), (stranger, {})):
+        folder = run.output / "analyses" / name
+        folder.mkdir(parents=True)
+        state = {"analysis_id": name, "kind": "vsc-compare", "status": "completed", "label": "L", "options": options, "row_count": 2}
+        (folder / "analysis.json").write_text(json.dumps(state), encoding="utf-8")
+        (folder / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+    add_files(run, {}, [{"artifact_type": "x", **row} for row in records])
+    for index, header, known in ((0, "내보낼 때 계산한 SHA-256", sha256(b"from analysis")), (1, "원본 크기(byte)", NOT_APPLICABLE)):
+        rows = {name: {"collection": "analysis", "kind": name, "locator": f"/rows/{index}"} for name in (reader, stranger)}
+        rows["artifact"] = record(len(run.records) - 2 + index)
+        for order in ([reader, stranger, "artifact"], ["artifact", stranger, reader]):
+            said = dict(zip(order, run.table([rows[name] for name in order], include_files=True), strict=True))
+            assert [name for name in order if said[name][header] == known] == [reader], (index, order)
+
+
+@pytest.mark.parametrize("length", [103, 104, 130])
+def test_the_finished_copy_has_a_path_that_windows_opens(tmp_path: Path, length: int) -> None:
+    folder = tmp_path.resolve()
+    room = length - len(str(folder)) - 1
+    if room < 1:
+        pytest.skip("the temporary folder is longer than the case")
+    run = Run(folder, output="o" * room)
+    name = "a" * 110 + ".docx"
+    with run.client, patch.object(selection_export, "os", SimpleNamespace(name="nt")):
+        try:
+            add_files(run, {name: b"data"}, [])
+        except OSError:
+            pytest.skip("this system refuses the path of the original")
+        summary = run.export([run.file_row(name)], include_files=True)
+        assert run.client.get(str(summary["download_url"])).status_code == 200
+    (copy,) = (run.output / "extract" / str(summary["name"]) / "원본 파일").iterdir()
+    assert len(str(copy)) <= 259 and copy.name.endswith(".docx")
+
+
+def test_an_export_whose_finished_files_cannot_be_opened_is_not_called_complete(run: Run) -> None:
+    def lose(work: Path, folder: Path) -> None:
+        work.rename(folder)
+        next((folder / "원본 파일").iterdir()).unlink()
+
+    ended = threading.Event()
+    with patch.object(runner, "TERMINAL_HOOKS", [lambda _context: ended.set()]), patch.object(selection_export, "replace_path", lose):
+        answer = run.client.post(run.url, json={"rows": [run.file_row("계약서.txt")], "include_files": True})
+        assert ended.wait(30)
+    state = run.client.get(f"{run.url}/{answer.json()['export_id']}").json()
+    assert state["status"] == "failed" and "경로가 너무 길어" in state["error"]
+    assert not list((run.output / "extract").glob("selection-*"))
+
+
+def test_a_text_stored_in_part_is_marked_beside_very_many_details(run: Run) -> None:
+    many = {f"k{number:03d}": number for number in range(300)}
+    records = [{"artifact_type": "x", "details": dict(many)} for _ in range(3)]
+    records += [{"artifact_type": "x", "details": {**many, "body": "앞부분", "body_truncated": True}}, *({"artifact_type": "x", "details": {"body": "b"}} for _ in range(5))]
+    add_files(run, {}, records)
+    rows = [record(len(run.records) - len(records) + index) for index in range(len(records))]
+    for format_name in ("json", "xlsx"):
+        cut = next(value for key, value in run.table(rows, format_name)[3].items() if "body" in key and value.startswith("앞부분"))
+        assert cut.endswith("[처리할 때 앞부분만 저장함]"), format_name
+
+
+def test_no_path_of_this_computer_is_in_a_name_or_in_the_place_of_a_result(run: Run) -> None:
+    add_files(run, {}, [{"artifact_type": "x", "path": str(run.root / "copy.txt"), "details": {"name": str(run.root / "my copy.txt")}}])
+    (named,) = run.table([record(len(run.records) - 1)])
+    assert named["이름·내용"].startswith("kim.E01 › ") and named["이름·내용"].endswith("my copy.txt")
+    source = {"output": "artifacts_registry", "output_path": str(run.output / "rapidtriage-artifacts-registry.json"), "pointer": "/artifacts/0/details/x"}
+    path, summary_path = run.output / "rapidtriage-indicators.json", run.output / "rapidtriage-run-summary.json"
+    path.write_text(json.dumps({"command": "indicators", "indicators": [{"type": "url", "value": "http://x", "sources": [source]}]}), encoding="utf-8")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["outputs"]["indicators"] = str(path)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    run.run_id = run.store.import_completed_run(run.output).run_id
+    run.url = f"/api/runs/{run.run_id}/selection-export"
+    (found,) = run.table([{"collection": "indicators", "locator": "/indicators/0"}])
+    texts = " ".join(found.values())
+    assert "rapidtriage-artifacts-registry.json" in texts and run.output.name + "/" not in texts.replace("\\", "/")
 
 
 def test_every_verdict_is_read_however_many_there_are(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
