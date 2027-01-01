@@ -226,8 +226,10 @@ class ImagePlaceTests(unittest.TestCase):
 
     def opened(self) -> str:
         """What opening the image says; the synthetic one holds no volume."""
+        reader = mock.Mock(CatalogImage=mock.Mock(side_effect=OSError("no volume")))
         try:
-            e01_lazy.open_catalog_image(self.image.parent / "fs", self.meta)
+            with mock.patch.object(e01_lazy, "load_extract_extension", return_value=(reader, "")):
+                e01_lazy.open_catalog_image(self.image.parent / "fs", self.meta)
         except Exception as exc:
             return str(exc)
         return ""
