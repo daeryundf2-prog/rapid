@@ -102,6 +102,27 @@ class CutOffTreeTests(unittest.TestCase):
         self.file.read_bytes()
         self.assertEqual(self.done, ["opened"])
 
+    def test_a_locked_sqlite_companion_releases_the_database_and_wal(self) -> None:
+        on_demand_open.attach(self.tree, "pipe", "00")
+        database, wal = (mock.Mock(is_placeholder=lambda: False) for _ in range(2))
+        with mock.patch.object(on_demand_open, "open_shared", side_effect=[database, wal, OSError("locked")]):
+            with self.assertRaisesRegex(OSError, "locked"):
+                sqlite3.connect(self.tree / "History")
+        database.close.assert_called_once()
+        wal.close.assert_called_once()
+
+    def test_a_reader_that_loses_the_server_releases_the_filled_file(self) -> None:
+        on_demand_open.attach(self.tree, "pipe", "00")
+        placeholder = mock.Mock(is_placeholder=lambda: True)
+        filled, server = mock.Mock(), mock.Mock()
+        server.send.side_effect = BrokenPipeError
+        with mock.patch.object(on_demand_open, "open_shared", side_effect=[placeholder, filled]), mock.patch.object(
+            on_demand_open, "_asked", return_value=(server, "")
+        ), self.assertRaises(OSError):
+            self.file.read_bytes()
+        placeholder.close.assert_called_once()
+        filled.close.assert_called_once()
+
 
 class UnreadableFileTests(unittest.TestCase):
     def test_an_extraction_goes_on_past_a_file_that_does_not_open(self) -> None:

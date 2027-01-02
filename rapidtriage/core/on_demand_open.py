@@ -13,7 +13,7 @@ import os
 import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from multiprocessing.connection import Client, Connection
 from pathlib import Path
 from typing import Any
@@ -193,23 +193,25 @@ def _hold_paths(paths: Iterable[str | os.PathLike[str]]) -> None:
     if not wanted:
         return
     note_reading(getattr(current_watch(), "kind", ""), wanted[0][0], wanted[0][1][0][0])
-    held = [(tree[0], handle) for path, (tree, inner) in wanted if (handle := _filled(path, tree, inner)) is not None]
-    with _held_lock:
-        before = _held.get(threading.get_ident(), [])
-        _held[threading.get_ident()] = held
-        for _root, handle in before:
-            handle.close()
+    with ExitStack() as opening:
+        held = [(tree[0], handle) for path, (tree, inner) in wanted if (handle := _filled(path, tree, inner, opening)) is not None]
+        with _held_lock:
+            before = _held.get(threading.get_ident(), [])
+            _held[threading.get_ident()] = held
+            opening.pop_all()
+            for _root, handle in before:
+                handle.close()
 
 
-def _filled(path: str, tree: tuple[str, str, str], inner: str) -> Handle | None:
+def _filled(path: str, tree: tuple[str, str, str], inner: str, opening: ExitStack) -> Handle | None:
     try:
-        return _with_content(path, tree, inner)
+        return _with_content(path, tree, inner, opening)
     except OSError as exc:
         note_refused(path, exc.strerror or str(exc))
         raise
 
 
-def _with_content(path: str, tree: tuple[str, str, str], inner: str) -> Handle | None:
+def _with_content(path: str, tree: tuple[str, str, str], inner: str, opening: ExitStack) -> Handle | None:
     """A handle on the file with its content in place; None for a folder, or a name that is not there."""
     path = path[:2] + path[2:].split(":")[0] if not path.startswith("\\\\?\\") else path
     if not tree[1] and tree[0] in _cut_off and _cut_off[tree[0]].exists():
@@ -226,7 +228,13 @@ def _with_content(path: str, tree: tuple[str, str, str], inner: str) -> Handle |
         if os.path.isdir(path):
             return None
     else:
-        if not handle.is_placeholder():
+        try:
+            placeholder = handle.is_placeholder()
+        except BaseException:
+            handle.close()
+            raise
+        if not placeholder:
+            opening.callback(handle.close)
             return handle
         handle.close()
     _local.asking = True
@@ -235,7 +243,9 @@ def _with_content(path: str, tree: tuple[str, str, str], inner: str) -> Handle |
         if problem:
             raise OSError(errno.EIO, problem, path)
         try:
-            return open_shared(path)
+            handle = open_shared(path)
+            opening.callback(handle.close)
+            return handle
         finally:
             connection.send(None)
     except _SERVER_GONE as exc:
@@ -313,13 +323,9 @@ def filled_ahead(paths: Iterable[str | os.PathLike[str]]) -> Iterator[None]:
 @contextmanager
 def hold(*paths: Path) -> Iterator[None]:
     """Keep evidence files filled while native code opens them by path."""
-    handles = []
-    try:
+    with ExitStack() as opening:
         for path in paths if _trees else ():
             found = _located(os.fspath(path))
-            if found is not None and (handle := _filled(os.fspath(path), *found)) is not None:
-                handles.append(handle)
+            if found is not None:
+                _filled(os.fspath(path), *found, opening)
         yield
-    finally:
-        for handle in handles:
-            handle.close()
