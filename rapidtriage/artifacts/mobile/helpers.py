@@ -93,8 +93,12 @@ def _mobile_matrix_status(observed: bool) -> str:
     return "supported-not-observed"
 
 
+class TelegramMessage(dict[str, object]):
+    """An entry of a Telegram chat's messages array. Flat exports can have the same column names."""
+
+
 def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
-    normalized: dict[str, object] = {}
+    normalized: dict[str, object] = TelegramMessage() if isinstance(row, TelegramMessage) else {}
     for key, value in row.items():
         canonical = normalize_key(key)
         normalized[canonical] = value

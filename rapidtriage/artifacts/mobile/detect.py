@@ -27,26 +27,9 @@ from .constants import (
     SCREEN_TIME_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import is_whatsapp_jid, mobile_artifact_goal
+from .helpers import TelegramMessage, is_whatsapp_jid, mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
-
-# Telegram Desktop export_output_json.cpp, TypeString.
-TELEGRAM_CHAT_TYPES = (
-    "saved_messages", "replies", "verification_codes", "personal_chat", "bot_chat", "private_group",
-    "private_supergroup", "public_supergroup", "private_channel", "public_channel",
-)
-
-
-def is_telegram_message(row: Mapping[str, object], path: Path) -> bool:
-    return (
-        path.suffix.lower() == ".json"
-        and row.get("chattype") in TELEGRAM_CHAT_TYPES
-        and row.get("chatid") not in (None, "")
-        and row.get("id") not in (None, "")
-        and (row.get("type") in ("message", "service") or "dateunixtime" in row)
-        and optional_text(row.get("service")).strip().lower() in ("", "telegram")
-    )
 
 
 def _hint_words(path: Path) -> set[str]:
@@ -75,7 +58,9 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     path tokens are matched as whole words, never as absolute-path substrings.
     """
 
-    if is_telegram_message(row, path):
+    if isinstance(row, TelegramMessage):
+        if row.get("type") == "service" and row.get("action") == "phone_call":
+            return "mobile-call"
         return "mobile-message"
     words = _hint_words(path)
     keys = set(row)

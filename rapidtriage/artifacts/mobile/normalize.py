@@ -32,12 +32,12 @@ from .constants import (
 )
 from .detect import (
     detect_chat_service,
-    is_telegram_message,
     message_risk_flags,
     mobile_decimal_location,
     service_family,
 )
 from .helpers import (
+    TelegramMessage,
     app_risk_flags,
     browser_risk_flags,
     chat_app_blockers,
@@ -181,7 +181,7 @@ def _deletion(row: Mapping[str, object]) -> str:
 
 def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes | None = None) -> dict[str, object]:
     times = times or ExportTimes(path)
-    telegram = is_telegram_message(row, path)
+    telegram = isinstance(row, TelegramMessage)
     body = first_value(row, MESSAGE_TEXT_KEYS)
     extra: dict[str, str] = {}
     if telegram and isinstance(body, list):
@@ -324,7 +324,8 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
 
 
 def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
-    call_type, side = call_direction(row)
+    telegram = isinstance(row, TelegramMessage)
+    call_type, side = ("", "") if telegram else call_direction(row)
     length = duration_fields(row, ("durationseconds", "duration", "callduration"))
     if not any(length.values()) and (open_text := optional_text(row.get("통화시간")).strip()) and not row.get("time"):
         # WHY: evidence: beside a date alone this column can hold the time of the call or its length.
@@ -340,6 +341,13 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
     deletion = _deletion(row)
     return {
         "event_type": "call",
+        **({
+            "service": "Telegram",
+            "action": "phone_call",
+            "actor": optional_text(row.get("actor")),
+            "conversation_id": optional_text(row.get("chatid")),
+            "message_id": optional_text(row.get("id")),
+        } if telegram else {}),
         **times.row(row),
         "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname")))
         or in_one_line(person["name"] for person in others),

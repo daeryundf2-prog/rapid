@@ -11,8 +11,14 @@ from typing import BinaryIO, TextIO
 from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
-from .detect import TELEGRAM_CHAT_TYPES, detect_artifact_type
-from .helpers import normalize_keys
+from .detect import detect_artifact_type
+from .helpers import TelegramMessage, normalize_keys
+
+# Telegram Desktop export_output_json.cpp, TypeString.
+TELEGRAM_CHAT_TYPES = (
+    "saved_messages", "replies", "verification_codes", "personal_chat", "bot_chat", "private_group",
+    "private_supergroup", "public_supergroup", "private_channel", "public_channel",
+)
 
 
 def csv_encoding(stream: BinaryIO) -> str:
@@ -124,12 +130,23 @@ def _listed_rows(items: Iterable[object]) -> Iterable[Mapping[str, object]]:
 
 def _message_rows(chat: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
     origin = {f"chat.{key}": chat[key] for key in ("id", "name", "type") if isinstance(chat.get(key), (str, int))}
+    telegram_chat = chat.get("type") in TELEGRAM_CHAT_TYPES and origin.get("chat.id") not in (None, "")
     for message in chat["messages"]:  # type: ignore[attr-defined]
         if isinstance(message, Mapping) and CUT_MARK not in message:
             row = {**origin, **flatten_mapping(message)}
-            # A text array carries formatting. A string that looks like that array is literal message text.
-            if chat.get("type") in TELEGRAM_CHAT_TYPES and isinstance(message.get("text"), list):
-                row["text"] = message["text"]
+            if (
+                telegram_chat and message.get("id") not in (None, "")
+                and (message.get("type") in ("message", "service") or ("type" not in message and "date_unixtime" in message))
+                and all(
+                    str(value or "").strip().lower() in ("", "telegram")
+                    for key, value in message.items()
+                    if key.lower() in ("service", "app", "appname", "app_name", "application", "platform")
+                )
+            ):
+                row = TelegramMessage(row)
+                # A string that looks like a formatting array is literal message text.
+                if isinstance(message.get("text"), list):
+                    row["text"] = message["text"]
             yield row
 
 

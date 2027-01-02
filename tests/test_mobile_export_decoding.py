@@ -306,6 +306,29 @@ class ExportLoadingTests(_Temp):
             self.assertEqual((rows[3]["sender"], rows[3]["media_reference"]), ("겨울", "files/눈.pdf"))
             self.assertEqual(rows[4]["message_text"], '["그대로"]')
 
+    def test_chat_fields_in_a_vendor_export_do_not_turn_other_records_into_telegram(self) -> None:
+        common = {"chat_type": "private_group", "chat_id": 7, "date_unixtime": "1704067200"}
+        data = [
+            {**common, "id": 1, "type": "call", "call_type": "missed", "duration": 70},
+            {**common, "id": 2, "type": "location", "latitude": 22.2, "longitude": 129.3},
+            {**common, "id": 3, "type": "message", "app": "Signal", "text": "글", "message_id": "s7"},
+        ]
+        path = self.write("messages.json", json.dumps(data))
+        call, place, message = list(collect_mobile_export(path))[:3]
+        self.assertEqual((call.artifact_type, call.details["call_type"], call.details["duration_seconds"]), ("mobile-call", "missed", "70"))
+        self.assertEqual((place.artifact_type, place.details["latitude"]), ("mobile-location", 22.2))
+        self.assertEqual((message.details["service"], message.details["message_id"]), ("Signal", "s7"))
+
+    def test_telegram_phone_call_retains_its_duration_and_other_services_keep_their_text(self) -> None:
+        chat = {"id": 7, "type": "private_group", "messages": [
+            {"id": 1, "type": "service", "actor": "봄", "action": "phone_call", "duration_seconds": 123},
+            {"id": 2, "type": "message", "Service": "Signal", "text": ["가", "나"]},
+        ]}
+        call, message = list(collect_mobile_export(self.write("result.json", json.dumps(chat))))[:2]
+        self.assertEqual((call.artifact_type, call.details["duration_seconds"]), ("mobile-call", "123"))
+        self.assertEqual((call.details["service"], call.details["actor"], call.details["action"]), ("Telegram", "봄", "phone_call"))
+        self.assertEqual((message.details["service"], message.details["message_text"]), ("Signal", '["가", "나"]'))
+
     def test_csv_quoting_bom_and_blank_rows(self) -> None:
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""
         path = self.write("sms.csv", "\ufeffsender,text\r\na,\"one, \"\"two\"\"\r\nthree\"\r\n ,\r\nb,last\r\n")
