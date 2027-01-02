@@ -6,6 +6,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.recent_files import parse_lnk_metadata_from_bytes
 from rapidtriage.artifacts.windows.system_extras.startup import shortcut_fields
@@ -58,6 +59,15 @@ class StringDataTests(unittest.TestCase):
                 self.assertEqual(details["relative_path"], path)
                 self.assertEqual(details["string_data_truncated_fields"], ["relative_path"])
                 self.assertEqual((details["target_path"], details["target_path_source"]), ("", ""))
+
+    def test_undecodable_ansi_byte_does_not_disappear_from_the_target(self) -> None:
+        # Pin the reader to cp949 and cp1252, independent of the test host's ANSI code page.
+        with patch("rapidtriage.artifacts.windows.recent_files.values.os") as host:
+            host.name = "posix"
+            row = link(8, strings=b"\x06\0a\x81.txt")
+        self.assertEqual(row["relative_path"], "a\ufffd.txt")
+        self.assertEqual(row["target_path"], "")
+        self.assertEqual(row["string_data_invalid_fields"], ["relative_path"])
 
     def test_invalid_path_units_do_not_become_a_target(self) -> None:
         for unit in (b"\x00\x00", b"\x00\xd8"):

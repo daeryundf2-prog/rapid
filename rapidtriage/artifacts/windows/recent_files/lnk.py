@@ -498,9 +498,9 @@ def parse_lnk_string_data(data: bytes, link_flags: int) -> tuple[dict[str, str],
         raw = data[start:end]
         offset = min(len(data), end)
         try:
-            value = raw.decode("utf-16le") if is_unicode else decode_lnk_ansi_exact(raw)
+            value = raw.decode("utf-16le") if is_unicode else decode_lnk_ansi_exact(raw, strict=True)
         except UnicodeDecodeError:
-            value = raw.decode("utf-16le", errors="replace")
+            value = raw.decode("utf-16le" if is_unicode else "cp1252", errors="replace")
             invalid.append(name)
         strings[name] = value.rstrip("\0")
         if "\0" in strings[name] and name not in invalid:

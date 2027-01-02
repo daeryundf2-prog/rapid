@@ -98,13 +98,14 @@ def extract_windows_paths(data: bytes) -> list[str]:
     return sorted(item for item in paths if item)
 
 
-def read_c_string(data: bytes, offset: int, encoding: str, *, strict: bool = False) -> str:
+def read_c_string(data: bytes, offset: int, encoding: str, *, strict: bool = False, limit: int | None = None) -> str:
     if offset <= 0 or offset >= len(data):
         return ""
     step = 2 if encoding == "utf-16le" else 1
     end = offset
     terminator = b"\x00\x00" if step == 2 else b"\x00"
-    while end + step <= len(data):
+    limit = len(data) if limit is None else min(limit, len(data))
+    while end + step <= limit:
         if data[end : end + step] == terminator:
             break
         end += step
@@ -112,7 +113,7 @@ def read_c_string(data: bytes, offset: int, encoding: str, *, strict: bool = Fal
         if strict:
             raise ValueError("unterminated string")
     if encoding == "lnk-ansi":
-        return decode_lnk_ansi_exact(data[offset:end])
+        return decode_lnk_ansi_exact(data[offset:end], strict=strict)
     return data[offset:end].decode(encoding, errors="strict" if strict else "replace")
 
 
@@ -120,18 +121,19 @@ def decode_lnk_ansi(data: bytes) -> str:
     return decode_lnk_ansi_exact(data.strip(b"\x00")).strip("\x00\r\n\t ")
 
 
-def decode_lnk_ansi_exact(raw: bytes) -> str:
+def decode_lnk_ansi_exact(raw: bytes, *, strict: bool = False) -> str:
     """ANSI text with its white space as stored."""
     # MS-SHLLINK ANSI strings use the *writer's* system codepage. The evidence
     # codepage is tried first (Korean cp949 for this tool's casework), then the
-    # analysis host's ANSI codepage, then cp1252, so results do not depend on
-    # the analyst workstation locale.
-    for encoding in ("ascii", *LNK_ANSI_CODEPAGES, "mbcs" if os.name == "nt" else "cp1252"):
+    # analysis host's ANSI codepage on Windows, then cp1252.
+    if raw.isascii():
+        return raw.decode("ascii")
+    for encoding in (*LNK_ANSI_CODEPAGES, "mbcs") if os.name == "nt" else LNK_ANSI_CODEPAGES:
         try:
             return raw.decode(encoding)
         except (UnicodeDecodeError, LookupError):
             continue
-    return raw.decode("cp1252", errors="ignore")
+    return raw.decode("cp1252", errors="strict" if strict else "replace")
 
 
 LNK_ANSI_CODEPAGES = ("cp949",)

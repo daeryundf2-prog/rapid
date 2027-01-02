@@ -419,6 +419,31 @@ TARGET_TIMES = {
 
 
 class ShellLinkParserQualityTests(unittest.TestCase):
+    def test_unicode_path_survives_unreadable_ansi_copy(self) -> None:
+        info = bytearray(link_info_local(1, "Lab", "C:\\Docs\\", "plan.docx"))
+        ansi_base = struct.unpack_from("<I", info, 16)[0]
+        info[ansi_base] = 0x81
+        row = parse_lnk_metadata_from_bytes(build_lnk(bytes(info), **TARGET_TIMES))
+        self.assertEqual(row["target_path"], r"C:\Docs\plan.docx")
+        self.assertNotIn("lnk_incomplete", row)
+
+    def test_link_info_does_not_read_into_the_next_path(self) -> None:
+        info = link_info_local(1, "Lab", "C:\\Docs\\", "plan.docx")
+        suffix = struct.unpack_from("<I", info, 32)[0]
+        broken = bytearray(info)
+        broken[suffix - 2:suffix] = b"X\0"
+        row = parse_lnk_metadata_from_bytes(build_lnk(bytes(broken), **TARGET_TIMES))
+        self.assertEqual(row["target_path"], "")
+        self.assertEqual(row["common_path_suffix"], "plan.docx")
+        self.assertTrue(row["lnk_incomplete"])
+
+    def test_partial_unicode_header_does_not_turn_ansi_placeholder_into_a_target(self) -> None:
+        info = bytearray(link_info_local(1, "Lab", "C:\\Docs\\", "plan.docx"))
+        struct.pack_into("<I", info, 4, 0x20)
+        row = parse_lnk_metadata_from_bytes(build_lnk(bytes(info), **TARGET_TIMES))
+        self.assertEqual(row["target_path"], "")
+        self.assertTrue(row["lnk_incomplete"])
+
     def test_invalid_share_offset_does_not_make_the_suffix_a_target(self) -> None:
         block = bytearray(link_info_network(r"\\srv\share", r"folder\x.txt"))
         for offset in (0, 4, len(block) + 1):

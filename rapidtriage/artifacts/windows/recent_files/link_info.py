@@ -6,12 +6,22 @@ from .constants import LNK_HEADER_SIZE
 from .values import read_c_string, read_u16, read_u32
 
 
-def _path_string(block: bytes, offset: int, header_size: int, encoding: str, invalid: list[int]) -> str:
+def _path_string(
+    block: bytes, offset: int, header_size: int, encoding: str, invalid: list[int], offsets: tuple[int, ...],
+    *, unicode_alternative: str = "",
+) -> str:
     if not offset:
-        return ""
+        return unicode_alternative
     if header_size <= offset < len(block):
         try:
-            return read_c_string(block, offset, encoding, strict=True)
+            # A missing terminator must not let the next field finish this string.
+            limit = min((start for start in offsets if start > offset), default=len(block))
+            value = read_c_string(block, offset, encoding, strict=True, limit=limit)
+            return unicode_alternative or value
+        except UnicodeDecodeError:
+            # The writer's ANSI code page may be unavailable on the reading host.
+            if unicode_alternative:
+                return unicode_alternative
         except ValueError:
             pass
     invalid.append(offset)
@@ -30,7 +40,7 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
         return {"parse_status": "invalid-link-info", "offset": offset, "size": size}
     block = data[offset : offset + size]
     header_size = read_u32(block, 4)
-    if not 0x1C <= header_size <= size:
+    if header_size != 0x1C and not 0x24 <= header_size <= size:
         return {"parse_status": "invalid-link-info", "offset": offset, "size": size, "header_size": header_size}
     link_info_flags = read_u32(block, 8)
     volume_id_offset = read_u32(block, 12)
@@ -39,7 +49,16 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
     common_path_suffix_offset = read_u32(block, 24)
     has_volume = bool(link_info_flags & 0x1)
     has_network = bool(link_info_flags & 0x2)
+    unicode_base_offset = read_u32(block, 28) if header_size >= 0x24 else 0
+    unicode_suffix_offset = read_u32(block, 32) if header_size >= 0x24 else 0
+    offsets = (common_path_suffix_offset, unicode_suffix_offset)
+    if has_volume:
+        offsets += (volume_id_offset, local_base_path_offset, unicode_base_offset)
+    if has_network:
+        offsets += (network_link_offset,)
     invalid: list[int] = []
+    unicode_base = _path_string(block, unicode_base_offset, header_size, "utf-16le", invalid, offsets) if has_volume else ""
+    unicode_suffix = _path_string(block, unicode_suffix_offset, header_size, "utf-16le", invalid, offsets)
     result: dict[str, object] = {
         "parse_status": "parsed",
         "offset": offset,
@@ -50,22 +69,20 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
         "has_common_network_relative_link": has_network,
         "local_base_path_offset": local_base_path_offset,
         "common_path_suffix_offset": common_path_suffix_offset,
-        "local_base_path": _path_string(block, local_base_path_offset, header_size, "lnk-ansi", invalid) if has_volume else "",
-        "common_path_suffix": _path_string(block, common_path_suffix_offset, header_size, "lnk-ansi", invalid),
+        "local_base_path": _path_string(
+            block, local_base_path_offset, header_size, "lnk-ansi", invalid, offsets, unicode_alternative=unicode_base
+        ) if has_volume else "",
+        "common_path_suffix": _path_string(
+            block, common_path_suffix_offset, header_size, "lnk-ansi", invalid, offsets, unicode_alternative=unicode_suffix
+        ),
     }
     if has_volume and volume_id_offset:
         result.update(parse_lnk_volume_id(block, volume_id_offset))
     if header_size >= 0x24:
-        unicode_base_offset = read_u32(block, 28)
-        unicode_suffix_offset = read_u32(block, 32)
         result["local_base_path_unicode_offset"] = unicode_base_offset
         result["common_path_suffix_unicode_offset"] = unicode_suffix_offset
-        result["local_base_path_unicode"] = _path_string(block, unicode_base_offset, header_size, "utf-16le", invalid) if has_volume else ""
-        result["common_path_suffix_unicode"] = _path_string(block, unicode_suffix_offset, header_size, "utf-16le", invalid)
-        if result["local_base_path_unicode"]:
-            result["local_base_path"] = result["local_base_path_unicode"]
-        if result["common_path_suffix_unicode"]:
-            result["common_path_suffix"] = result["common_path_suffix_unicode"]
+        result["local_base_path_unicode"] = unicode_base
+        result["common_path_suffix_unicode"] = unicode_suffix
     if has_network and network_link_offset >= header_size:
         result.update(parse_lnk_network_link(block, network_link_offset))
     if invalid or ((has_volume or has_network) and not (result["local_base_path"] or result.get("net_name"))):
@@ -125,12 +142,16 @@ def parse_lnk_network_link(block: bytes, offset: int) -> dict[str, object]:
     provider_type = read_u32(link, 16)
     invalid: list[int] = []
     header_size = 0x1C if net_name_offset > 0x14 else 0x14
-    net_name = _path_string(link, net_name_offset, header_size, "lnk-ansi", invalid)
+    unicode_net = read_u32(link, 20) if header_size == 0x1C else 0
+    unicode_device = read_u32(link, 24) if header_size == 0x1C else 0
+    offsets = (net_name_offset, unicode_net)
+    if flags & 0x1:
+        offsets += (device_name_offset, unicode_device)
+    unicode_name = _path_string(link, unicode_net, header_size, "utf-16le", invalid, offsets)
+    net_name = _path_string(link, net_name_offset, header_size, "lnk-ansi", invalid, offsets, unicode_alternative=unicode_name)
     device_name = read_c_string(link, device_name_offset, "lnk-ansi") if flags & 0x1 else ""
-    if net_name_offset > 0x14 and size >= 0x1C:
-        net_name = _path_string(link, read_u32(link, 20), header_size, "utf-16le", invalid) or net_name
-        if flags & 0x1:
-            device_name = read_c_string(link, read_u32(link, 24), "utf-16le") or device_name
+    if flags & 0x1 and unicode_device:
+        device_name = read_c_string(link, unicode_device, "utf-16le") or device_name
     if invalid or not net_name:
         return {"network_link_parse_status": "invalid-common-network-relative-link"}
     return {
