@@ -36,6 +36,7 @@ _CUT_COULD_BE = f"모든 조각을 이어 읽었습니다. 잘린 조각이 있�
 _UNPROVEN = f"이미지 조각의 크기만으로는 잘린 조각이 있는지 확정할 수 없어 {_CUT_COULD_BE}"
 _OTHER_IMAGE = f"모든 조각을 이어 읽었습니다. 다른 이미지의 조각이 섞였다면 내용이 틀릴 수 있습니다. {_COMPARE}"
 _UNCHECKED = f"이미지 조각이 온전한지 확인하지 못했습니다. {_CUT_COULD_BE}"
+EWF_HEADER_PROBLEM = "E01/Ex01 이미지 조각의 헤더를 읽을 수 없습니다. 첫 조각과 파일 손상 여부를 확인하세요."
 _EWF1_SIGNATURE, _EWF2_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00", b"EVF2\r\n\x81\x00"
 _EWF1_FILE_HEADER, _EWF1_DESCRIPTOR = 13, 76
 _EWF2_FILE_HEADER, _EWF2_DESCRIPTOR = 32, 64

@@ -22,6 +22,7 @@ from ..e01 import (
     sleuthkit_direct_fs_probe,
 )
 from ..e01.damage_warnings import acquisition_error_warnings
+from ..image_parts import EWF_HEADER_PROBLEM
 from .result import (
     EvidenceAdapterResult,
     evidence_forensic_review,
@@ -99,7 +100,7 @@ class EwfAdapter:
         else:
             support_level = "unsupported"
             scan_strategy = "unsupported"
-            message = "E01/Ex01 이미지 조각의 헤더를 읽을 수 없습니다. 첫 조각과 파일 손상 여부를 확인하세요."
+            message = EWF_HEADER_PROBLEM
             warnings = [message]
         warnings += [*(segment_set_profile or {}).get("warnings", ()), *acquisition_error_warnings(segment_set_profile or {})]
         return EvidenceAdapterResult(

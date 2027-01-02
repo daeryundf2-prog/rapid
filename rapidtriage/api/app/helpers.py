@@ -40,7 +40,7 @@ from ...core.e01_lazy import on_demand_problem, remember_evidence
 from ...core.e01_native.media import later_part_refusal
 from ...core.evidence import identify_evidence
 from ...core.forensic_accuracy import build_accuracy_gate
-from ...core.image_parts import raw_image_parts
+from ...core.image_parts import EWF_HEADER_PROBLEM, ewf_header_number, raw_image_parts
 from ...core.jobs import (
     UNCONFINED_IMPORT_MESSAGE,
     RunJob,
@@ -302,17 +302,17 @@ def run_not_finished_message(job: RunJob) -> str:
 
 def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) -> str:
     # The full evidence identification report hashes and inventories the path.
-    # Submission needs only adapter/tool readiness. The one byte-dependent
-    # capability probe (direct EWF support) reads the approved segments in place,
-    # checked against their approved identities before and after.
+    # Submission needs only the header and tool readiness. Check segment identities around the probes.
     if is_e01_path(path):
         from ...core.e01_native import native_e01_available
 
         missing = missing_e01_tools()
-        if not missing or native_e01_available():
-            return ""
-        if missing == ["ewfmount"]:
-            with approved_image(path, identities) as image_path:
+        with approved_image(path, identities) as image_path:
+            if not ewf_header_number(image_path, require_section=True):
+                return EWF_HEADER_PROBLEM
+            if not missing or native_e01_available():
+                return ""
+            if missing == ["ewfmount"]:
                 if sleuthkit_direct_e01_probe(image_path) is not None or sleuthkit_direct_fs_probe(image_path) is not None:
                     return ""
     elif is_raw_image_path(path):
