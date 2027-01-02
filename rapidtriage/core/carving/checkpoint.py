@@ -227,7 +227,7 @@ def _load_checkpoint(
             "cannot resume: carving options changed since the checkpoint was "
             "written; start a fresh carve in a new output directory"
         )
-    # WHY: revision 3 changed only Office/HWPX. Keep verifying and reusing extracts from other scans.
+    # WHY: Revision 3 changed only Office and HWPX formats, so other extracts remain valid.
     if result_revision(state) == 2 and not checks_containers:
         state["result_revision"] = 3
     saved_root = state.get("root")
@@ -255,8 +255,7 @@ def _load_checkpoint(
     _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
         _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
-    # Only page-one frames changed in revision 4. Check old hits while verifying
-    # their sources, so ordinary databases keep their extracts and can resume in place.
+    # WHY: Revision 4 affects only SQLite page-one frames, so ordinary databases can resume.
     sqlite_offsets: dict[str, list[int]] = {}
     if result_revision(state) == 3:
         for row in state["entries"]:

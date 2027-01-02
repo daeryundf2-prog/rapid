@@ -407,8 +407,7 @@ def leading_word(pattern: str, *, ignorecase: bool) -> str | None:
         if op is not _sre.LITERAL:
             break
         char = chr(arg)
-        # unicode61 folds long s and the Kelvin sign. The caller must also
-        # look up dotless i, which Python matches but unicode61 keeps distinct.
+        # WHY: SQLite unicode61 folds long s and the Kelvin sign but leaves dotless i distinct.
         if not char.isalnum() or (ignorecase and not char.isascii() and char.lower() != char.upper()):
             break
         word += char
@@ -539,8 +538,6 @@ class GuardedRegex:
         self.row_seconds = row_seconds
         data, flags = _parse(compiled.pattern, compiled.flags)
         self.read_ahead = _read_ahead(data)
-        # Unlike the FTS prefilter, the second check uses Python's own case rules.
-        # Keep complete words even when they contain I, K, S or non-ASCII letters.
         words = sorted(dict.fromkeys(_required_literals(data, flags & ~re.IGNORECASE)), key=len, reverse=True)
         self.second_literal = self.second_ignorecase = None
         if len(words) > 1 and len(words[1]) >= 3:
@@ -581,7 +578,6 @@ class GuardedRegex:
         match longer than their overlap; wider passes follow, up to the whole text, while the time
         left allows for a pass that takes the square of the growth longer (two repeats that share
         characters are cubic in the window)."""
-        # The exact spelling is cheap even when the case-insensitive search would scan the whole row.
         if self.second_literal and SLICE_CHARS < limit <= ROW_MAX_CHARS and self.second_literal.search(text, 0, limit) is None:
             if self.second_ignorecase is None or self.second_ignorecase.search(text, 0, limit) is None:
                 return None

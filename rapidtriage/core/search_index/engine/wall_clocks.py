@@ -52,8 +52,7 @@ def _spans(window: Window, form: _Form, *, undecided: bool) -> tuple[list[object
 
     A clock matches when it lies inside in every zone, with ``undecided`` when it does in at least one."""
     west, east = -WALL_CLOCK_MAX_WEST, WALL_CLOCK_MAX_EAST
-    # A date can carry an offset that sorts after its day. Near a boundary, neither
-    # inclusion nor exclusion is settled until sx_wall reads that offset.
+    # WHY: The timestamp offset can move a boundary date into or out of the requested range.
     first, last = (west, east) if undecided or form.unit == _DAY else (east, west)
     outer = [_text(window.low, first - form.unit, form, "0"), _text(window.high, last + form.unit, form, ":")]
     first, last = (west, east) if undecided and form.unit != _DAY else (east, west)

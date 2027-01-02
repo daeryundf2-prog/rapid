@@ -79,7 +79,7 @@ def _prior_output(path: Path, root: Path) -> bool:
     if path.suffix == ".tmp":
         return False
     if path.name in (CARVE_CHECKPOINT_NAME, Path(CARVE_CHECKPOINT_NAME).with_suffix(".jsonl").name):
-        return True  # _load_checkpoint checks these together before any writes.
+        return True  # WHY: _load_checkpoint verifies the checkpoint and JSONL together before writing.
     try:
         with path.open(encoding="utf-8") as handle:
             if path.name == CARVE_RESUME_AUDIT:

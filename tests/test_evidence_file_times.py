@@ -362,7 +362,7 @@ class TimelineTimeTests(EvidenceTimeCase):
         kinds: dict[str, set[str]] = {}
         for event in payload["events"]:
             if event["source"] == "files":
-                # Creation and modification can share one instant and one row.
+                # WHY: Creation and modification timestamps can share a row.
                 for kind in event.get("labels") or [event["timestamp_kind"]]:
                     kinds.setdefault(kind, set()).add(event["timestamp"])
         return kinds, payload["summary"]

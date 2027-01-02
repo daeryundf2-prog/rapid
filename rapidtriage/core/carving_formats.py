@@ -571,7 +571,6 @@ def _classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
         and not _names_a_document(seen)
         and _member_runs_past(probe, last_end)
     ):
-        # A short probe cannot establish that the required parts are missing.
         return "unknown", None, None
     return seen
 

@@ -81,7 +81,7 @@ class IsoVolume(DiscVolume):
         self._sessions = own or [session for _number, session in found]
         if not self._sessions:
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
-        # Only a following session with its own verified root bounds what this one can reference.
+        # WHY: An ISO 9660 size field can be wrong, but a verified next session bounds the current one.
         self._next_session: dict[int, int] = {}
         self._size_mismatch = False
         for (_, root, _), (_, following, _) in zip(self._sessions, self._sessions[1:]):
@@ -89,7 +89,8 @@ class IsoVolume(DiscVolume):
             if start > root.first_cluster * SECTOR:
                 self._next_session[root.first_cluster] = start
         self.volume_name, self._root, self._joliet = self._sessions[-1]
-        self._next_session.pop(self._root.first_cluster, None)  # a rewritten descriptor can repeat the newest root
+        # WHY: Rewritten ISO 9660 descriptors can repeat the newest root.
+        self._next_session.pop(self._root.first_cluster, None)
 
     def _find_sessions(self) -> Iterator[tuple[int, tuple[str, DiscNode, bool]]]:
         """Each session with the block of its first descriptor."""

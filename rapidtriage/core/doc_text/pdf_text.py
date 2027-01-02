@@ -117,8 +117,7 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
             if b"q" not in content and b"Q" not in content and b"/" not in content:
                 continue
             if b"(" not in content:
-                # WHY: skip drawing coordinates but keep graphics state and a possible
-                # operand of Do in the next stream. Literal strings need the balanced parser below.
+                # WHY: A PDF Do operand can precede its operator in a separate stream.
                 for match in _PDF_DRAWING_RE.finditer(content):
                     token = match[0]
                     if token in (b"q", b"Q") or (token.startswith(b"/") and _PDF_END_RE.match(content, match.end())):

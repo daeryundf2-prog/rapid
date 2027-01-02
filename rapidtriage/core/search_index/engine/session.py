@@ -132,7 +132,6 @@ class SearchIndex:
                     )
                 elif not ctx.needs_instant and len(ctx.undecided_windows) == 1:
                     return False
-                # Hour and gap filters can depend on any clock. Ranges alone only need their edges.
                 if not ctx.needs_instant:
                     candidates, params = bounds, values
             scope, bindings = ctx.clock_scope
@@ -289,8 +288,7 @@ class SearchIndex:
                         job.checked_through = 2**63 - 1
                         break
                     for doc_id, text in chunk:
-                        # The candidates are ordered. Earlier gaps failed the
-                        # literal filter and are also confirmed nonmatches.
+                        # WHY: Gaps in the ordered SQLite scan already failed the literal filter.
                         job.checked_through = doc_id - 1
                         checked += 1
                         if checked % REGEX_CHECK_ROWS == 0:
@@ -344,7 +342,7 @@ class SearchIndex:
             count = inserted.rowcount
             capped = count > TOTAL_CAP
             if capped:
-                # An index scan can visit doc_ids out of order. The last insert is the lookahead.
+                # WHY: SQLite may visit IDs out of order, so the largest ID need not be the lookahead.
                 connection.execute(f"DELETE FROM temp.{table} WHERE doc_id = ?", (inserted.lastrowid,))
                 count -= 1
             connection.execute(f"CREATE INDEX temp.{table}_group ON {table}(group_id)")

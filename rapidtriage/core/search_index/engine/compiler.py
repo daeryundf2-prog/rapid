@@ -202,7 +202,7 @@ class Compiler:
                 sql, params = self._terms[key]
                 bindings.extend(params)
                 if key in self._text:
-                    # A hit is conclusive even in a prefix. Only a miss needs the unread text.
+                    # WHY: A prefix can prove a hit but cannot rule out a match in unread bytes.
                     complete = "d.truncated = 0"
                     if job := self._regex_jobs.get(key):
                         complete += f" AND NOT EXISTS (SELECT 1 FROM temp.rx_cut WHERE doc_id = d.group_id AND job = '{job.table}')"
@@ -284,7 +284,6 @@ class Compiler:
             self._regex_jobs[key] = job
             self.ctx.regex_jobs.append(job)
         hits = f"d.group_id IN (SELECT doc_id FROM temp.{job.table})"
-        # The pre-pass may have stopped before even starting this row.
         return (f"({hits} OR d.group_id > ?)", [job]) if negated else (hits, [])
 
     def warn_letter_case(self, literal: str) -> None:

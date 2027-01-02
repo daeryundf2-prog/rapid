@@ -136,8 +136,7 @@ def _scan_source(
                     probe = _read_probe(handle, buffer, base, offset, signature.probe_bytes, read_limit)
                     probes = {key: probe}
                 if signature.group == "zip" and not signature.fallback and classify_zip(probe)[0] == "unknown":
-                    # WHY: a shorter window cannot resolve the subtype. When the directory is already in the scan
-                    # buffer, consult it once instead of reading the full carve window for each Office signature.
+                    # WHY: A shorter probe cannot identify the ZIP subtype.
                     if max_carve_bytes < len(probe):
                         continue
                     if offset != deferred_offset:

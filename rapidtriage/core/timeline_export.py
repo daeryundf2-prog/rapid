@@ -137,7 +137,7 @@ def build_unified_timeline_export(
                 unreadable.append(event)
                 continue
             first, last = span
-            # A clock in a DST gap has an assumed zone but no valid instant.
+            # WHY: A timestamp in a DST gap has no valid instant even with an assumed zone.
             if event["zone_status"] == DATE_ONLY and (not unknown or assumed_zone is not None) and inside(first) and inside(last):
                 kept.append(event)
             elif (lower is None or last >= lower) and (upper is None or first <= upper):
@@ -333,7 +333,7 @@ def _possible_ticks(event: Mapping[str, object], assumed_zone: tuple[dt.tzinfo, 
     if event["timezone"] not in LOCAL_TIMEZONE_LABELS:
         return first, last
     if day and assumed_zone is not None:
-        # Consecutive local midnights can be 23 or 25 hours apart.
+        # WHY: Local midnights can be 23 or 25 hours apart in UTC.
         try:
             midnight = dt.datetime.fromisoformat(timestamp).replace(tzinfo=assumed_zone[0])
             first = datetime_to_filetime(midnight)

@@ -214,7 +214,7 @@ class DocumentBodies:
         if row is None or self._connection is None:
             return None
         try:
-            # SQLite text functions stop at NUL. Read enough bytes for one character beyond the cap.
+            # WHY: SQLite text functions stop at NUL. One extra UTF-8 character reveals truncation.
             limit = 4 * (DOCUMENT_TEXT_MAX_CHARS + 1)
             raw = self._connection.execute(
                 "SELECT substr(CAST(body AS BLOB), 1, ?) FROM indexed_document WHERE id = ?", (limit, row[0])
@@ -234,8 +234,7 @@ def _legacy_empty_office_source(path: str, kind: str, row: Mapping[str, object],
     # WHY: evidence: a scanned PDF has no text either; reading each again for every index would find nothing new.
     kind = SAME_FORMAT_KINDS.get(kind, kind)
     status, reason = row.get("text_status"), str(row.get("text_reason") or "")
-    # Older readers rejected every sheet or slide on one XML error, or all HWPX sections on a locked picture.
-    # Do not retry unrelated read failures, in particular a file changed during collection.
+    # WHY: Older readers could discard all text in these formats after one damaged part.
     if not path or not (
         (status == "no-text" and kind in {"cell", "docx", "xlsx", "pptx", "show", "odp", "ods", "odt"})
         or (status == "error" and kind in {"cell", "xlsx", "pptx", "show"} and reason.startswith(("ParseError:", "LookupError:")))
@@ -299,8 +298,7 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
         partial = False
         if SAME_FORMAT_KINDS.get(kind, kind) in {"xlsx", "cell", "pptx", "show", "docx", "hwpx", "hwp", "pdf"}:
             result = extract_document_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
-            # An encrypted HWP can still supply its preview. An unreadable file without
-            # any text must not displace a saved body with an apparently complete blank.
+            # WHY: A failed read must not replace saved evidence with an apparently complete blank.
             if not result.text and result.status != "no-text":
                 return None
             text = result.text

@@ -369,7 +369,7 @@ def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, objec
             break
         size = min(count * cluster_size, wanted - len(out))
         if lcn is None:
-            # WHY: only a stored clear bit identifies free space. Skip holes without moving later bits.
+            # WHY: Only a stored zero bit in the NTFS bitmap proves a cluster is free.
             out += b"\xff" * size
             gaps = True
             continue
@@ -457,11 +457,11 @@ def open_unallocated_image(
             # WHY: icat looks for the files of a split image itself, and past a gap it reads evidence from the wrong place.
             partition_offset = int(partition["byte_offset"])  # type: ignore[call-overload]
             if tool_resolver("icat") is not None and not parts_problem:
-                # WHY: icat fills sparse and uninitialized ranges with zeros, indistinguishable from free clusters.
+                # WHY: icat fills sparse and uninitialized NTFS ranges with zeros that look like free clusters.
                 try:
                     _, runs_on_disk, valid = _bitmap_attribute(reader, partition_offset, vbr)
                 except (NtfsUnallocError, OSError):
-                    # Sleuth Kit can follow a fragmented MFT when the direct record lookup fails.
+                    # WHY: Sleuth Kit can follow a fragmented NTFS MFT when direct lookup fails.
                     padded = False
                 else:
                     padded = valid * 8 < total_clusters or any(lcn is None for lcn, _count in runs_on_disk)

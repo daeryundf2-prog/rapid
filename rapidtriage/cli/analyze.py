@@ -37,7 +37,6 @@ def _run_summary_file(run_output: Path) -> Path:
 
 
 def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        # With all three exports supplied, an omitted root is not an evidence directory.
         root = None if args.root is None and args.files and args.docs and args.artifacts else resolved_path(args.root or ".")
         output = resolved_path(args.output)
         report_output = (

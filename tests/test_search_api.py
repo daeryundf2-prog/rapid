@@ -194,7 +194,6 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "building")
 
     def test_exclusion_warning_counts_results_with_multiple_times(self) -> None:
-        # The timeline links this record to both item-created and item-accessed.
         write_kind(self.run_dir, "windows-shellbags", [
             {"artifact_type": "shellbag-entry", "path": "item", "details": {"message": "승인" + " 가" * 900}},
         ])

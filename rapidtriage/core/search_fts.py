@@ -129,8 +129,7 @@ def keyword_needles(entry: Mapping[str, object]) -> list[str] | None:
         literal = regex_leading_literal(keyword, ignorecase=True)
         if not literal:
             return None
-        # Bound the alternatives even for a run of i's. Both spellings of
-        # the first i are required by Python's Unicode IGNORECASE.
+        # WHY: Python matches dotless i but SQLite unicode61 does not. Branching at every i grows exponentially.
         first = literal.find("i")
         if first < 0:
             return [literal]

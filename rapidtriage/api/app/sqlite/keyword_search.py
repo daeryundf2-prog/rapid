@@ -223,14 +223,14 @@ def _search_table(
     start_row_number = start.row_number
     resumed_column = columns.index(start.after_column) + 1 if start.after_column in columns else 0
     table_offset = max(0, start_row_number - 1)
-    # Scan in table order so an interrupted rowid scan can seek past the last completed row.
+    # WHY: Resuming by rowid requires SQLite to visit rows in rowid order.
     page_sql = " NOT INDEXED"
     params: list[object] = []
     if table_offset and start.rowid is not None and connection.execute(
         "SELECT 1 FROM sqlite_master WHERE name = ? AND type = 'table' AND sql LIKE 'CREATE TABLE %'", (table,),
     ).fetchone():
         if key := sqlite_table_rowid_name(connection, table):
-            # A result limit can leave more columns of the same row to search.
+            # WHY: A result cap can interrupt a SQLite row between columns.
             page_sql += f" WHERE {key} >= ?" if resumed_column else f" WHERE {key} > ?"
             params.append(start.rowid)
             table_offset = 0

@@ -119,7 +119,7 @@ class DiscVolume(FatFamilyVolume):
                 raise FatEntryError(BROKEN_CHAIN)
             yield node.inline[:left]
             return
-        # Only EWF damage reporting needs the list of every range read.
+        # WHY: Only EWF damage reports need every read range.
         read = self._read_content if hasattr(self._handle, "damage") else self.read
         for block, stored in node.data_extents(self.cluster_size):
             offset, length = (block or 0) * self.cluster_size, min(stored, left)

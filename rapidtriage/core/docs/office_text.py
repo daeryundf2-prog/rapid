@@ -93,7 +93,7 @@ def _extract_office_open_xml_text(
                 archive, kind, unreadable, flat=flat, warnings=warnings, include_layout=include_layout, preserve_cells=preserve_cells, **limits,
             )
         except TextExtractionTooLarge:
-            # An optional part can exceed the limit on its own. Enforce the original limits on the main parts.
+            # WHY: An oversized optional part does not imply the main ZIP entries exceed the limit.
             _office_layout(archive, kind, unreadable, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
             if warnings is not None:
@@ -432,7 +432,6 @@ def _office_layout(
         if displayed != search:
             readings.append(displayed)
     preview = "\n\n".join(layouts) if layouts else search
-    # Keep the plain preview when only the original flat parts survived a damaged workbook.
     if kind == "xlsx" and unreadable and not extra_read and all(not info.filename.startswith(OFFICE_FLAT_TEXT_PARTS[kind]) for info in unreadable):
         preview = flat
     return _OfficeText(preview, search, readings)
@@ -620,7 +619,6 @@ def _xlsx_search_values(
             if cell.repeated:
                 cost = (len(value) + 1) * (int(not compact) + int(formatted))
                 if cost > room or cost * repeats[cell.shared_index] > sheet_room:
-                    # A gap must not make the values on its two sides look adjacent.
                     value = "…"
                 else:
                     room -= cost

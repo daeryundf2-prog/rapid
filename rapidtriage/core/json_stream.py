@@ -475,7 +475,7 @@ def iter_jsonl_bytes(handle: BinaryIO) -> Iterator[bytes]:
         if not pending and block.endswith(b"\n") and block.find(b"\r", 0, -2) == -1:
             yield block
             continue
-        # WHY: a block ending in CR may still have the LF of the same line in the next block.
+        # WHY: A CRLF pair can straddle a byte buffer boundary.
         if pending.endswith(b"\r") and not block.startswith(b"\n"):
             yield bytes(pending)
             pending.clear()

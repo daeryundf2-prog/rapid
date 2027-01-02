@@ -316,7 +316,6 @@ def _resolve_field(
                 for position, item in enumerate(items):
                     # WHY: a Safari download is a copy of a macos-quarantine-event row; its evidence is not History.db.
                     if isinstance(item, Mapping) and item.get("download_evidence") != "macos-quarantine":
-                        # Each MFT time names one attribute type. Skip unrelated attributes before building their keys.
                         if part == "attributes[]" and parts[index + 1] not in item:
                             continue
                         item_identity = _record_identity(item, row_only=part == "downloads[]") or f"[{position}]"
@@ -324,7 +323,7 @@ def _resolve_field(
             return
         child = node.get(part) if isinstance(node, Mapping) else None
         if part == "timestamps" and isinstance(child, Mapping) and index + 2 == len(parts):
-            # The native MFT reader keeps the last digit in a parallel FILETIME map.
+            # WHY: The NTFS FILETIME value preserves the seventh fractional digit.
             raw = node.get("timestamps_filetime")
             key = parts[-1]
             ticks = raw.get(key) if isinstance(raw, Mapping) else None

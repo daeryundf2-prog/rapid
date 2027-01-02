@@ -118,11 +118,10 @@ def _partial_text(
         matched, params = prepared.row_where, prepared.row_params
     else:
         matched, params = prepared.where, prepared.params
-    # Each time of a record has the same text. A collapsed result is settled
-    # if even one of its matching times is independent of the missing text.
+    # WHY: Timestamps share a record's text. One certain match settles the collapsed result.
     rid = "d.group_id" if collapse else "d.doc_id"
     marks = ", ".join("?" for _ in page_ids) or "NULL"
-    # Without an exclusion, only missed results are possible. Stop at the first.
+    # WHY: Without exclusions, unread bytes can hide hits but cannot invalidate them.
     limit = "" if ctx.excludes_text else "LIMIT 1"
     sql = f"""
         WITH decisions AS (

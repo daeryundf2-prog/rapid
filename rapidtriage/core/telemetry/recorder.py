@@ -284,7 +284,7 @@ def _parse_event(line: bytes) -> dict[str, object]:
     for value in props.values():
         if isinstance(value, (dict, list, float)) or (type(value) is int and not 0 <= value <= sys.float_info.max):
             raise ValueError("invalid property value")
-    # Early schema v1 logs stored these two latencies in milliseconds. Only the bucket may leave the machine.
+    # WHY: Early schema v1 logs stored milliseconds locally. Only latency buckets may leave the machine.
     if item["event"] in ("search_results_returned", "timeline_entered") and "latency_ms" in props:
         if item.get("schema_version") != 1 or type(props["latency_ms"]) is not int or "latency_bucket" in props:
             raise ValueError("invalid legacy latency")

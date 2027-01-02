@@ -439,7 +439,6 @@ class EwfSetTests(SetCase):
         self.assertIn("disk.E02", media_hash["reason"])
 
 
-# The extraction functions bind shutil.which as a default argument at import time.
 @mock.patch.dict("os.environ", PATH="")
 class StatedCauseTests(SetCase):
     def cause(self, source: Path) -> str:

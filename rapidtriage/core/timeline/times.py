@@ -153,7 +153,7 @@ def normalize_event_time(
                 stats.out_of_range_samples.append({"event_type": event_type, "field": field_path, "value": str(value)})
             return None
     if calendar_zone is not None:
-        # Keep the recorded calendar date. Its midnight is only the start of a range.
+        # WHY: Midnight marks a range boundary for a date-only timestamp.
         return parsed.astimezone(calendar_zone).isoformat(), source_timezone, source_timezone
     # UTC text already carries the original fraction, including its seventh digit.
     if not local and text and _is_utc_iso_text(text) and not source_timezone:
@@ -174,7 +174,7 @@ _EXPLICIT_OFFSET_RE = re.compile(r"(?:[Zz]|[+-]\d{2}(?::?\d{2})?)$")
 
 
 def _has_explicit_offset(text: str) -> bool:
-    # Start after the date so its final -DD cannot be an hour offset.
+    # WHY: The final -DD in a date can look like a timestamp offset.
     return _EXPLICIT_OFFSET_RE.search(text, 10) is not None
 
 

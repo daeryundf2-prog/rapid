@@ -701,7 +701,6 @@ class SearchIndexMutationTests(unittest.TestCase):
             hits = db.execute("SELECT path FROM search_doc WHERE text LIKE '%이월내역%'")
             self.assertEqual({Path(path).name for path, in hits}, {book.name, slides.name, notice.name})
 
-        # The surviving sheet and slide prove a hit, but cannot prove a word absent.
         result = run_query(self.index, index_meta(self.index), QueryRequest("in:docs 이월내역 NOT 미확인"), budget=Budget(15))
         self.assertEqual({Path(row["path"]).name for row in result["rows"]}, {book.name, slides.name, notice.name})
         unverified = {Path(row["path"]).name for row in result["rows"] if row["flags"]["exclusion_unverified"]}

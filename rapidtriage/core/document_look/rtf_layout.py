@@ -143,7 +143,7 @@ class _Rtf(_RtfReader):
         self._cell = self._paragraph = self._row = None
 
     def _property(self, word: bytes, value: int) -> None:
-        if word != b"deleted":  # The pane sees the deleted runs to report what it omitted.
+        if word != b"deleted":
             super()._property(word, value)
         self._layout.tick()
         align, heading, in_table = self.group.paragraph

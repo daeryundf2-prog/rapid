@@ -103,7 +103,7 @@ def segment_siblings(selected: Path) -> Iterator[Path]:
             yield entry
         elif unicodedata.normalize("NFC", name).casefold() == folded and entry.suffix:
             aliases.append(entry)
-    # On a case-sensitive drive two distinct entries can even be hard links.
+    # WHY: Distinct evidence segments can be hard links on a case-sensitive volume.
     for entry in aliases:
         if entry.suffix not in exact and same_segment(selected.with_suffix(entry.suffix), entry):
             yield entry

@@ -121,7 +121,7 @@ def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...
     if day_only or is_date_only(value):
         day = str(value).strip()[:10]
         offset = parse_offset(zone)
-        # Keep the date prefix for indexed range scans. Older rows without a suffix remain undetermined.
+        # WHY: The date prefix keeps SQLite range scans usable for older rows without offsets.
         if offset is not None and -WALL_CLOCK_MAX_WEST <= offset <= WALL_CLOCK_MAX_EAST:
             day += "@" + format_offset(offset)
         return DocTime(None, label, labels, day)

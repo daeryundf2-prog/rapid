@@ -238,7 +238,6 @@ class HwpxSections:
             package = None if _PACKAGE.lower() in self.locked else self._metadata(archive, _PACKAGE, limit)
             if package is not None:
                 order = _hwpx_spine(package)
-                # Stable order keeps every duplicate and leaves unlisted sections in number order.
                 self.parts.sort(key=lambda info: order.get(info.filename.lower(), len(order)))
 
     def _metadata(self, archive: zipfile.ZipFile, name: str, limit: int) -> ET.Element | None:

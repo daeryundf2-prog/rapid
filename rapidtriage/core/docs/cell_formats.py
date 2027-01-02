@@ -91,7 +91,7 @@ class CellFormats:
         days, clock = divmod(seconds, 86400)
         start = dt.datetime(1904, 1, 1) if self.since_1904 else dt.datetime(1899, 12, 31)
         if not self.since_1904:
-            # The 1900 calendar inserts a fictitious leap day. Keep its raw value instead of dating it February 28.
+            # WHY: Excel serial 60 represents a fictitious leap day in the 1900 date format.
             if days == 60:
                 return ""
             if days > 60:
@@ -106,7 +106,6 @@ class CellFormats:
 def _number(number: Decimal, known: _Format) -> str:
     if number.copy_abs() >= Decimal("1e25"):
         return ""
-    # Scaling preserves at most the 40 input digits. Round only once, when formatting.
     with localcontext() as context:
         context.prec = 40
         context.rounding = ROUND_HALF_UP

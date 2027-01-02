@@ -361,8 +361,6 @@ def read_gpt(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> GptTa
     try:
         primary = _read_gpt_copy(reader, sector_size, 1, "gpt-primary")
     except OSError as exc:
-        # WHY: sector one need not be readable on a disc without a partition table. On a GPT
-        # disk only a verified backup can replace a copy we could not read.
         if not _protective_mbr(sector0):
             if sector0[510:512] == b"\x55\xaa":
                 raise

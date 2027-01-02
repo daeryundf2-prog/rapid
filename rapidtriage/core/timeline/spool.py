@@ -33,7 +33,6 @@ class EventSpool:
         self.path: Path | None = None
         with ExitStack() as startup:
             if path is not None:
-                # Keep the random name within the old run path length and the case export's temporary-file pattern.
                 with tempfile.NamedTemporaryFile(dir=path.parent, prefix="rapidtriage-", suffix=".tmp.sqlite3", delete=False) as file:
                     self.path = Path(file.name)
                 startup.callback(self.path.unlink, missing_ok=True)
