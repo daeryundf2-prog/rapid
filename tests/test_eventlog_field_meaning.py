@@ -226,6 +226,31 @@ class EventFieldMeaningTests(unittest.TestCase):
         self.assertEqual([row["session_status"] for row in rows], ["closed", "recovery-candidates-only"])
         self.assertEqual(rows[0]["duration_seconds"], 120)
 
+    def test_missing_domain_on_one_sid_does_not_rule_it_out(self):
+        start = dict(EventID=4624, TargetUserName="min", TargetLogonId="0x41", TargetDomainName="LAB", TargetUserSid=ALICE)
+        other = dict(start, TargetUserSid="S-1-5-21-1-2-3-1002", TargetDomainName="")
+        for domain in ("", "LAB"):
+            with self.subTest(domain=domain):
+                end = dict(start, EventID=4634, TargetUserSid="", TargetDomainName=domain)
+                rows = self.sessions(start, other, end)
+                self.assertEqual([row["event_ids"] for row in rows], [["4624"], ["4624"], ["4634"]])
+
+    def test_reconnect_without_domain_stays_with_one_sid_across_aliases(self):
+        start = dict(EventID=4624, TargetUserName="min", TargetLogonId="0x41", TargetDomainName="corp.acme.test", TargetUserSid=ALICE)
+        end = dict(start, EventID=4634, TargetDomainName="ACME")
+        reconnect = dict(EventID=4778, AccountName="min", LogonID="0x41")
+        rows = self.sessions(start, reconnect, end)
+        self.assertEqual([row["event_ids"] for row in rows], [["4624", "4778", "4634"]])
+
+    def test_security_display_name_obeys_the_target_id_rule(self):
+        for provider in ("Microsoft Windows security auditing.", "Microsoft Windows security auditing"):
+            with self.subTest(provider=provider):
+                start = dict(EventID=4624, ProviderName=provider, TargetUserName="min", SubjectLogonId="0x41")
+                end = dict(EventID=4634, ProviderName=provider, TargetUserName="min", TargetLogonId="0x41")
+                self.assertEqual([row["event_ids"] for row in self.sessions(start, end)], [["4624"], ["4634"]])
+                rows = self.sessions(dict(start, TargetLogonId="0x41"), end)
+                self.assertEqual([row["duration_seconds"] for row in rows], [60])
+
     def test_session_domains_and_subject_domain_are_significant_without_sid(self):
         start = dict(EventID=4624, TargetUserName="가상", TargetLogonId="0x41", TargetDomainName="DEV.A")
         end = dict(start, EventID=4634, TargetDomainName="DEV.B")

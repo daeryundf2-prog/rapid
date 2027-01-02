@@ -12,7 +12,7 @@ from ..._shared import counter_items, mapping_field
 from .constants import LOGON_SESSION_EVENT_IDS, PARSER_VERSION, PROVIDER_NAME
 from .normalize import _identity_value
 from .provider_identity import (
-    PROVIDER_SECURITY_AUDITING,
+    SECURITY_LOGON_PROVIDERS,
     recorded_provider_identity,
     resolved_event_provider,
 )
@@ -81,7 +81,7 @@ def is_logon_session_event(details: Mapping[str, object]) -> bool:
     guid = str(details.get("provider_guid") or "")
     provider = resolved_event_provider(str(details.get("provider_name") or ""), guid)
     if provider or recorded_provider_identity(guid):
-        return provider in {PROVIDER_SECURITY_AUDITING.casefold(), "microsoft windows security auditing."}
+        return provider in SECURITY_LOGON_PROVIDERS
     return str(details.get("channel") or "").strip().casefold() == "security"
 
 
@@ -162,16 +162,20 @@ def _account_groups(records: Sequence[ArtifactRecord]) -> Iterable[list[Artifact
     for sid, domain in known:
         if sid and domain:
             by_domain[full_domain(domain)].add(sid)
+    # An account with no recorded domain is still a possible match in any domain.
+    unplaced = sids - {sid for sid, domain in known if sid and domain}
+    # A domainless reconnect can follow one SID across all its recorded aliases.
+    all_domains_identified = domains == by_domain.keys()
     groups: dict[tuple[str, str], list[ArtifactRecord]] = {}
     for record, (sid, domain) in zip(records, identities):
         if not sid:
             domain = full_domain(domain)
             if not domain and len(domains) == 1:
                 domain = next(iter(domains))
-            matches = by_domain.get(domain, set())
-            if len(matches) == 1:
+            matches = by_domain.get(domain)
+            if matches and len(matches) == 1 and not unplaced:
                 sid = next(iter(matches))
-            elif len(sids) == 1 and (not domains or domains == {domain}):
+            elif len(sids) == 1 and (not domains or domains == {domain} or (not domain and all_domains_identified)):
                 sid = next(iter(sids))
         groups.setdefault((sid, "" if sid else domain), []).append(record)
     return groups.values()
