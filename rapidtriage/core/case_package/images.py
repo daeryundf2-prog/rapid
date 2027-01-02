@@ -23,6 +23,12 @@ def recorded_parts(summary: Mapping[str, object]) -> dict[str, Mapping[str, obje
 def _compare_parts(parts: Parts, recorded: Mapping[str, Mapping[str, object]]) -> tuple[dict[str, str], list[str]]:
     """Differences from the run, and files whose digest the run did not record."""
     missing = dict(recorded)
+    # A received single image can be located and hashed again under a different name.
+    if len(parts) == len(recorded) == 1:
+        _, digest = next(iter(parts.values()))
+        row = next(iter(recorded.values()))
+        if digest and str(row.get("sha256") or "").lower() == digest:
+            return {}, []
     changed, unread = {}, []
     for name, (size, digest) in parts.items():
         then = missing.pop(name.casefold(), {})

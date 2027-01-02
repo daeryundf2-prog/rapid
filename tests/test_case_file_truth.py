@@ -334,6 +334,17 @@ def test_a_mismatch_stays_one_when_the_file_cannot_be_compared(pc: Pc, tmp_path:
     assert item["hash_status"] == "mismatched" and item["hash_message"].startswith("값이 다름. ") and "확인하지 못했습니다" in item["hash_message"]
 
 
+def test_a_rehashed_copy_of_one_image_can_have_another_name() -> None:
+    digest = "a" * 64
+    item = {"source_type": "raw", "original_path": "복사본.raw", "hash_status": "matched", "hash_expected": digest, "hash_sha256": digest}
+    recorded = recorded_parts({"source": {"source_integrity": {"path": r"D:\사건\disk.raw", "sha256": digest}}})
+    copy = {"복사본.raw": (1024, digest)}
+    assert image_notes(copy, recorded) == []
+    assert stale_hash(item, [], copy, "", recorded) == ""
+    assert image_notes({"복사본.raw": (1024, "b" * 64)}, recorded)
+    assert image_notes({}, recorded) == ["disk.raw: 처리 기록에는 있으나 사건 파일에 없음"]
+
+
 def test_a_matching_first_part_does_not_clear_a_missing_or_short_second_part() -> None:
     first, second = "사건.001", "사건.002"
     item = {"source_type": "raw", "original_path": first, "hash_status": "computed", "hash_sha256": "a" * 64}
