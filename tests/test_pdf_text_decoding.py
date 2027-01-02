@@ -130,6 +130,14 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(extract(build_pdf(content, {5: WIN_FONT})).text, "\u017d\u20ac")
         self.assertEqual(extract(build_pdf(content, {5: MAC_FONT})).text, "\u00e9\u00c4")
 
+    def test_partial_unicode_map_keeps_unmapped_amount_in_declared_encoding(self) -> None:
+        cmap = b"begincmap\n1 begincodespacerange <00> <FF> endcodespacerange\n1 beginbfchar <41> <C6D0> endbfchar\nendcmap"
+        content = b"BT /F1 12 Tf 20 700 Td (1000A \\216) Tj ET"
+        for font, expected in ((WIN_FONT, "1000원 Ž"), (MAC_FONT, "1000원 é")):
+            with self.subTest(font=font):
+                found = extract(build_pdf(content, {5: font[:-2] + b"/ToUnicode 6 0 R >>", 6: (b"", cmap)}))
+                self.assertEqual(found.text, expected)
+
 
 class DocumentStructureTests(unittest.TestCase):
     def test_saved_graphics_state_restores_font_and_size_across_streams(self) -> None:
