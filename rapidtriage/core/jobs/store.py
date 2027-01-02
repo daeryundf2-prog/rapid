@@ -25,6 +25,7 @@ from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..local_paths import one_spelling
 from ..moved_run import opened_place
 from ..private_files import restrict_to_owner
+from ..run.output_claim import holds_run_results
 from ..run.plan import (
     MESSAGE_REPORT_STARTED,
     ControlFileError,
@@ -34,7 +35,7 @@ from ..run.plan import (
     plan_counts_brief,
     report_started,
 )
-from ..run.progress import load_run_progress_view
+from ..run.progress import RUN_PROGRESS_FILE_NAME, load_run_progress_view
 from ..run_summary_file import (
     OUTPUTS_LEFT_OUT,
     PATHS_THERE_KEY,
@@ -845,8 +846,16 @@ class RunJobStore:
             request = replace(request, resume=False, output_dir=fresh_retry_output_dir(previous))
         return self.submit(request, retry_of_run_id=run_id, retry_attempt=previous.retry_attempt + 1, owner=owner)
 
+    def check_output_replacement(self, folder: Path) -> None:
+        """A list we could not load may still serve these files under an earlier run ID on restart."""
+        if self._state_read_only and (holds_run_results(folder) or (folder / RUN_PROGRESS_FILE_NAME).is_file()):
+            raise RunControlConflict(
+                "처리 작업 목록을 저장할 수 없어 기존 결과를 바꾸지 않았습니다. 새 출력 폴더를 지정하거나 목록 파일을 확인한 뒤 다시 시작하세요."
+            )
+
     def _claim_outputs(self, run_id: str, folder: Path) -> None:
         """Retire earlier views before the first write, after the run passed its input and folder checks."""
+        self.check_output_replacement(folder)
         target = folder.stat()
 
         def same_folder(job: RunJob) -> bool:

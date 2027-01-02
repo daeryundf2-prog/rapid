@@ -38,6 +38,7 @@ def create_sample_run(store: RunJobStore, request: SampleCaseRunRequest) -> dict
         busy = store.busy_output_dir_job(output_dir / "run-output")
         if busy:
             raise RunOutputDirBusy(busy)
+        store.check_output_replacement(output_dir / "run-output")
         sample_payload = run_sample_workflow(
             output_dir,
             mode=request.mode,

@@ -264,6 +264,27 @@ class DamagedListTests(RunListTests):
                 self.assertEqual(self.state.read_bytes(), b"{ damaged")
                 self.assertIn("저장하지 않습니다", store.state_notices[0])
 
+    def test_a_locked_list_does_not_let_a_new_run_replace_registered_files(self) -> None:
+        out = self.base / "out"
+        out.mkdir()
+        docs = out / "docs.json"
+        docs.write_bytes(b'{"documents":["old"]}')
+        summary = {"output_dir": str(out), "outputs": {"docs": str(docs)}}
+        (out / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        first = self.store().import_completed_run(out)
+        with mock.patch.object(RunJobStore, "_read_state_bytes", side_effect=PermissionError("locked")):
+            locked = self.store()
+
+        def rewrite(request, *, on_output_claimed, **kwargs):
+            on_output_claimed(out)
+            docs.write_bytes(b'{"documents":["new"]}')
+            return summary
+
+        with mock.patch(RUN, rewrite):
+            job = locked.submit(self.request())
+            self.assertIsInstance(self.finish(locked, job.run_id), store_module.RunControlConflict)
+        self.assertEqual(self.store().read_output(first.run_id, "docs"), {"documents": ["old"]})
+
     def test_a_normal_or_missing_list_reports_nothing(self) -> None:
         self.assertEqual(self.store().state_notices, ())
         self.state.write_text(json.dumps({"runs": []}), encoding="utf-8")
