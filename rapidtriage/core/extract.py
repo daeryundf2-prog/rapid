@@ -272,6 +272,11 @@ def _copy_entry(
     try:
         shutil.copy2(source_path, staged)
         info = staged.stat()
+        if info.st_size != source_stat.st_size:
+            raise ExtractError(
+                f"복사한 크기가 원본과 달라 저장하지 않았습니다. {source_path} "
+                f"(원본 {source_stat.st_size:,}바이트, 사본 {info.st_size:,}바이트)"
+            )
         # Windows needs a writable handle to flush even a copy of a read-only file.
         if not info.st_mode & stat.S_IWUSR:
             staged.chmod(info.st_mode | stat.S_IWUSR)

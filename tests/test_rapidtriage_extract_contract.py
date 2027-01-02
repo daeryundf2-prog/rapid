@@ -14,6 +14,22 @@ from rapidtriage.core.extract import ExtractError, run_extract
 
 
 class RapidTriageExtractContractTests(unittest.TestCase):
+    def test_a_short_copy_cannot_replace_an_export_even_without_an_io_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "기록.txt"
+            source.write_bytes(b"a" * 8192)
+            out = root / "out"
+            out.mkdir()
+            target = out / source.name
+            target.write_bytes(b"previous")
+            payload = {"command": "files", "root": str(root), "candidates": [{"path": source.name}]}
+            with patch("rapidtriage.core.extract.shutil.copy2", lambda src, dst: dst.write_bytes(src.read_bytes()[:4096])):
+                with self.assertRaisesRegex(ExtractError, "크기"):
+                    run_extract(root / "files.json", out, payload=payload, overwrite=True)
+            self.assertEqual(target.read_bytes(), b"previous")
+            self.assertEqual(list(out.iterdir()), [target])
+
     def test_staging_a_short_name_in_the_last_legal_windows_folder(self) -> None:
         from rapidtriage.core.extraction_failures.stage_files import windows_path_length
 
