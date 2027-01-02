@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -31,6 +33,26 @@ class RapidTriageExtractContractTests(unittest.TestCase):
             self.assertEqual(relative_paths, {"alpha/evidence.txt", "beta/evidence.txt"})
             self.assertEqual((out_dir / "alpha" / "evidence.txt").read_text(encoding="utf-8"), "alpha")
             self.assertEqual((out_dir / "beta" / "evidence.txt").read_text(encoding="utf-8"), "beta")
+
+    def test_extract_manifest_and_audit_preserve_exported_files_even_on_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            folder = Path(tmp_dir)
+            root = folder / "원본"
+            root.mkdir()
+            listing = folder / "files.json"
+            for name in ("result.json", "result.audit.json"):
+                with self.subTest(name=name):
+                    source = root / name
+                    source.write_bytes(b'{"value":1}')
+                    listing.write_text(json.dumps({"command": "files", "root": str(root), "candidates": [{"path": name}]}))
+                    out = folder / name
+                    for _ in range(2):
+                        with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as error:
+                            main(["extract", str(listing), str(out), "--manifest", str(out / "result.json")])
+                        self.assertEqual(error.exception.code, 2)
+                        self.assertIn("추출한 파일", stderr.getvalue())
+                        self.assertEqual((out / name).read_bytes(), source.read_bytes())
+                        self.assertEqual(list(out.iterdir()), [out / name])
 
     def test_extract_rejects_absolute_source_outside_declared_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

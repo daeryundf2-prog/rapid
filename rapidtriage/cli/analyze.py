@@ -26,9 +26,17 @@ from ..core.source_reader import (
     run_source_read,
     run_source_search,
 )
+from ..core.sqlite_files import SIDECAR_SUFFIXES, sidecar
 from ..core.timeline import TimelineError, build_timeline_report, run_timeline
 from ..core.timeline_export import TimelineExportError, build_unified_timeline_export
-from .helpers import optional_path, print_json, resolved_path, typed_evidence_path
+from .helpers import (
+    check_output_paths,
+    checked_audit_path,
+    optional_path,
+    print_json,
+    resolved_path,
+    typed_evidence_path,
+)
 
 
 def _run_summary_file(run_output: Path) -> Path:
@@ -55,10 +63,12 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                 )
         except TimelineError as exc:
             parser.error(str(exc))
+        audit_output = audit_path_for(output)
+        inputs = [Path(value) for group in (args.files, args.docs, args.artifacts) for value in group or []]
+        check_output_paths(parser, (output, report_output, audit_output), (root, *inputs))
         write_result(payload, output)
         report_output.parent.mkdir(parents=True, exist_ok=True)
         report_output.write_text(build_timeline_report(payload), encoding="utf-8", errors=PLAIN_ERRORS)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="timeline",
@@ -185,8 +195,8 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
                 )
         except SearchError as exc:
             parser.error(str(exc))
+        audit_output = checked_audit_path(parser, output, _run_summary_file(run_output))
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="search",
@@ -212,6 +222,15 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
 
 
 
+def _source_audit_path(
+    parser: argparse.ArgumentParser, payload: dict[str, object], run_output: Path, output: Path
+) -> Path:
+    source = Path(str(payload["path"]))
+    return checked_audit_path(
+        parser, output, _run_summary_file(run_output), source, *(sidecar(source, suffix) for suffix in SIDECAR_SUFFIXES)
+    )
+
+
 def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         run_output = resolved_path(args.run_output)
         output = resolved_path(args.output)
@@ -230,8 +249,8 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
         except SourceReadError as exc:
             parser.error(str(exc))
+        audit_output = _source_audit_path(parser, payload, run_output, output)
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="source-read",
@@ -277,8 +296,8 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
             )
         except SourceReadError as exc:
             parser.error(str(exc))
+        audit_output = _source_audit_path(parser, payload, run_output, output)
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="source-search",
@@ -366,8 +385,8 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
             )
         except IndicatorSummaryError as exc:
             parser.error(str(exc))
+        audit_output = checked_audit_path(parser, output, _run_summary_file(run_output))
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="indicators",
@@ -394,7 +413,9 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
 def handle_evidence(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = identify_evidence(Path(args.source)).to_dict()
         if args.output:
-            write_result(payload, resolved_path(args.output))
+            output = resolved_path(args.output)
+            check_output_paths(parser, (output,), (resolved_path(args.source),))
+            write_result(payload, output)
         if args.json:
             print_json(payload)
         else:

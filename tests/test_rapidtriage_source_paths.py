@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.cli import main
 from rapidtriage.core.source_paths import (
     candidate_source_paths,
     resolve_source_path_in_roots,
@@ -12,6 +16,56 @@ from rapidtriage.core.source_paths import (
 
 
 class RapidTriageSourcePathTests(unittest.TestCase):
+    def test_source_outputs_and_audits_cannot_replace_an_input_under_another_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            root = folder / "증거"
+            root.mkdir()
+            summary = folder / "rapidtriage-run-summary.json"
+            summary.write_text(json.dumps({"source": {"analysis_root": str(root)}}), encoding="utf-8")
+            for command, options in (("source-read", ["--hash"]), ("source-search", ["-k", "자료"])):
+                for name, output in (("자료.JSON", "자료.json"), ("자료.AUDIT.JSON", "자료.json")):
+                    with self.subTest(command=command, name=name), tempfile.TemporaryDirectory(dir=root) as sub:
+                        source = Path(sub) / name
+                        original = '{"내용":"한글 자료"}'.encode()
+                        source.write_bytes(original)
+                        alias = source.with_name(name.lower())
+                        if not alias.exists():
+                            alias.hardlink_to(source)
+                        target = source.with_name(output)
+                        before = set(root.rglob("*"))
+                        with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as error:
+                            main([command, str(folder), "--path", str(source), "--output", str(target), *options])
+                        self.assertEqual(error.exception.code, 2)
+                        self.assertIn("원본 파일", stderr.getvalue())
+                        self.assertEqual(source.read_bytes(), original)
+                        self.assertEqual(set(root.rglob("*")), before)
+
+    def test_output_and_generated_audit_are_checked_before_writing_either_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            control = root / "control.txt"
+            control.write_bytes(b"control")
+            for command, name, out in (
+                (["evidence"], "원본.RAW", "원본.raw"),
+                (["compare", str(control)], "비교.AUDIT.JSON", "비교.json"),
+                (["files"], "목록.JSON", "목록.json"),
+            ):
+                with self.subTest(command=command):
+                    original = b"{}" if name.endswith(".JSON") else bytes(510) + b"\x55\xaa"
+                    source = root / name
+                    source.write_bytes(original)
+                    alias = root / name.lower()
+                    if not alias.exists():
+                        alias.hardlink_to(source)
+                    before = set(root.iterdir())
+                    with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as error:
+                        main([*command, str(source), "--output", str(root / out)])
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn("원본 파일", stderr.getvalue())
+                    self.assertEqual(source.read_bytes(), original)
+                    self.assertEqual(set(root.iterdir()), before)
+
     def test_relative_source_path_resolves_inside_allowed_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "analysis"
