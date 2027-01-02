@@ -577,6 +577,28 @@ class SearchIndexMutationTests(unittest.TestCase):
             db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
         return source
 
+    def test_rebuild_replaces_old_rtf_amounts_and_recovers_an_empty_open_document(self) -> None:
+        root = self.fixture["evidence"]
+        amount, notice = root / "amount.rtf", root / "notice.odt"
+        amount.write_bytes(rb"{\rtf1 Amount {\deleted 9}1000}")
+        with zipfile.ZipFile(notice, "w") as archive:
+            archive.writestr("content.xml", "<text><p><span/>긴급통지</p></text>")
+        docs = self.run_dir / "docs.json"
+        docs.write_text(json.dumps({"candidates": [
+            {"path": str(amount), "kind": "rtf", "text_status": "ok"},
+            {"path": str(notice), "kind": "odt", "text_status": "no-text"},
+        ]}), encoding="utf-8")
+        summary = {"root": str(root), "outputs": {"docs": str(docs)}}
+        db_path = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db_path).import_run_output(
+            summary, case_id="legacy", hash_files=False, document_texts=[(str(amount), "Amount 91000", None), (str(notice), "", None)],
+        )
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("UPDATE schema_info SET value='shared-values-and-revision-fields-v4' WHERE key LIKE 'office_text_revision:%'")
+        build_search_index(self.run_dir, summary)
+        self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%Amount 1000%' OR text LIKE '%긴급통지%'"), 2)
+        self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%91000%'"), 0)
+
     def test_legacy_office_body_falls_back_to_case_db_when_source_is_gone(self) -> None:
         source = self.add_legacy_docx("ledger.docx", "Wire to account ZEBRA9931", "Wire to account ZEBRA9931")
         source.unlink()

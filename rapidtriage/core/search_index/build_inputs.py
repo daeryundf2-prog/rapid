@@ -243,7 +243,7 @@ class DocumentBodies:
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
     # WHY: evidence: a scanned PDF has no text either; reading each again for every index would find nothing new.
-    if status != "no-text" or not path or SAME_FORMAT_KINDS.get(kind, kind) not in {"cell", "docx", "xlsx", "pptx", "show"}:
+    if status != "no-text" or not path or SAME_FORMAT_KINDS.get(kind, kind) not in {"cell", "docx", "xlsx", "pptx", "show", "odp", "ods", "odt"}:
         return False
     source = summary.get("source")
     analysis_root = source.get("analysis_root") if isinstance(source, Mapping) else None
