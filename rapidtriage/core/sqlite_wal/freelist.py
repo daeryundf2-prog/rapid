@@ -10,8 +10,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import BinaryIO
 
-from .btree import sqlite_page_profile
+from .btree import read_sqlite_varint, sqlite_page_profile, sqlite_signed_rowid
 from .constants import (
+    SQLITE_DATABASE_HEADER_SIZE,
     SQLITE_DELETED_RECORD_ROW_CAP,
     SQLITE_MAX_FREELIST_LEAF_PREVIEW,
     SQLITE_MAX_FREELIST_TRUNK_PREVIEW,
@@ -144,12 +145,16 @@ def sqlite_freelist_deleted_table_rows(
     if page_size <= 0:
         return []
     trunk_pages = freelist_profile["trunk_pages"]
-    reserved = {1, *(trunk["page_number"] for trunk in trunk_pages)}
+    roots = {1}
     # The user-facing schema profile excludes internal tables such as sqlite_sequence.
     # Read just the root numbers, including internal tables and automatic indexes.
     with contextlib.suppress(sqlite3.Error, OSError):
         with contextlib.closing(sqlite3.connect(f"{database_path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)) as db:
-            reserved.update(row[0] for row in db.execute("SELECT rootpage FROM sqlite_schema WHERE rootpage > 0"))
+            roots.update(
+                number for (number,) in db.execute("SELECT rootpage FROM sqlite_schema")
+                if isinstance(number, int) and 0 < number < 1 << 32
+            )
+    reserved = roots.union(trunk["page_number"] for trunk in trunk_pages)
     anomalies = [item for item in freelist_profile["anomalies"] if item != "freelist-trunk-preview-limit-reached"]
     leaf_pages: dict[int, None] = {}
     leaf_cut = 0
@@ -176,14 +181,16 @@ def sqlite_freelist_deleted_table_rows(
                     invalid += 1
                     if issue not in anomalies:
                         anomalies.append(issue)
-            rows = _deleted_rows_of_pages(handle, list(leaf_pages), header_profile, max_rows=max_rows, cut=cut)
+            rows, live = _deleted_rows_of_pages(handle, list(leaf_pages), header_profile, roots=roots, max_rows=max_rows, cut=cut)
     except OSError:
         return []
     remaining = freelist_profile["total_freelist_pages"] - len(trunk_pages) - len(leaf_pages) - invalid - leaf_cut
     # WHY: only the trunk limit stops the SQLite chain early on purpose; else the pages the header counts beyond the chain are
     # lost to damage (a wrong header count, a loop, a page out of range), which is no reading limit.
     stopped_by_limit = "freelist-trunk-preview-limit-reached" in freelist_profile.get("anomalies", [])
-    unreachable = invalid + (0 if stopped_by_limit else max(0, remaining))
+    if live and "freelist-leaf-page-in-use" not in anomalies:
+        anomalies.append("freelist-leaf-page-in-use")
+    unreachable = invalid + live + (0 if stopped_by_limit else max(0, remaining))
     if unreachable and not anomalies:
         anomalies.append("freelist-page-count-exceeds-chain")
     if damage is not None and (unreachable or anomalies):
@@ -200,17 +207,62 @@ def sqlite_freelist_deleted_table_rows(
     return rows
 
 
+def _table_child(page: bytes, number: int, rowid: int) -> int:
+    """SQLite 1.6: each interior table key is the upper bound of its left child."""
+    start = SQLITE_DATABASE_HEADER_SIZE if number == 1 else 0
+    if len(page) < start + 12 or page[start] != 0x05:
+        return 0
+    lo, hi = 0, int.from_bytes(page[start + 3 : start + 5], "big")
+    pointers = start + 12
+    end = pointers + hi * 2
+    if end > len(page):
+        return 0
+    child = int.from_bytes(page[start + 8 : pointers], "big")
+    while lo < hi:
+        mid = (lo + hi) // 2
+        pointer = pointers + mid * 2
+        offset = int.from_bytes(page[pointer : pointer + 2], "big")
+        if offset < end:
+            return 0
+        try:
+            key = read_sqlite_varint(page, offset + 4)
+        except ValueError:
+            return 0
+        if rowid <= sqlite_signed_rowid(key.value):
+            hi = mid
+            child = int.from_bytes(page[offset : offset + 4], "big")
+        else:
+            lo = mid + 1
+    return child
+
+
+def _live_leaf(handle: BinaryIO, roots: set[int], page_size: int, target: int, rowid: int) -> bool:
+    """Follow one key per candidate, without scanning the live tables or matching on rowid alone."""
+    for number in roots:
+        # A balanced tree with 32-bit page numbers cannot be deeper. Damaged pointers can loop.
+        for _ in range(32):
+            handle.seek((number - 1) * page_size)
+            number = _table_child(handle.read(page_size), number, rowid)
+            if not number:
+                break
+            if number == target:
+                return True
+    return False
+
+
 def _deleted_rows_of_pages(
     handle: BinaryIO,
     leaf_pages: Sequence[int],
     header_profile: dict[str, object],
     *,
+    roots: set[int],
     max_rows: int,
     cut: dict[str, int],
-) -> list[dict[str, object]]:
-    """Rows of the freed table-leaf pages; ``cut`` counts the pages and cells the limits left unread."""
+) -> tuple[list[dict[str, object]], int]:
+    """Rows of the freed table-leaf pages and the number of pages still reachable in a table."""
     page_size = int(header_profile["page_size"])
     rows: list[dict[str, object]] = []
+    live = 0
     for index, page_number in enumerate(leaf_pages):
         if len(rows) >= max_rows:
             cut["row_limit_reached"] = 1
@@ -230,6 +282,10 @@ def _deleted_rows_of_pages(
         if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):
             continue
         cells = cell_profile.get("cells", [])
+        rowid = next((cell["rowid"] for cell in cells if "rowid" in cell), None)
+        if rowid is not None and _live_leaf(handle, roots, page_size, page_number, rowid):
+            live += 1
+            continue
         cut["cells_not_read"] = cut.get("cells_not_read", 0) + max(0, int(cell_profile.get("cell_count") or 0) - len(cells))
         for cell_index, cell in enumerate(cells):
             if len(rows) >= max_rows:
@@ -257,4 +313,4 @@ def _deleted_rows_of_pages(
                     "payload_sha256": cell.get("payload_sha256"),
                 }
             )
-    return rows
+    return rows, live

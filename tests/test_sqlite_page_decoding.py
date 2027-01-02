@@ -459,6 +459,30 @@ class FreelistTests(DatabaseCase):
         self.assertNotIn(root, {row["page_number"] for row in rows})
         self.assertEqual(damage["freelist_anomalies"], ["freelist-leaf-page-in-use"])
 
+    def test_live_descendants_are_not_deleted_rows_of_another_table(self) -> None:
+        with contextlib.closing(open_database(self.path)) as db:
+            db.execute("CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT)")
+            db.execute("BEGIN")
+            db.executemany("INSERT INTO urls VALUES(?, ?)", ((i, f"https://live.test/{i}/" + "x" * 90) for i in range(-1200, 1200)))
+            db.execute("COMMIT")
+            root = db.execute("SELECT rootpage FROM sqlite_schema WHERE name='urls'").fetchone()[0]
+        self.build()
+        trunk = self.profile()["trunk_pages"][0]
+        data = bytearray(self.path.read_bytes())
+        for right in (False, True):
+            number = root
+            while (page := page_of(data, number))[0] == 5:
+                offset = 8 if right else struct.unpack_from(">H", page, 12)[0]
+                number = struct.unpack_from(">I", page, offset)[0]
+            self.assertNotEqual(number, root)
+            struct.pack_into(">I", data, (trunk["page_number"] - 1) * PAGE + 8, number)
+            self.path.write_bytes(data)
+            damage = {}
+            rows = sqlite_freelist_deleted_table_rows(self.path, damage=damage)
+            self.assertEqual(len(rows), 20)
+            self.assertNotIn(number, {row["page_number"] for row in rows})
+            self.assertEqual(damage, {"freelist_pages_unreachable": 1, "freelist_anomalies": ["freelist-leaf-page-in-use"]})
+
     def test_rows_survive_a_trunk_chain_that_is_not_read_to_its_end(self) -> None:
         """1.5: the chain may have any number of trunks; the ones read before a limit or a damage stay valid."""
         inserted = self.build(rows=22000)
