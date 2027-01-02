@@ -10,6 +10,7 @@ import datetime as dt
 import struct
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 from ..extraction_failures import NATIVE_ADS_SOURCE_ID
 from ..extraction_failures.recovery import ADS_MAX_STREAMS, ADS_STREAM_MAX_BYTES
@@ -35,8 +36,15 @@ ZONE_IDENTIFIER = "zone.identifier"
 EXTEND_FOLDER = "$Extend/"
 
 
-def _named_streams(volume: NtfsMetadataStreams) -> Iterator[tuple[int, str, int]]:
-    """``(record of the file, stream name, attribute id)`` of every named ``$DATA`` stream of user files."""
+class _NamedStream(NamedTuple):
+    host: int
+    name: str
+    attribute_id: int
+    record: int
+
+
+def _named_streams(volume: NtfsMetadataStreams) -> Iterator[_NamedStream]:
+    """Named ``$DATA`` streams of user files. Attribute IDs are local to each MFT record, including extensions."""
     for number, record in volume.iter_records():
         base = int.from_bytes(record[0x20:0x26], "little") or number
         if base < FIRST_USER_RECORD:
@@ -44,7 +52,7 @@ def _named_streams(volume: NtfsMetadataStreams) -> Iterator[tuple[int, str, int]
         for attribute in record_attributes(record):
             first_part = attribute.resident or attribute.first_cluster() == 0
             if attribute.type_code == _ATTR_DATA and attribute.named and first_part:
-                yield base, attribute.name(), int.from_bytes(attribute.raw[14:16], "little")
+                yield _NamedStream(base, attribute.name(), int.from_bytes(attribute.raw[14:16], "little"), number)
 
 
 def _timestamps(attributes: list[_Attribute]) -> dict[str, str | None]:
@@ -73,13 +81,13 @@ def recover_named_streams(
     max_streams: int = ADS_MAX_STREAMS,
 ) -> dict[str, object]:
     """Copy the named streams next to the extracted tree; ``Zone.Identifier`` first when there are too many."""
-    found: set[tuple[int, str, int]] = set()
+    found: set[_NamedStream] = set()
     warnings = []
     try:
         found.update(_named_streams(volume))
     except (NativeImageError, OSError) as exc:
         warnings.append(f"$MFT를 끝까지 읽지 못해 대체 스트림이 빠졌을 수 있습니다({exc}).")
-    streams = sorted(found, key=lambda item: (item[1].casefold() != ZONE_IDENTIFIER, item))
+    streams = sorted(found, key=lambda item: (item.name.casefold() != ZONE_IDENTIFIER, item))
     rows = [row for item in streams[:max_streams] if (row := _recover(volume, stage, item, max_stream_bytes)) is not None]
     unread = sum(1 for row in rows if row["status"] == "read-failed")
     cut = sum(1 for row in rows if row["status"] == SIZE_MISMATCH_STATUS)
@@ -97,7 +105,7 @@ def recover_named_streams(
         "source_id": NATIVE_ADS_SOURCE_ID,
         "stream_count": len(rows) + max(len(streams) - max_streams, 0),
         "recovered_count": sum(1 for row in rows if row["status"] == "recovered"),
-        "zone_identifier_count": sum(1 for _record, name, _id in streams if name.casefold() == ZONE_IDENTIFIER),
+        "zone_identifier_count": sum(1 for item in streams if item.name.casefold() == ZONE_IDENTIFIER),
         "size_mismatch_count": cut,
         "skipped_size_cap_count": oversized,
         "read_failed_count": unread,
@@ -110,15 +118,16 @@ def recover_named_streams(
 
 
 def _recover(
-    volume: NtfsMetadataStreams, stage: Path, item: tuple[int, str, int], max_stream_bytes: int
+    volume: NtfsMetadataStreams, stage: Path, item: _NamedStream, max_stream_bytes: int
 ) -> dict[str, object] | None:
     """The map row of one stream; ``None`` for the volume's own files below ``$Extend``."""
-    number, name, attribute_id = item
+    number, name, attribute_id, record = item
+    address = f"{record}-{_ATTR_DATA}-{attribute_id}"
     row: dict[str, object] = {
         "inode": number,
         "attr_type": _ATTR_DATA,
         "attr_id": attribute_id,
-        "address": f"{number}-{_ATTR_DATA}-{attribute_id}",
+        "address": address,
         "host_relative_path": "",
         "stream_name": name,
         "name_lossy": "\ufffd" in name,
@@ -126,7 +135,7 @@ def _recover(
         "timestamps": {},
         "recovered_path": None,
     }
-    target = stage / ADS_DIR_NAME / f"{number}-{_ATTR_DATA}-{attribute_id}.bin"
+    target = stage / ADS_DIR_NAME / f"{address}.bin"
     try:
         attributes = volume.record(number)
         path = volume.path_of(attributes)

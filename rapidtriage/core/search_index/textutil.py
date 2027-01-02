@@ -6,9 +6,9 @@ import datetime as dt
 import re
 import unicodedata
 
+from ..filetime import parse_offset_label
+
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
-_FRACTION_RE = re.compile(r"(\.\d{6})\d+")
-_TZ_OFFSET_RE = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
 
@@ -58,32 +58,6 @@ def epoch_ms(moment: dt.datetime) -> int:
     return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
 
 
-def parse_ts_ms(value: object) -> int | None:
-    """ISO 8601 text -> epoch milliseconds (UTC). Naive values are read as UTC."""
-    if value is None or isinstance(value, bool):
-        return None
-    text = str(value).strip()
-    if len(text) < 10 or not text[:4].isdigit() or text[4] != "-":
-        return None
-    if text.endswith(("Z", "z")):
-        text = text[:-1] + "+00:00"
-    text = _FRACTION_RE.sub(r"\1", text)
-    try:
-        parsed = dt.datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    try:
-        millis = epoch_ms(parsed)
-    except (OverflowError, ValueError):
-        return None
-    # 1601..9999 sanity window (FILETIME zero, far-future garbage are not times).
-    if millis < -11_644_473_600_000 or millis > 253_402_300_799_000:
-        return None
-    return millis
-
-
 Zone = dt.timedelta | dt.tzinfo
 """A fixed UTC offset, or a zone whose offset depends on the time."""
 
@@ -112,14 +86,8 @@ def parse_offset(text: object) -> dt.timedelta | None:
     value = str(text or "").strip().upper()
     if value in {"UTC", "Z", "+00:00"}:
         return dt.timedelta(0)
-    match = _TZ_OFFSET_RE.match(value)
-    if match is None:
-        return None
-    sign = -1 if match.group(1) == "-" else 1
-    hours, minutes = int(match.group(2)), int(match.group(3))
-    if hours > 14 or minutes > 59:
-        return None
-    return sign * dt.timedelta(hours=hours, minutes=minutes)
+    offset = parse_offset_label(value)
+    return offset if offset is not None and abs(offset) < dt.timedelta(hours=15) else None
 
 
 def format_offset(offset: dt.timedelta) -> str:

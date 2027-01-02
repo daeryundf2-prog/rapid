@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core.approved_inputs import approve_path
+from tests.ewf_writer import ewf_segments, ex01_file
 
 HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
 if HAS_FASTAPI:
@@ -58,6 +59,15 @@ class RunEvidenceSourceTests(unittest.TestCase):
         folder.rmdir()
         folder.write_bytes(b"a file now")
         self.refused(folder, approved)
+
+    def test_approved_ewf_needs_a_readable_header_even_when_the_reader_is_available(self) -> None:
+        for suffix, data in (("E01", ewf_segments(bytes(512))[0]), ("Ex01", ex01_file(bytes(512)))):
+            image = self.dir / f"disk.{suffix}"
+            with self.subTest(suffix=suffix), mock.patch("rapidtriage.core.e01_native.native_e01_available", return_value=True):
+                image.write_bytes(data[:8])
+                self.assertIn("헤더", self.refused(image, {str(image): approve_path(image)}))
+                image.write_bytes(data)
+                validate_run_evidence_source(str(image), {str(image): approve_path(image)})
 
     def test_approved_image_needs_its_own_bytes_and_its_tools(self) -> None:
         image = self.dir / "disk.dd"

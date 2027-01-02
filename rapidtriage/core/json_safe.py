@@ -18,6 +18,14 @@ from pathlib import PurePath
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
 
+def unique_json_object(pairs: list[tuple[str, object]], *, error: type[ValueError] = ValueError) -> dict[str, object]:
+    """JSON object_pairs_hook for readers that must reject duplicate keys, including nested ones."""
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise error("duplicate field in JSON object")
+    return data
+
+
 def escape_lone_surrogates(value: object) -> tuple[object, int]:
     """``(value, count)`` with every surrogate code point written as its ``\\udXXX`` text.
 

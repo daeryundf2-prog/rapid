@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.artifacts import knowledgec, macos
+from rapidtriage.artifacts.windows.browser import WindowsBrowserArtifactsProvider
 from tests.test_firefox_profile_rows import (
     DOWNLOAD_ADDED,
     DOWNLOAD_ENDED,
@@ -44,6 +45,66 @@ class _Temp(unittest.TestCase):
 
 
 class BrowserEpochTests(_Temp):
+    def test_bookmark_only_firefox_keeps_session_inventory_on_both_platforms(self) -> None:
+        for folder, prefix in ((f"{SUPPORT}/Firefox", "macos-"), ("AppData/Roaming/Mozilla/Firefox", "")):
+            with self.subTest(folder=folder):
+                places = self.sqlite(
+                    f"{folder}/Profiles/a.default/places.sqlite",
+                    """
+                    CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                    CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+                    CREATE TABLE moz_bookmarks(id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, title TEXT);
+                    INSERT INTO moz_places VALUES(1, 'https://www.google.com/search?q=bookmark', '', 0);
+                    INSERT INTO moz_bookmarks VALUES(1, 1, 1, '저장');
+                    """,
+                )
+                sessions = places.parent / "sessionstore-backups"
+                sessions.mkdir()
+                (sessions / "recovery.js").write_text("{}", encoding="utf-8")
+                rows = (macos.collect_macos_browsers(self.home) if prefix
+                        else WindowsBrowserArtifactsProvider().collect(self.home.parent.parent))
+                kinds = [r.artifact_type for r in rows if r.details.get("browser") == "firefox"]
+                self.assertCountEqual(kinds, [prefix + "browser-storage-inventory", "browser-history", "browser-bookmark"])
+
+    def test_visits_survive_without_a_profile_summary(self) -> None:
+        self.sqlite(
+            f"{SUPPORT}/Google/Chrome/Default/History",
+            f"CREATE TABLE visits(id INTEGER PRIMARY KEY, url, visit_time); INSERT INTO visits VALUES(4, 1, {WEBKIT_US});",
+        )
+        self.sqlite(
+            f"{SUPPORT}/Firefox/Profiles/x.default/places.sqlite",
+            f"""CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id, visit_date);
+                INSERT INTO moz_historyvisits VALUES(5, 1, {UNIX_S}000000);""",
+        )
+        safari = self.sqlite(
+            "Library/Safari/History.db",
+            f"""CREATE TABLE history_visits(id INTEGER PRIMARY KEY, history_item, visit_time REAL, title TEXT);
+                INSERT INTO history_visits VALUES(6, 1, {MAC_S}, '남은 제목');""",
+        )
+        rows = list(macos.collect_macos_browsers(self.home))
+        visits = [r.details for r in rows if r.artifact_type == "browser-visit"]
+        self.assertEqual([(v["browser"], v["source_row_id"]) for v in visits], [("chrome", 4), ("firefox", 5), ("safari", 6)])
+        self.assertEqual({(v["timestamp"], v["url"]) for v in visits}, {(INSTANT, "")})
+        self.assertEqual(visits[-1]["title"], "남은 제목")
+        self.assertEqual([r.details["browser"] for r in rows if r.artifact_type == "browser-parse-error"], ["chrome", "firefox", "safari"])
+        with closing(sqlite3.connect(safari)) as db:
+            db.execute("CREATE TABLE history_items(id INTEGER PRIMARY KEY, url TEXT)")
+        visits = [r for r in macos.collect_macos_browsers(self.home) if r.artifact_type == "browser-visit"]
+        self.assertEqual(len(visits), 3)
+
+    def test_firefox_download_target_survives_a_missing_places_table(self) -> None:
+        self.sqlite(
+            f"{SUPPORT}/Firefox/Profiles/x.default/places.sqlite",
+            f"""CREATE TABLE moz_anno_attributes(id INTEGER PRIMARY KEY, name TEXT);
+                CREATE TABLE moz_annos(id INTEGER PRIMARY KEY, place_id, anno_attribute_id, content, dateAdded);
+                INSERT INTO moz_anno_attributes VALUES(1, 'downloads/destinationFileURI');
+                INSERT INTO moz_annos VALUES(3, 1, 1, 'file:///Downloads/%EB%B3%B4%EA%B3%A0.zip', {UNIX_S}000000);""",
+        )
+        rows = list(macos.collect_macos_browsers(self.home))
+        download, = [r.details for r in rows if r.artifact_type == "browser-download"]
+        self.assertEqual((download["target_path"], download["timestamp"], download["url_resolved"]), ("/Downloads/보고.zip", INSTANT, False))
+        self.assertTrue(any("moz_places" in r.details.get("reason", "") for r in rows))
+
     def chrome(self, relative: str, url: str) -> None:
         self.sqlite(
             relative,
@@ -105,6 +166,25 @@ class BrowserEpochTests(_Temp):
         self.assertEqual(row.artifact_type, "macos-browser-storage-inventory")
         self.assertEqual((row.details["browser"], row.details["profile"], row.details["user"]), ("edge", "Profile 3", "sample"))
 
+    def test_profile_without_history_keeps_local_and_account_logins(self) -> None:
+        paths = [
+            self.sqlite(
+                f"{SUPPORT}/Microsoft Edge/Profile 3/{name}",
+                f"""CREATE TABLE logins(id INTEGER PRIMARY KEY, origin_url TEXT, date_created INTEGER, password_value BLOB);
+                    INSERT INTO logins VALUES(7, 'https://example.invalid/', {WEBKIT_US}, zeroblob(5));""",
+            )
+            for name in ("Login Data", "Login Data For Account")
+        ]
+        rows = list(macos.collect_macos_browsers(self.home))
+        self.assertEqual([r.artifact_type for r in rows], ["macos-browser-storage-inventory", "browser-login", "browser-login"])
+        for row, path in zip(rows[1:], paths, strict=True):
+            fields = row.details
+            self.assertEqual((row.provider, Path(row.path)), ("macos-system-artifacts", path.resolve()))
+            self.assertEqual((fields["browser"], fields["profile"], fields["user"]), ("edge", "Profile 3", "sample"))
+            self.assertEqual((fields["source_row_id"], fields["timestamp"], fields["password_stored"]), (7, INSTANT, True))
+            self.assertTrue(fields["source_snapshot_id"])
+            self.assertNotIn("password_value", fields)
+
 
 class FirefoxDownloadTests(_Temp):
     """DownloadHistory.sys.mjs keeps the target of a download and its state as annotations of the page in places.sqlite."""
@@ -159,6 +239,11 @@ class DamagedDatabaseTests(_Temp):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(self.WRECKED)
         return path
+
+    def test_unreadable_safari_header_gets_one_error_for_both_reads(self) -> None:
+        self.damaged("Library/Safari/History.db").write_bytes(b"damaged header" * 100)
+        rows = list(macos.collect_macos_browsers(self.home))
+        self.assertEqual([r.artifact_type for r in rows], ["browser-parse-error"])
 
     def test_unreadable_history_is_reported_and_the_profile_stays(self) -> None:
         """sqlite.org/fileformat2: the 16-byte magic is no proof of a readable database. The storage of the profile is

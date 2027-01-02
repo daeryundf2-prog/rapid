@@ -2,24 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
-from collections.abc import Mapping, Sequence
+import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 from typing import BinaryIO
 
-from .btree import sqlite_page_profile
+from .btree import read_sqlite_varint, sqlite_page_profile, sqlite_signed_rowid
 from .constants import (
+    SQLITE_DATABASE_HEADER_SIZE,
     SQLITE_DELETED_RECORD_ROW_CAP,
     SQLITE_MAX_FREELIST_LEAF_PREVIEW,
     SQLITE_MAX_FREELIST_TRUNK_PREVIEW,
 )
 from .schema import (
-    sqlite_cell_schema_mapping,
     sqlite_database_header_profile,
     sqlite_header_text_encoding,
-    sqlite_schema_profile,
-    sqlite_schema_rootpage_map,
 )
 
 
@@ -144,30 +144,52 @@ def sqlite_freelist_deleted_table_rows(
     page_size = int(header_profile.get("page_size") or 0)
     if page_size <= 0:
         return []
-    rootpage_map = sqlite_schema_rootpage_map(sqlite_schema_profile(database_path))
-    leaf_pages: list[int] = []
-    trunk_pages = freelist_profile.get("trunk_pages", [])
-    for trunk in trunk_pages:
-        # WHY: by the SQLite format a leaf count larger than the page is no trunk page; its numbers may name live pages.
-        if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
-            leaf_pages.extend(int(leaf) for leaf in trunk.get("leaf_pages_preview", []) or [])
+    trunk_pages = freelist_profile["trunk_pages"]
+    roots = {1}
+    # WHY: The schema profile omits internal SQLite tables whose root pages are still in use.
+    with contextlib.suppress(sqlite3.Error, OSError):
+        with contextlib.closing(sqlite3.connect(f"{database_path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)) as db:
+            roots.update(
+                number for (number,) in db.execute("SELECT rootpage FROM sqlite_schema")
+                if isinstance(number, int) and 0 < number < 1 << 32
+            )
+    reserved = roots.union(trunk["page_number"] for trunk in trunk_pages)
+    anomalies = [item for item in freelist_profile["anomalies"] if item != "freelist-trunk-preview-limit-reached"]
+    leaf_pages: dict[int, None] = {}
+    leaf_cut = 0
+    invalid = 0
     cut: dict[str, int] = {}
     try:
         with database_path.open("rb") as handle:
-            rows = _deleted_rows_of_pages(handle, leaf_pages, header_profile, rootpage_map, max_rows=max_rows, cut=cut)
+            last_page = handle.seek(0, os.SEEK_END) // page_size
+            for trunk in trunk_pages:
+                if "freelist-leaf-count-exceeds-page" in trunk["anomalies"]:
+                    continue
+                leaves = trunk["leaf_pages_preview"]
+                leaf_cut += trunk["leaf_pointer_count"] - len(leaves)
+                for page in leaves:
+                    if not 1 <= page <= last_page:
+                        issue = "freelist-leaf-page-out-of-range"
+                    elif page in reserved:
+                        issue = "freelist-leaf-page-in-use"
+                    elif page in leaf_pages:
+                        issue = "freelist-leaf-page-duplicate"
+                    else:
+                        leaf_pages[page] = None
+                        continue
+                    invalid += 1
+                    if issue not in anomalies:
+                        anomalies.append(issue)
+            rows, live = _deleted_rows_of_pages(handle, list(leaf_pages), header_profile, roots=roots, max_rows=max_rows, cut=cut)
     except OSError:
         return []
-    anomalies = [str(item) for item in freelist_profile.get("anomalies", []) if item != "freelist-trunk-preview-limit-reached"]
-    # WHY: in the SQLite freelist a trunk itself is a freed page that was read, so only leaves beyond the limit are cut.
-    leaf_cut = 0
-    for trunk in trunk_pages:
-        if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
-            leaf_cut += int(trunk.get("leaf_pointer_count") or 0) - len(trunk.get("leaf_pages_preview", []) or [])
-    remaining = int(freelist_profile.get("total_freelist_pages") or 0) - len(trunk_pages) - len(leaf_pages) - leaf_cut
+    remaining = freelist_profile["total_freelist_pages"] - len(trunk_pages) - len(leaf_pages) - invalid - leaf_cut
     # WHY: only the trunk limit stops the SQLite chain early on purpose; else the pages the header counts beyond the chain are
     # lost to damage (a wrong header count, a loop, a page out of range), which is no reading limit.
     stopped_by_limit = "freelist-trunk-preview-limit-reached" in freelist_profile.get("anomalies", [])
-    unreachable = 0 if stopped_by_limit else max(0, remaining)
+    if live and "freelist-leaf-page-in-use" not in anomalies:
+        anomalies.append("freelist-leaf-page-in-use")
+    unreachable = invalid + live + (0 if stopped_by_limit else max(0, remaining))
     if unreachable and not anomalies:
         anomalies.append("freelist-page-count-exceeds-chain")
     if damage is not None and (unreachable or anomalies):
@@ -184,27 +206,79 @@ def sqlite_freelist_deleted_table_rows(
     return rows
 
 
+def _table_child(page: bytes, number: int, rowid: int) -> int:
+    """SQLite 1.6: each interior table key is the upper bound of its left child."""
+    start = SQLITE_DATABASE_HEADER_SIZE if number == 1 else 0
+    if len(page) < start + 12 or page[start] != 0x05:
+        return 0
+    lo, hi = 0, int.from_bytes(page[start + 3 : start + 5], "big")
+    pointers = start + 12
+    end = pointers + hi * 2
+    if end > len(page):
+        return 0
+    child = int.from_bytes(page[start + 8 : pointers], "big")
+    while lo < hi:
+        mid = (lo + hi) // 2
+        pointer = pointers + mid * 2
+        offset = int.from_bytes(page[pointer : pointer + 2], "big")
+        if offset < end:
+            return 0
+        try:
+            key = read_sqlite_varint(page, offset + 4)
+        except ValueError:
+            return 0
+        if rowid <= sqlite_signed_rowid(key.value):
+            hi = mid
+            child = int.from_bytes(page[offset : offset + 4], "big")
+        else:
+            lo = mid + 1
+    return child
+
+
+def _interior_table_roots(handle: BinaryIO, roots: set[int], page_size: int) -> list[int]:
+    """Only an interior table page can lead to a live rowid leaf. Check each root once per scan."""
+    interior = []
+    for number in roots:
+        offset = SQLITE_DATABASE_HEADER_SIZE if number == 1 else (number - 1) * page_size
+        handle.seek(offset)
+        if handle.read(1) == b"\x05":
+            interior.append(number)
+    return interior
+
+
+def _live_leaf(handle: BinaryIO, roots: Sequence[int], page_size: int, target: int, rowid: int) -> bool:
+    """Follow one key per candidate, without scanning the live tables or matching on rowid alone."""
+    for number in roots:
+        for _ in range(32):
+            handle.seek((number - 1) * page_size)
+            number = _table_child(handle.read(page_size), number, rowid)
+            if not number:
+                break
+            if number == target:
+                return True
+    return False
+
+
 def _deleted_rows_of_pages(
     handle: BinaryIO,
     leaf_pages: Sequence[int],
     header_profile: dict[str, object],
-    rootpage_map: Mapping[int, dict[str, object]],
     *,
+    roots: set[int],
     max_rows: int,
     cut: dict[str, int],
-) -> list[dict[str, object]]:
-    """Rows of the freed table-leaf pages; ``cut`` counts the pages and cells the limits left unread."""
+) -> tuple[list[dict[str, object]], int]:
+    """Rows of the freed table-leaf pages and the number of pages still reachable in a table."""
     page_size = int(header_profile["page_size"])
-    file_size = handle.seek(0, os.SEEK_END)
     rows: list[dict[str, object]] = []
+    live = 0
+    interior = None
     for index, page_number in enumerate(leaf_pages):
         if len(rows) >= max_rows:
             cut["row_limit_reached"] = 1
             cut["pages_after_row_limit"] = len(leaf_pages) - index
             break
         page_offset = (page_number - 1) * page_size
-        if page_offset < 0 or page_offset + page_size > file_size:
-            continue
         handle.seek(page_offset)
         page_bytes = handle.read(page_size)
         page_profile = sqlite_page_profile(
@@ -217,8 +291,14 @@ def _deleted_rows_of_pages(
         cell_profile = page_profile.get("cell_profile")
         if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):
             continue
-        table = rootpage_map.get(page_number)
         cells = cell_profile.get("cells", [])
+        rowid = next((cell["rowid"] for cell in cells if "rowid" in cell), None)
+        if rowid is not None:
+            if interior is None:
+                interior = _interior_table_roots(handle, roots, page_size)
+            if _live_leaf(handle, interior, page_size, page_number, rowid):
+                live += 1
+                continue
         cut["cells_not_read"] = cut.get("cells_not_read", 0) + max(0, int(cell_profile.get("cell_count") or 0) - len(cells))
         for cell_index, cell in enumerate(cells):
             if len(rows) >= max_rows:
@@ -228,7 +308,6 @@ def _deleted_rows_of_pages(
             # WHY: a row that continues on overflow pages is still evidence of its leading values; the cut one is marked truncated.
             if not isinstance(cell, dict) or (cell.get("status") != "parsed" and not cell.get("overflow_page")):
                 continue
-            schema_mapping = sqlite_cell_schema_mapping(cell, table) if isinstance(table, dict) else {"status": "unavailable"}
             record_profile = cell.get("record_profile")
             values_preview = (
                 record_profile.get("values_preview", [])
@@ -240,15 +319,11 @@ def _deleted_rows_of_pages(
                     "page_number": page_number,
                     "byte_offset": page_offset + int(cell.get("cell_offset") or 0),
                     "rowid": cell.get("rowid"),
-                    "table_guess": table.get("name") if isinstance(table, dict) else "unknown",
-                    "table_guess_reason": (
-                        "schema-rootpage-still-matches-this-freed-page"
-                        if isinstance(table, dict)
-                        else "freed-page-no-longer-matches-any-table-rootpage"
-                    ),
-                    "schema_mapping": schema_mapping,
+                    "table_guess": "unknown",
+                    "table_guess_reason": "freed-page-no-longer-matches-any-table-rootpage",
+                    "schema_mapping": {"status": "unavailable"},
                     "values_preview": values_preview,
                     "payload_sha256": cell.get("payload_sha256"),
                 }
             )
-    return rows
+    return rows, live

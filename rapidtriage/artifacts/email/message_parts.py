@@ -37,26 +37,47 @@ from .constants import (
 from .values import header_value, strip_html
 
 
-def own_message_parts(message: EmailMessage, *, _root: bool = True) -> Iterable[EmailMessage]:
-    """``message.walk()`` order, except that an enclosed message (a ``message/*`` part below the root) is
-    yielded without descending into it: its text and attachments belong to that enclosure, not to ``message``."""
+def own_message_parts(message: EmailMessage) -> Iterable[EmailMessage]:
+    """Walk this message, counting an enclosed mail as one part even when it is the root."""
     yield message
-    if not message.is_multipart() or (not _root and message.get_content_maintype() == "message"):
-        return
-    for child in message.iter_parts():
-        yield from own_message_parts(child, _root=False)
+    if message.is_multipart() and message.get_content_maintype() != "message":
+        for child in message.iter_parts():
+            yield from own_message_parts(child)
+
+
+def _has_body_text(part: EmailMessage) -> bool:
+    try:
+        value = part_text(part)
+    except (LookupError, ValueError, AttributeError):
+        return False
+    if not isinstance(value, str):
+        return False
+    return bool((strip_html(value) if part.get_content_type() == "text/html" else value).strip())
 
 
 def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
-    """text/plain and text/html parts forming ``message``'s own body: no attachment part and nothing inside
-    an enclosed message (that text belongs to the enclosure's attachment entry)."""
-    for part in own_message_parts(message):
+    """A filename also identifies a file, but only an explicit attachment excludes a body rendition."""
+    def visit(part: EmailMessage) -> Iterable[EmailMessage]:
         if part.get_content_disposition() == "attachment":
-            continue
-        if part is not message and part.get_content_maintype() == "message":
-            continue
-        if part.get_content_type() in {"text/plain", "text/html"}:
+            return
+        kind = part.get_content_type()
+        if kind in {"text/plain", "text/html"} or (part is message and part.get_content_maintype() == "text"):
             yield part
+        elif kind.startswith("multipart/") and part.is_multipart():
+            children = list(part.iter_parts())
+            if kind == "multipart/related" and children:
+                start = str(part.get_param("start") or "").strip().strip("<>")
+                root = next((child for child in children if start and header_value(child, "Content-ID").strip("<>") == start), children[0])
+                # WHY: The MMS format allows a SMIL root with the message text in a sibling part.
+                selected = list(visit(root))
+                if any(map(_has_body_text, selected)):
+                    yield from selected
+                    return
+                children.remove(root)
+            for child in children:
+                yield from visit(child)
+
+    yield from visit(message)
 
 
 def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
@@ -88,7 +109,8 @@ def sender_address_type(value: str) -> str:
 
 
 def attachment_payloads(
-    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0, limit: int = MAX_MESSAGE_ATTACHMENTS
+    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0,
+    limit: int = MAX_MESSAGE_ATTACHMENTS, truncated: bool = False,
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     """(part, hashed bytes, provenance) of every attachment of ``message``, numbered ``index = position + 1``.
 
@@ -97,7 +119,7 @@ def attachment_payloads(
     into the source file); with them an enclosed message is sized and hashed as stored in the source.
     ``provenance["hash_basis"]`` names the hashed byte range (see ``ATTACHMENT_HASH_BASIS``).
     """
-    return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw), limit)
+    return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw), limit, truncated=truncated)
 
 
 INCOMPLETE_ATTACHMENT = {"incomplete": True, "hash_scope": "available-part", "incomplete_note_ko": ATTACHMENT_INCOMPLETE_KO}
@@ -105,19 +127,59 @@ INCOMPLETE_ATTACHMENT = {"incomplete": True, "hash_scope": "available-part", "in
 INCOMPLETE_MESSAGE = {"message_incomplete": True, "message_incomplete_note_ko": MESSAGE_INCOMPLETE_KO}
 
 
+_UNSHOWN_MESSAGE_PARTS = {
+    "message/delivery-status": "반송 메일의 배달 상태를",
+    "message/partial": "나누어 보낸 메일 조각을",
+    "message/external-body": "외부 본문 참조를",
+}
+
+
+# WHY: format: mail programs write one of these fixed sentences above the parts of almost every mail (RFC 2046 5.1.1).
+_STANDARD_PREAMBLE = re.compile(
+    r"This is (?:a multi-?part message in MIME format|a cryptographically signed message in MIME format|a MIME-(?:encapsulated|encoded) message|"
+    r"an OpenPGP/MIME (?:signed|encrypted) message(?: \(RFC 4880 and 3156\))?)\.?",
+    re.IGNORECASE,
+)
+
+
+def mime_warning_fields(message: EmailMessage) -> dict[str, list[str]]:
+    """What this mail's body and attachment list omit. An enclosed mail has its own warnings."""
+    warnings: list[str] = []
+    for part in own_message_parts(message):
+        kind = part.get_content_type()
+        if kind in _UNSHOWN_MESSAGE_PARTS:
+            warnings.append(f"{_UNSHOWN_MESSAGE_PARTS[kind]}({kind}) 부분을 표시하지 못했습니다.")
+        elif part.get_content_maintype() == "multipart":
+            if not part.get_boundary():
+                warnings.append("메일의 구분선 값(multipart boundary)이 없어 본문과 첨부를 나누지 못했습니다.")
+            elif not part.is_multipart():
+                warnings.append("메일의 구분선(multipart boundary)을 찾지 못해 본문과 첨부를 나누지 못했습니다.")
+            preamble = (part.preamble or "").strip()
+            if preamble and not _STANDARD_PREAMBLE.fullmatch(preamble):
+                warnings.append("첫 구분선 앞의 글(preamble)을 표시하지 않았습니다.")
+            if (part.epilogue or "").strip():
+                warnings.append("마지막 구분선 뒤의 글(epilogue)을 표시하지 않았습니다.")
+    return {"mime_warnings": list(dict.fromkeys(warnings))} if warnings else {}
+
+
 def incomplete_fields(message: EmailMessage, attachments: Iterable[Mapping[str, object]], raw: bytes | None) -> dict[str, object]:
-    """``message_incomplete`` for a message that stops before its end, and how many of its attachments do."""
+    """Report omitted MIME content separately from a message or attachment cut short."""
     cut, _last = missing_end(message, raw)
     parts = sum(1 for item in attachments if item.get("incomplete"))
+    omissions = mime_warning_fields(message)
+    notes = [MESSAGE_INCOMPLETE_KO] if cut else []
+    notes.extend(omissions.get("mime_warnings", []))
     return {
-        **(INCOMPLETE_MESSAGE if cut else {}),
+        **omissions,
+        **({"message_incomplete": True} if cut else {}),
+        **({"message_incomplete_note_ko": " ".join(notes)} if notes else {}),
         **({"attachments_incomplete": True, "incomplete_attachment_count": parts} if parts else {}),
     }
 
 
 def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     """Attachments of ``message``'s own MIME tree: an enclosed message counts once, its own attachments belong to it."""
-    return iter_attachment_parts(message, own_message_parts(message))
+    return iter_attachment_parts(message, own_message_parts(message), body_parts=set(message_body_parts(message)))
 
 
 def attachment_limit_fields(
@@ -143,6 +205,8 @@ def _attachment_payloads(
     raw_offset: int,
     stored: Mapping[int, tuple[int, int]],
     limit: int = MAX_MESSAGE_ATTACHMENTS,
+    *,
+    truncated: bool = False,
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
     _cut, last = missing_end(message)
@@ -156,19 +220,20 @@ def _attachment_payloads(
         else:
             payload, ended_early = part_bytes(part)
             provenance = {"hash_basis": "decoded-transfer-payload"}
-        if ended_early or id(part) in last:
+        # WHY: A single-part message has no closing MIME boundary to expose truncation at the byte limit.
+        if ended_early or id(part) in last or (truncated and part is message):
             provenance.update(INCOMPLETE_ATTACHMENT)
         entries.append((part, payload, provenance))
     return entries
 
 
 def attachment_summaries(
-    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0
+    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0, truncated: bool = False
 ) -> list[dict[str, object]]:
     """Entries of ``attachment_payloads``; an image with a Content-ID (signature image) is marked ``inline``
     and an enclosed message (RFC 2046 5.2.1) carries its own headers, body and attachments under
     ``enclosed_message``."""
-    return _attachment_summaries(message, raw, raw_offset, stored_enclosure_spans(message, raw), depth=0)
+    return _attachment_summaries(message, raw, raw_offset, stored_enclosure_spans(message, raw), depth=0, truncated=truncated)
 
 
 def _attachment_summaries(
@@ -178,9 +243,10 @@ def _attachment_summaries(
     stored: Mapping[int, tuple[int, int]],
     *,
     depth: int,
+    truncated: bool = False,
 ) -> list[dict[str, object]]:
     attachments: list[dict[str, object]] = []
-    for index, (part, payload, provenance) in enumerate(_attachment_payloads(message, raw, raw_offset, stored), start=1):
+    for index, (part, payload, provenance) in enumerate(_attachment_payloads(message, raw, raw_offset, stored, truncated=truncated), start=1):
         preview = payload[:EMAIL_ATTACHMENT_PREVIEW_BYTES]
         entry: dict[str, object] = {
             "index": index,
@@ -200,12 +266,14 @@ def _attachment_summaries(
         if is_enclosed_message(part):
             try:
                 decoded = enclosed_mail_bytes(part, payload)
+                cut = bool(provenance.get("incomplete"))
                 if decoded == payload:
-                    entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
+                    entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth, truncated=cut))
                 elif depth >= MAX_ENCLOSURE_DEPTH:
                     entry["enclosed_message_depth_limited"] = True
                 else:
-                    entry.update(enclosed_message_summary(email.message_from_bytes(decoded, policy=MAIL_POLICY), None, 0, {}, depth=depth))
+                    inner = email.message_from_bytes(decoded, policy=MAIL_POLICY)
+                    entry.update(enclosed_message_summary(inner, None, 0, {}, depth=depth, truncated=cut))
             except binascii.Error:
                 entry["enclosed_message_decode_error"] = "base64"
         elif PurePath(str(entry["filename"])).suffix.lower() in MSG_SUFFIXES and 0 < len(payload) <= MAX_ATTACHED_MSG_BYTES:
@@ -221,12 +289,13 @@ def enclosed_message_summary(
     stored: Mapping[int, tuple[int, int]],
     *,
     depth: int,
+    truncated: bool,
 ) -> dict[str, object]:
     """``enclosed_message`` (headers, body, nested attachments) of an attached message, depth-bounded."""
     if depth >= MAX_ENCLOSURE_DEPTH:
         return {"enclosed_message_depth_limited": True}
     body_preview, body_hash, body_truncated = message_body_summary(enclosed)
-    nested = _attachment_summaries(enclosed, raw, raw_offset, stored, depth=depth + 1)
+    nested = _attachment_summaries(enclosed, raw, raw_offset, stored, depth=depth + 1, truncated=truncated)
     return {
         "enclosed_message": {
             "message_id": header_value(enclosed, "Message-ID"),
@@ -239,6 +308,7 @@ def enclosed_message_summary(
             "body_sha256": body_hash,
             "body_truncated": body_truncated,
             **unknown_body_charsets(enclosed),
+            **mime_warning_fields(enclosed),
             "attachment_count": len(nested),
             "attachments": nested,
         }

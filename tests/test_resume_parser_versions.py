@@ -106,21 +106,33 @@ class ParserVersionReuseTests(unittest.TestCase):
         kinds = list(artifact_collectors())
         current = bindings(kinds)
         for constant, older, kind in (
-            ("artifacts.android.constants.PARSER_VERSION", "android-apk-v4", "android-apk"),
-            ("artifacts.cloud.constants.PARSER_VERSION", "cloud-export-v6", "cloud-export"),
+            ("artifacts.android.constants.PARSER_VERSION", "android-apk-v5", "android-apk"),
+            ("artifacts.cloud.constants.PARSER_VERSION", "cloud-export-v7", "cloud-export"),
+            ("artifacts.cloud.constants.PARSER_VERSION", "cloud-export-v9", "cloud-export"),
             ("artifacts.cloud_sync.constants.PARSER_VERSION", "cloud-sync-clients-v3", "cloud-sync"),
-            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v5", "email"),
-            ("artifacts.email_clients.constants.PARSER_VERSION", "email-clients-v5", "email-clients"),
-            ("artifacts.email_pst.constants.NATIVE_PARSER_VERSION", "email-pst-native-v1", "email"),
-            ("artifacts.email_pst.constants.MSG_PARSER_VERSION", "email-msg-native-v1", "email"),
+            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v6", "email"),
+            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v8", "email"),
+            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v8", "email-clients"),
+            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v8", "cloud-export"),
+            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v10", "email"),
+            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v10", "email-clients"),
+            ("artifacts.email.constants.PARSER_VERSION", "email-artifacts-v10", "cloud-export"),
+            ("artifacts.email_clients.constants.PARSER_VERSION", "email-clients-v6", "email-clients"),
+            ("artifacts.email_pst.constants.PARSER_VERSION", "email-pst-normalizer-v3", "email"),
+            ("artifacts.email_pst.constants.NATIVE_PARSER_VERSION", "email-pst-native-v2", "email"),
+            ("artifacts.email_pst.constants.MSG_PARSER_VERSION", "email-msg-native-v2", "email"),
             ("artifacts.generic.constants.PARSER_VERSION", "generic-documents-v7", "generic-documents"),
             ("artifacts.kakaotalk_messages.PARSER_VERSION", "kakaotalk-windows-messages-v1", "kakaotalk-windows"),
             ("artifacts.linux.PARSER_VERSION", "linux-system-v2", "linux-system"),
-            ("artifacts.macos.PARSER_VERSION", "macos-system-v5", "macos-system"),
+            ("artifacts.macos.PARSER_VERSION", "macos-system-v6", "macos-system"),
             ("artifacts.media.constants.PARSER_VERSION", "media-image-v6", "media-image"),
             ("artifacts.memory.constants.PARSER_VERSION", "memory-volatility-v4", "memory-volatility"),
-            ("artifacts.mobile.adb_backup.PARSER_VERSION", "android-adb-backup-v1", "mobile-export"),
-            ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v7", "mobile-export"),
+            ("artifacts.mobile.adb_backup.PARSER_VERSION", "android-adb-backup-v2", "mobile-export"),
+            ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v8", "mobile-export"),
+            ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v9", "mobile-export"),
+            ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v10", "mobile-export"),
+            ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v11", "mobile-export"),
+            ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v13", "mobile-export"),
             ("core.egg_archive.PARSER_VERSION", "egg-alz-listing-v1", "generic-documents"),
             ("core.iso9660.PARSER_VERSION", "iso9660-listing-v1", "generic-documents"),
         ):
@@ -129,7 +141,7 @@ class ParserVersionReuseTests(unittest.TestCase):
         for module, older, kind in (("journald", "journald-v2", "linux-journald"), ("unified_log", "unified-log-v1", "macos-unified-log")):
             with self.subTest(module=module):
                 self.assertNotIn(older, parser_versions()[kind][f"rapidtriage.artifacts.{module}:parser_version"].split())
-        with mock.patch("rapidtriage.core.run.stage_reuse.OFFICE_SEARCH_TEXT_VERSION", "shared-values-and-revision-fields-v2"):
+        with mock.patch("rapidtriage.core.run.stage_reuse.OFFICE_SEARCH_TEXT_VERSION", "shared-values-and-revision-fields-v3"):
             self.assertNotEqual(bindings(kinds)["docs"], current["docs"])
 
     def test_resume_reads_a_linux_log_of_an_older_reader_again(self) -> None:
@@ -315,18 +327,20 @@ class ParserVersionReuseTests(unittest.TestCase):
     def test_resume_reads_windows_records_again_after_their_readers_were_corrected(self) -> None:
         """The readers of this list were complete in their older version and gave another result for the same evidence."""
         older = {
-            "browser": ("browser.constants.PARSER_VERSION", "windows-browser-v11"),
-            "eventlog": ("eventlog.constants.PARSER_VERSION", "eventlog-normalized-v23"),
-            "windows-execution": ("execution.constants.PARSER_VERSION", "windows-execution-v18"),
-            "windows-filesystem": ("filesystem.constants.PARSER_VERSION", "windows-filesystem-v12"),
+            "browser": ("browser.constants.PARSER_VERSION", "windows-browser-v12"),
+            "eventlog": ("eventlog.constants.PARSER_VERSION", "eventlog-normalized-v24"),
+            "windows-execution": ("execution.constants.PARSER_VERSION", "windows-execution-v19"),
+            "windows-filesystem": ("filesystem.constants.PARSER_VERSION", "windows-filesystem-v13"),
             "windows-messenger": ("messenger.app_run.PARSER_VERSION", "windows-messenger-v3"),
             "windows-phone-link": ("phone_link.PARSER_VERSION", "windows-phone-link-v2"),
-            "windows-prefetch": ("prefetch.constants.PARSER_VERSION", "prefetch-inventory-v13"),
-            "recent-files": ("recent_files.constants.PARSER_VERSION", "windows-recent-files-v11"),
-            "windows-registry": ("registry.constants.PARSER_VERSION", "registry-native-walk-v16"),
-            "windows-search-index": ("search_index.index_rows.ROWS_PARSER_VERSION", "windows-search-index-rows-v4"),
-            "windows-shellbags": ("shellbags.constants.PARSER_VERSION", "windows-shellbags-native-v5"),
-            "windows-system": ("system.constants.PARSER_VERSION", "windows-system-v9"),
+            "windows-os-account": ("os_account.constants.PARSER_VERSION", "windows-os-account-v12"),
+            "windows-prefetch": ("prefetch.constants.PARSER_VERSION", "prefetch-inventory-v14"),
+            "recent-files": ("recent_files.constants.PARSER_VERSION", "windows-recent-files-v12"),
+            "windows-registry": ("registry.constants.PARSER_VERSION", "registry-native-walk-v17"),
+            "windows-remote-access": ("remote_access.PARSER_VERSION", "windows-remote-access-v5"),
+            "windows-search-index": ("search_index.index_rows.ROWS_PARSER_VERSION", "windows-search-index-rows-v5"),
+            "windows-shellbags": ("shellbags.constants.PARSER_VERSION", "windows-shellbags-native-v6"),
+            "windows-system": ("system.constants.PARSER_VERSION", "windows-system-v10"),
         }
         current = bindings(list(older))
         for kind, (constant, version) in older.items():

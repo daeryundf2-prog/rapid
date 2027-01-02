@@ -30,6 +30,7 @@ from .disc_volume import (
 )
 from .fat_volume import (
     ATTR_DIRECTORY,
+    BROKEN_CHAIN,
     CHAIN_LOOP,
     INVALID_ENTRY,
     OUT_OF_VOLUME,
@@ -80,7 +81,16 @@ class IsoVolume(DiscVolume):
         self._sessions = own or [session for _number, session in found]
         if not self._sessions:
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
+        # WHY: An ISO 9660 size field can be wrong, but a verified next session bounds the current one.
+        self._next_session: dict[int, int] = {}
+        self._size_mismatch = False
+        for (_, root, _), (_, following, _) in zip(self._sessions, self._sessions[1:]):
+            start = self._written[following.first_cluster][0] * SECTOR
+            if start > root.first_cluster * SECTOR:
+                self._next_session[root.first_cluster] = start
         self.volume_name, self._root, self._joliet = self._sessions[-1]
+        # WHY: Rewritten ISO 9660 descriptors can repeat the newest root.
+        self._next_session.pop(self._root.first_cluster, None)
 
     def _find_sessions(self) -> Iterator[tuple[int, tuple[str, DiscNode, bool]]]:
         """Each session with the block of its first descriptor."""
@@ -161,6 +171,11 @@ class IsoVolume(DiscVolume):
         of_disc, of_session = self._stated_ends.get(root, (0, 0))
         end = of_session if unread or of_disc <= root * SECTOR else of_disc
         if end <= self._image_end:
+            if self._size_mismatch:
+                return "", (
+                    "ISO 9660 볼륨에 적힌 크기와 폴더 목록의 파일 위치가 다릅니다. "
+                    "이미지 안에서 다음 세션이 시작되기 전까지 목록에 적힌 범위를 읽었습니다. 해당 파일의 내용을 확인하세요."
+                )
             return "", ""
         return (
             f"이미지가 디스크에 적힌 크기보다 {end - self._image_end:,}바이트 짧습니다"
@@ -176,45 +191,83 @@ class IsoVolume(DiscVolume):
             raise FatEntryError(INVALID_ENTRY if folder.size > _MAX_DIRECTORY_BYTES else OUT_OF_VOLUME)
         if not claims.claim(folder.first_cluster, 1):
             raise FatEntryError(CHAIN_LOOP)
+        if directory is None and not self._within_session(folder.first_cluster * SECTOR + folder.size):
+            raise FatEntryError(OUT_OF_VOLUME)
         data = b"".join(self._content(folder))
         position = 0
-        parts: tuple[Extent, ...] = ()
+        parts: list[bytes] = []
         opened = b""
+        offset = 0
         while position < len(data):
             length = data[position]
             if not length:
                 position = (position // SECTOR + 1) * SECTOR  # WHY: ISO 9660 records never span two sectors
                 continue
             record = data[position : position + length]
-            if length < 34 or len(record) < length or 33 + record[32] > length:
+            valid = length >= 34 and len(record) == length and 33 + record[32] <= length
+            name = record[33 : 33 + record[32]] if valid else b""
+            if parts and name != opened:
+                yield self._node(opened, parts, offset)
+                parts.clear()
+            if not valid:
                 yield FatEntryError(INVALID_ENTRY)
                 position = (position // SECTOR + 1) * SECTOR
-                parts = ()
                 continue
-            name = record[33 : 33 + record[32]]
-            extent, size = struct.unpack_from("<I4xI", record, 2)
-            flags = record[25]
             if name not in (b"\0", b"\x01"):
-                parts = (*(parts if name == opened else ()), (extent + record[1], size))
+                parts.append(record)
                 opened = name
-                if not flags & _MORE_EXTENTS:
-                    named = (_text if flags & _DIRECTORY else file_name)(name, self._joliet)
-                    yield self._node(record, named, parts, folder.first_cluster * SECTOR + position)
-                    parts = ()
+                offset = folder.first_cluster * SECTOR + position
+                if not record[25] & _MORE_EXTENTS:
+                    yield self._node(name, parts, offset)
+                    parts.clear()
             position += length
+        if parts:
+            yield self._node(opened, parts, offset)
 
-    @staticmethod
-    def _node(record: bytes, name: str, extents: tuple[Extent, ...], offset: int) -> DiscNode:
-        flags = record[25]
+    def _within_session(self, end: int) -> bool:
+        """An extent may contradict the descriptor but cannot take bytes from another session."""
+        assert self._root is not None
+        root = self._root.first_cluster
+        limit = self._next_session.get(root, self._size)
+        if end > limit:
+            return False
+        stated = self._stated_ends.get(root)
+        if stated is not None and end > stated[0] and not end <= stated[1] <= limit:
+            self._size_mismatch = True
+        return True
+
+    def _node(self, raw_name: bytes, parts: list[bytes], offset: int) -> DiscNode:
+        flags = parts[-1][25]
+        name = (_text if flags & _DIRECTORY else file_name)(raw_name, self._joliet)
+        error = BROKEN_CHAIN if flags & _MORE_EXTENTS else ""
+        extents: list[Extent] = []
+        interleaved = False
+        size = 0
+        for record in parts:
+            first, length = struct.unpack_from("<I4xI", record, 2)
+            size += length
+            first += record[1]
+            unit, gap = record[26:28]
+            if gap and not unit:
+                error = INVALID_ENTRY
+                continue
+            count = (length - 1) // (unit * SECTOR) if length and gap else 0
+            if length and not self._within_session(first * SECTOR + length + count * gap * SECTOR):
+                error = OUT_OF_VOLUME
+                continue
+            interleaved |= count > 0
+            extents.append((first, length))
         return DiscNode(
             name=name or "_",
             is_dir=bool(flags & _DIRECTORY),
-            size=sum(size for _block, size in extents),
-            first_cluster=extents[0][0] or 0,
+            size=size,
+            first_cluster=int.from_bytes(parts[0][2:6], "little") + parts[0][1],
             entry_offset=offset,
             attributes=(flags & _HIDDEN) << 1 | (ATTR_DIRECTORY if flags & _DIRECTORY else 0),
-            modified=_time(record[18:25]),
-            extents=extents,
+            modified=_time(parts[-1][18:25]),
+            extents=tuple(extents),
+            interleave=tuple((part[26], part[27]) for part in parts) if interleaved and not error else (),
+            content_error=error,
         )
 
     def _earlier_states(self) -> Generator[None, None, None]:

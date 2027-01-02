@@ -326,8 +326,15 @@ class DataTree:
         return self._ndb.block(bid)
 
     def __iter__(self) -> Iterator[bytes]:
+        size = 0
         for index in range(len(self.bids)):
-            yield self.block(index)
+            block = self.block(index)
+            size += len(block)
+            if self.size is not None and size > self.size:
+                raise PstError(f"블록 크기 합계가 데이터 목록의 {self.size:,}바이트를 넘음")
+            yield block
+        if self.size is not None and size < self.size:
+            raise PstError(f"{self.size:,}바이트 중 {size:,}바이트만 저장됨")
 
     def read(self, limit: int) -> bytes:
         """The whole content; more than ``limit`` bytes are refused."""

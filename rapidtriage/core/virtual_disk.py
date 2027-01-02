@@ -749,18 +749,28 @@ def vhdx_type_and_parent(source_path: Path) -> tuple[str, str]:
                 return "unknown", ""
             metadata = read(region[0], _VHDX_TABLE_BYTES)
             items = _vhdx_rows(metadata, 32, int.from_bytes(metadata[10:12], "little")) if metadata[:8] == b"metadata" else {}
-            if _VHDX_FILE_PARAMETERS not in items:
+
+            def item(identifier: bytes) -> bytes:
+                offset, length = items.get(identifier, (0, 0))
+                if offset < _VHDX_TABLE_BYTES or length > _VHDX_MAX_ITEM_BYTES or offset + length > region[1]:
+                    return b""
+                data = read(region[0] + offset, length)
+                return data if len(data) == length else b""
+
+            parameters = item(_VHDX_FILE_PARAMETERS)
+            if len(parameters) != 8:
                 return "unknown", ""
-            flags = int.from_bytes(read(region[0] + items[_VHDX_FILE_PARAMETERS][0] + 4, 4), "little")
+            flags = int.from_bytes(parameters[4:], "little")
             if not flags & 2:
                 return ("fixed" if flags & 1 else "dynamic"), ""
-            offset, length = items.get(_VHDX_PARENT_LOCATOR, (0, 0))
-            locator = read(region[0] + offset, min(length, _VHDX_MAX_ITEM_BYTES)) if offset else b""
+            locator = item(_VHDX_PARENT_LOCATOR)
     except (OSError, OverflowError):
         return "unknown", ""
     paths: dict[str, str] = {}
     for at in range(20, min(20 + 12 * int.from_bytes(locator[18:20], "little"), len(locator) - 11), 12):
         key, value, key_length, value_length = struct.unpack_from("<IIHH", locator, at)
+        if key + key_length > len(locator) or value + value_length > len(locator) or (key_length | value_length) & 1:
+            continue
         name = locator[key : key + key_length].decode("utf-16-le", "replace")
         paths[name] = locator[value : value + value_length].decode("utf-16-le", "replace")
     return "differencing", next((paths[name] for name in _VHDX_PARENT_PATHS if paths.get(name)), "")

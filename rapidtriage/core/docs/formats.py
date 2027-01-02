@@ -82,8 +82,11 @@ TEXT_EXTS = {
 }
 HTML_EXTS = {"htm", "html"}
 OFFICE_OPEN_XML_EXTS = {"docx", "pptx", "xlsx"}
-OFFICE_SEARCH_TEXT_VERSION = "shared-values-and-revision-fields-v3"
-OFFICE_SEARCH_TEXT_KINDS = ("cell", "docx", "xlsx", "hwp", "hwpx", "msg", "pdf")
+OFFICE_SEARCH_TEXT_VERSION = "shared-values-and-revision-fields-v6"
+OFFICE_SEARCH_TEXT_KINDS = (
+    "cell", "docx", "docm", "dotx", "xlsx", "xlsm", "hwp", "hwt", "hwpx", "msg", "pdf", "pptx", "pptm", "ppsx", "show",
+    "odp", "ods", "odt", "rtf",
+)
 # Hancom Office 2014+ .cell/.show are OOXML containers (older ones are OLE).
 HANCOM_OOXML_KINDS = {"cell": "xlsx", "show": "pptx"}
 NATIVE_BINARY_EXTRACTORS = {
@@ -94,6 +97,7 @@ NATIVE_BINARY_EXTRACTORS = {
     "ppt": extract_ppt_text,
 }
 OPEN_DOCUMENT_EXTS = {"odp", "ods", "odt"}
+DOCUMENT_TEXT_MAX_CHARS = 20_000_000
 MAX_EXTRACT_TEXT_BYTES = 50_000_000
 MAX_ZIP_TEXT_MEMBER_BYTES = 10_000_000
 MAX_ZIP_TEXT_TOTAL_BYTES = 50_000_000

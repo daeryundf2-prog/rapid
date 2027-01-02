@@ -21,7 +21,8 @@ OUTPUT_DIR_BUSY_MESSAGE = "같은 출력 폴더를 쓰는 처리 작업({})이 �
 REMOVE_ACTIVE_MESSAGE = "대기·진행 중인 처리 작업은 목록에서 지울 수 없습니다. 취소한 뒤 끝나면 지우세요"
 QUEUED_CONTROL_MESSAGE = "대기 중인 처리 작업은 시작한 뒤에 제어할 수 있습니다 (모두 취소는 바로 적용됩니다)"
 PLAN_NOT_WRITTEN_MESSAGE = "처리 작업이 아직 계획을 쓰지 않았습니다. 잠시 후 다시 시도하세요"
-SUPERSEDED_MESSAGE = "이 처리 작업의 출력 폴더는 이어서 실행한 처리 작업({})이 이어받았습니다. 진행 상황은 그 처리 작업에서 확인하세요"
+SUPERSEDED_MESSAGE = "다른 처리 작업({})이 이 출력 폴더를 이어받았습니다. 진행 상황과 결과는 그 처리 작업에서 확인하세요"
+SUPERSEDED_GONE_MESSAGE = "이 출력 폴더를 이어받은 처리 작업이 목록에 없습니다. 결과 폴더를 불러오거나 새 폴더에 처리하세요"
 UNCONFINED_IMPORT_MESSAGE = (
     "가져온 처리 작업의 요약 파일 위치가 기록되어 있지 않아 출력 파일을 제공하지 않습니다. 처리 작업 출력 폴더를 다시 가져오세요"
 )

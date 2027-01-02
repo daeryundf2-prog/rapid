@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS, json_sha256
+from ..link_safe_walk import report_path_conflicts
 from .constants import SQLITE_WAL_PREVIEW_VERSION, SqliteWalPreviewError
 from .files import (
     file_row,
@@ -27,7 +28,6 @@ from .trusted_diff import (
 )
 from .trusted_tools import sqlite_trusted_tool_profile
 from .wal_frames import (
-    annotate_wal_records_with_schema,
     missing_wal_info,
     parse_sqlite_wal_file,
     sqlite_wal_deleted_record_candidate_count,
@@ -53,19 +53,24 @@ def build_sqlite_wal_preview(
         raise SqliteWalPreviewError("max_frames must be greater than zero")
     if output_dir is not None:
         output_dir = output_dir.expanduser().resolve()
+        json_path = output_dir / "sqlite-wal-preview.json"
+        markdown_path = output_dir / "sqlite-wal-preview.md"
+        sources = (*sqlite_sidecar_paths(database_path), database_path.with_name(database_path.name + "-journal"))
+        for report in (json_path, markdown_path):
+            if report_path_conflicts(report, *sources):
+                raise SqliteWalPreviewError(f"SQLite WAL report would overwrite a source or linked file: {report}")
         output_dir.mkdir(parents=True, exist_ok=True)
     safe_copy = build_sqlite_safe_copy(database_path, output_dir=output_dir) if output_dir is not None else missing_safe_copy(database_path)
     analysis_database_path = Path(safe_copy["analysis_database_path"]) if safe_copy.get("analysis_database_path") else database_path
     wal_path = analysis_database_path.with_name(analysis_database_path.name + "-wal")
     shm_path = analysis_database_path.with_name(analysis_database_path.name + "-shm")
     database_header_profile = sqlite_database_header_profile(analysis_database_path)
+    schema_profile = sqlite_schema_profile(analysis_database_path)
     wal_info = (
-        parse_sqlite_wal_file(wal_path, max_frames=max_frames, header_profile=database_header_profile)
+        parse_sqlite_wal_file(wal_path, max_frames=max_frames, header_profile=database_header_profile, schema_profile=schema_profile)
         if wal_path.is_file()
         else missing_wal_info(wal_path)
     )
-    schema_profile = sqlite_schema_profile(analysis_database_path)
-    wal_info = annotate_wal_records_with_schema(wal_info, schema_profile)
     freelist_profile = sqlite_freelist_profile(analysis_database_path, database_header_profile)
     trusted_tool_profile = sqlite_trusted_tool_profile(
         database_path=analysis_database_path,
@@ -125,8 +130,6 @@ def build_sqlite_wal_preview(
     }
     payload = {**payload_core, "manifest_sha256": json_sha256(payload_core)}
     if output_dir is not None:
-        json_path = output_dir / "sqlite-wal-preview.json"
-        markdown_path = output_dir / "sqlite-wal-preview.md"
         write_result(payload, json_path)
         markdown_path.write_text(render_sqlite_wal_preview_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
         payload["outputs"] = {"json": str(json_path), "markdown": str(markdown_path)}

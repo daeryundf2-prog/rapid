@@ -52,13 +52,7 @@ def service_name_from_key(key: str) -> str:
 
 
 def mounted_device_from_key(key: str) -> dict[str, object]:
-    lowered = key.lower()
-    if "\\mounteddevices" in lowered:
-        tail = key.rsplit("\\", 1)[-1]
-        drive_letter = tail if re.fullmatch(r"\\DosDevices\\[A-Z]:", tail, flags=re.IGNORECASE) else ""
-        volume_guid = tail if "volume{" in tail.lower() else ""
-        return {"key": key, "device_id": tail, "drive_letter": drive_letter, "volume_guid": volume_guid, "friendly_name": ""}
-    if "\\enum\\usbstor\\" in lowered:
+    if "\\enum\\usbstor\\" in key.lower():
         return {"key": key, "device_id": key.split("\\Enum\\", 1)[-1] if "\\Enum\\" in key else key, "drive_letter": "", "volume_guid": "", "friendly_name": ""}
     return {}
 

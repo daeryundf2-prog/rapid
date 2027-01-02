@@ -27,7 +27,8 @@ from ..run_summary_file import RECEIVED_FILES_NAME, RECEIVED_NAME
 from ..sqlite_files import SIDECAR_SUFFIXES
 
 SUFFIX = ".rapidcase"
-KIND, FORMAT = "rapidtriage-case-package", 1
+# WHY: format: 2 holds a search index that 0.2.3 refuses; the number makes that version ask for an update. Format 1 is still read.
+KIND, FORMAT = "rapidtriage-case-package", 2
 MANIFEST_NAME, CASE_NAME = "rapidcase.json", "case.json"
 MAX_CASE_BYTES = 64 * 1024**2
 # WHY: format: the list of files grows with the files of the ZIP, and everything else in the manifest stays below this size.

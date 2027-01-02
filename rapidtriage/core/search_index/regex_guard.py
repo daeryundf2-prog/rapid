@@ -21,7 +21,7 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
      separator) and ``.*a.*b`` (a mandatory literal) stay allowed.
 
 2. **Bounded matching** (:class:`GuardedRegex`): a row is matched on at most
-   ``ROW_MAX_CHARS`` characters, in windows of ``SLICE_CHARS`` characters
+   ``ROW_MAX_CHARS`` characters, initially in windows of ``SLICE_CHARS`` characters
    (``SLICE_OVERLAP`` overlap, cut at a line end when one is near), so a
    single ``search`` call is bounded; after each call the row's own time
    limit (``ROW_SECONDS``) is checked and a row over it is reported as
@@ -31,9 +31,8 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
    ``\\Z``, ``\\b``, lookaheads) may have read the window end instead of the
    row is re-checked with more text or left to the next window. A row longer
    than ``ROW_MAX_CHARS`` without a match in its first ``ROW_MAX_CHARS``
-   characters is reported as partly checked (:class:`RowTruncated`). A match
-   longer than the overlap that crosses a window boundary is not found
-   (documented limit).
+   characters is reported as partly checked (:class:`RowTruncated`). Wider
+   passes cover matches longer than the overlap within the same deadline.
 
 :func:`analyze_regex` derives the FTS prefilter literal from the same
 parse tree (``\\x44``, ``\\u…``, ``\\N{…}``, octal, ``{,n}``, ``(?x)``,
@@ -369,7 +368,7 @@ def analyze_regex(pattern: str, ignorecase: bool = False) -> RegexInfo:
     analyzer.collect_samples(data)
     analyzer.check(data)
     analyzer.check_chains(data)
-    return RegexInfo(compiled=compiled, flags=effective, literal=_literal_from_tree(data, effective))
+    return RegexInfo(compiled=compiled, flags=effective, literal=max(_required_literals(data, effective), key=len, default=""))
 
 
 # ---------------------------------------------------------------------------
@@ -387,22 +386,47 @@ def _usable_char(char: str, ignorecase: bool) -> bool:
     return char.lower() == char == char.upper()
 
 
-def _literal_from_tree(data: list[tuple[object, object]], flags: int) -> str:
+def leading_word(pattern: str, *, ignorecase: bool) -> str | None:
+    """A required word prefix, accounting for flags, optional groups and quantifiers."""
+    try:
+        items, _ = _parse(pattern.lstrip("^"), re.IGNORECASE if ignorecase else 0)
+    except (re.error, OverflowError):
+        return None
+    while items:
+        op, arg = items[0]
+        if op is _sre.AT:
+            items = items[1:]
+        elif op is _sre.SUBPATTERN:
+            items = arg[3]
+        elif op in _REPEATS and arg[0]:
+            items = arg[2]
+        else:
+            break
+    word = ""
+    for op, arg in items:
+        if op is not _sre.LITERAL:
+            break
+        char = chr(arg)
+        # WHY: SQLite unicode61 folds long s and the Kelvin sign but leaves dotless i distinct.
+        if not char.isalnum() or (ignorecase and not char.isascii() and char.lower() != char.upper()):
+            break
+        word += char
+    return word.lower() if len(word) >= 2 else None
+
+
+def _required_literals(data: list[tuple[object, object]], flags: int) -> list[str]:
     if flags & getattr(re, "LOCALE", 0):
-        return ""
+        return []
     ignorecase = bool(flags & re.IGNORECASE)
-    best = ""
+    literals: list[str] = []
     run: list[str] = []
 
     def flush() -> None:
-        nonlocal best
-        candidate = "".join(run)
-        if len(candidate) > len(best):
-            best = candidate
-        run.clear()
+        if run:
+            literals.append("".join(run))
+            run.clear()
 
     def walk(items: Iterable[tuple[object, object]]) -> None:
-        nonlocal best
         for op, av in items:
             if op is _sre.LITERAL:
                 char = chr(int(av))  # type: ignore[arg-type]
@@ -414,15 +438,13 @@ def _literal_from_tree(data: list[tuple[object, object]], flags: int) -> str:
                 walk(av[3])  # type: ignore[index]
             elif op in _REPEATS and int(av[0]) >= 1:  # type: ignore[index]
                 flush()
-                inner = _literal_from_tree(list(av[2]), flags)  # type: ignore[index]
-                if len(inner) > len(best):
-                    best = inner
+                literals.extend(_required_literals(list(av[2]), flags))  # type: ignore[index]
             else:
                 flush()
 
     walk(data)
     flush()
-    return best
+    return literals
 
 
 # ---------------------------------------------------------------------------
@@ -514,7 +536,15 @@ class GuardedRegex:
         self.compiled = compiled
         self.pattern = compiled.pattern
         self.row_seconds = row_seconds
-        self.read_ahead = _read_ahead(_parse(compiled.pattern, compiled.flags)[0])
+        data, flags = _parse(compiled.pattern, compiled.flags)
+        self.read_ahead = _read_ahead(data)
+        words = sorted(dict.fromkeys(_required_literals(data, flags & ~re.IGNORECASE)), key=len, reverse=True)
+        self.second_literal = self.second_ignorecase = None
+        if len(words) > 1 and len(words[1]) >= 3:
+            pattern = re.escape(words[1])
+            self.second_literal = re.compile(pattern)
+            if flags & re.IGNORECASE:
+                self.second_ignorecase = re.compile(pattern, flags & (re.IGNORECASE | re.ASCII))
 
     def _settled(self, match_end: int, window_end: int, length: int) -> bool:
         """A match ending at ``match_end`` read nothing at or past ``window_end``, or that is the row's end."""
@@ -533,31 +563,35 @@ class GuardedRegex:
         """
         length = len(text)
         limit = min(length, ROW_MAX_CHARS)
-        found = self._first(text, limit, SLICE_CHARS, time.monotonic() + self.row_seconds)
+        found = self._search_by(text, limit, time.monotonic() + self.row_seconds)
         if found is None and limit < length:
             raise RowTruncated(limit)
         return found
 
     def matches_by(self, text: str, deadline: float) -> bool:
         """Whether the pattern matches anywhere in the whole ``text``; :class:`RowTimeout` when
-        that is not known by ``deadline`` (``time.monotonic``).
+        that is not known by ``deadline`` (``time.monotonic``)."""
+        return self._search_by(text, len(text), deadline) is not None
 
-        One ``search`` call cannot be stopped, so the first pass uses small windows. They miss a
+    def _search_by(self, text: str, limit: int, deadline: float) -> tuple[int, int] | None:
+        """One ``search`` call cannot be stopped, so the first pass uses small windows. They miss a
         match longer than their overlap; wider passes follow, up to the whole text, while the time
         left allows for a pass that takes the square of the growth longer (two repeats that share
         characters are cubic in the window)."""
+        if self.second_literal and SLICE_CHARS < limit <= ROW_MAX_CHARS and self.second_literal.search(text, 0, limit) is None:
+            if self.second_ignorecase is None or self.second_ignorecase.search(text, 0, limit) is None:
+                return None
         size = SLICE_CHARS
         while True:
             began = time.monotonic()
-            if self._first(text, len(text), size, deadline) is not None:
-                return True
-            if size >= len(text) or self.longest + self.read_ahead <= _overlap(size):
-                return False
+            found = self._first(text, limit, size, deadline)
+            if found is not None or size >= limit or self.longest + self.read_ahead <= _overlap(size):
+                return found
             now = time.monotonic()
             growth = math.sqrt(max(0.0, deadline - now) / max(now - began, 1e-6))
             if growth < 2:
                 raise RowTimeout()
-            size = min(len(text), int(size * growth))
+            size = min(limit, int(size * growth))
 
     @functools.cached_property
     def longest(self) -> int:

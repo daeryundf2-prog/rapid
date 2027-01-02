@@ -452,6 +452,22 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(result["mode"], "full")
         self.assertEqual(result["doc_count"], EXPECTED_DOCS)
 
+    def test_equal_row_count_cannot_hide_replaced_or_missing_analysis_results(self) -> None:
+        analysis_id = "20251013T000000-aaaaaaaa"
+        directory = self.run_dir / "analyses" / analysis_id
+        build_search_index(self.run_dir, self.summary)
+        rows = directory / "rows.jsonl"
+        rows.write_text(rows.read_text(encoding="utf-8").replace("jpeg", "updated"), encoding="utf-8")
+        self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        meta = index_meta(self.index)
+        self.assertEqual(stale_reasons(meta, self.summary, self.run_dir), [])
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE text LIKE '%updated%'"), 1)
+        rows.unlink()
+        self.assertTrue(stale_reasons(meta, self.summary, self.run_dir))
+        directory.rename(self.run_dir / "removed")
+        self.assertTrue(stale_reasons(meta, self.summary, self.run_dir))
+
     def test_stale_when_an_output_changes(self) -> None:
         build_search_index(self.run_dir, self.summary)
         meta = index_meta(self.index)
@@ -462,6 +478,66 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(reasons, ["색인한 뒤 바뀐 출력 파일이 있습니다(1개)"])
         changed = {**self.summary, "outputs": {**self.summary["outputs"], "extra": "x"}}
         self.assertIn("처리 작업 출력 목록이 바뀌었습니다", stale_reasons(meta, changed, self.run_dir))
+
+    def test_missing_body_cannot_prove_a_negative_text_match(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        docs = json.loads(output.read_text(encoding="utf-8"))
+        docs["candidates"].append(dict(path="missing.txt", kind="txt", text_status="ok"))
+        output.write_text(json.dumps(docs), encoding="utf-8")
+        build_search_index(self.run_dir, self.summary)
+        meta = index_meta(self.index)
+        terms = ["in:docs 미확인", "in:docs NOT 미확인", "in:docs", "in:files 미확인"]
+        counts = run_count(self.index, meta, [{"q": q} for q in terms], SearchOptions(), offset=0, budget=Budget(15))
+        for item, expected in zip(counts["items"], [(0, False), (2, False), (2, True), (0, True)], strict=True):
+            page = run_query(self.index, meta, QueryRequest(item["q"]), budget=Budget(15))["page"]
+            self.assertEqual((page["total"], page["total_exact"]), expected)
+            self.assertEqual((item["count"], item["count_exact"]), expected)
+
+    def test_unread_document_status_is_distinct_from_confirmed_empty_text(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        statuses = ["error", "cancelled", "too-large", "encrypted", "binary-rejected", "unsupported", "no-text", "empty"]
+        docs = [dict(path=f"{status}.txt", kind="txt", text_status=status) for status in statuses]
+        output.write_text(json.dumps({"candidates": docs}), encoding="utf-8")
+        build_search_index(self.run_dir, self.summary)
+        meta = index_meta(self.index)
+        q = "in:docs NOT missingword"
+        result = run_query(self.index, meta, QueryRequest(q), budget=Budget(15))
+        self.assertEqual(len(result["rows"]), len(statuses))
+        confirmed = [row["path"] for row in result["rows"] if not row["flags"]["exclusion_unverified"]]
+        self.assertEqual(confirmed, ["no-text.txt", "empty.txt"])
+        self.assertFalse(result["page"]["total_exact"])
+        terms = [{"q": q}, {"q": "in:docs path:*.txt"}, {"q": "in:docs path:empty.txt NOT missingword"}]
+        counts = run_count(self.index, meta, terms, SearchOptions(), offset=0, budget=Budget(15))
+        self.assertEqual([(item["count"], item["count_exact"]) for item in counts["items"]], [(8, False), (8, True), (1, True)])
+
+    def test_stored_document_text_survives_leading_and_embedded_nuls(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        rows = [dict(path=f"note{i}.txt", kind="txt", text_status="ok") for i in range(2)]
+        output.write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        texts = ["처음\0수정표시", "\0수정표시"]
+        db_path = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db_path).import_run_output(
+            self.summary, case_id="text", hash_files=False,
+            document_texts=[(row["path"], text, None) for row, text in zip(rows, texts, strict=True)],
+        )
+        build_search_index(self.run_dir, self.summary)
+        result = run_query(self.index, index_meta(self.index), QueryRequest("수정표시"), budget=Budget(5))
+        self.assertEqual([row["path"] for row in result["rows"]], ["note0.txt", "note1.txt"])
+        with closing(sqlite3.connect(db_path)) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT body FROM indexed_document WHERE source_type='document' ORDER BY id")], texts)
+
+    def test_incremental_rebuilds_rows_from_older_flattening_rules(self) -> None:
+        build_search_index(self.run_dir, self.summary)
+        for version in ("old", "flatten-v10"):
+            with self.subTest(version=version):
+                with closing(sqlite3.connect(self.index)) as db, db:
+                    db.execute("UPDATE search_meta SET value=? WHERE key='flatten_version'", (version,))
+                    db.execute("UPDATE search_doc SET deleted=0")
+                self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
+                result = build_search_index(self.run_dir, self.summary, mode="incremental")
+                self.assertEqual(result["mode"], "full")
+                self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE deleted=1"), 1)
+                self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [])
 
     def test_legacy_office_body_requires_a_full_rebuild_under_current_extractor(self) -> None:
         source = self.fixture["evidence"] / "revisions.docx"
@@ -576,6 +652,143 @@ class SearchIndexMutationTests(unittest.TestCase):
         with closing(sqlite3.connect(db_path)) as db, db:
             db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
         return source
+
+    def test_rebuild_replaces_old_rtf_amounts_and_recovers_an_empty_open_document(self) -> None:
+        root = self.fixture["evidence"]
+        amount, notice = root / "amount.rtf", root / "notice.odt"
+        amount.write_bytes(rb"{\rtf1 Amount {\deleted 9}1000}")
+        with zipfile.ZipFile(notice, "w") as archive:
+            archive.writestr("content.xml", "<text><p><span/>긴급통지</p></text>")
+        docs = self.run_dir / "docs.json"
+        docs.write_text(json.dumps({"candidates": [
+            {"path": str(amount), "kind": "rtf", "text_status": "ok"},
+            {"path": str(notice), "kind": "odt", "text_status": "no-text"},
+        ]}), encoding="utf-8")
+        summary = {"root": str(root), "outputs": {"docs": str(docs)}}
+        db_path = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db_path).import_run_output(
+            summary, case_id="legacy", hash_files=False, document_texts=[(str(amount), "Amount 91000", None), (str(notice), "", None)],
+        )
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("UPDATE schema_info SET value='shared-values-and-revision-fields-v4' WHERE key LIKE 'office_text_revision:%'")
+        build_search_index(self.run_dir, summary)
+        self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%Amount 1000%' OR text LIKE '%긴급통지%'"), 2)
+        self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%91000%'"), 0)
+
+    def test_rebuild_retries_old_xml_and_manifest_failures_only_in_the_allowed_root(self) -> None:
+        root = self.fixture["evidence"]
+        book, slides, notice = root / "a.xlsx", root / "b.pptx", root / "c.hwpx"
+        with zipfile.ZipFile(book, "w") as archive:
+            archive.writestr("xl/worksheets/sheet1.xml", '<worksheet><sheetData><row><c t="inlineStr"><is><t>이월내역</t></is></c></row></sheetData></worksheet>')
+            archive.writestr("xl/worksheets/sheet2.xml", "<worksheet")
+        with zipfile.ZipFile(slides, "w") as archive:
+            archive.writestr("ppt/slides/slide1.xml", "<sld><p><r><t>이월내역</t></r></p></sld>")
+            archive.writestr("ppt/slides/slide2.xml", "<sld")
+        with zipfile.ZipFile(notice, "w") as archive:
+            archive.writestr("META-INF/manifest.xml", '<manifest><file-entry full-path="BinData/image.png"><encryption-data/></file-entry></manifest>')
+            archive.writestr("Contents/section0.xml", '<s xmlns="urn:example"><p><run><t>이월내역</t></run></p></s>')
+        changed, outside = root / "changed.xlsx", self.run_dir / "outside.xlsx"
+        for copy in (changed, outside):
+            copy.write_bytes(book.read_bytes())
+        docs = self.run_dir / "docs.json"
+        rows = [{"path": str(path), "kind": path.suffix[1:], "text_status": "error", "text_reason": "ParseError: unclosed token"}
+                for path in (book, slides, outside, changed)]
+        rows[-1]["text_reason"] = "ChangedDuringCollectionError: changed"
+        rows.append({"path": str(notice), "kind": "hwpx", "text_status": "encrypted", "text_reason": "암호화된 HWPX(manifest encryption-data)"})
+        docs.write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        build_search_index(self.run_dir, {"root": str(root), "outputs": {"docs": str(docs)}})
+        with closing(sqlite3.connect(self.index)) as db:
+            hits = db.execute("SELECT path FROM search_doc WHERE text LIKE '%이월내역%'")
+            self.assertEqual({Path(path).name for path, in hits}, {book.name, slides.name, notice.name})
+
+        result = run_query(self.index, index_meta(self.index), QueryRequest("in:docs 이월내역 NOT 미확인"), budget=Budget(15))
+        self.assertEqual({Path(row["path"]).name for row in result["rows"]}, {book.name, slides.name, notice.name})
+        unverified = {Path(row["path"]).name for row in result["rows"] if row["flags"]["exclusion_unverified"]}
+        self.assertEqual(unverified, {book.name, slides.name})
+        self.assertFalse(result["page"]["total_exact"])
+
+    def test_v5_body_is_read_again_for_previously_silent_header_damage(self) -> None:
+        from tests.test_documents_found_by_their_words import docx
+
+        path = docx(self.fixture["evidence"] / "word.docx", "Remaining", header1="</broken>")
+        row = dict(path=str(path), kind="docx", text_status="ok")
+        Path(self.summary["outputs"]["docs"]).write_text(json.dumps({"candidates": [row]}), encoding="utf-8")
+        case = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(case).import_run_output(self.summary, case_id="v5", hash_files=False, document_texts=[(str(path), "Remaining", None)])
+        with closing(sqlite3.connect(case)) as db, db:
+            db.execute("UPDATE schema_info SET value='shared-values-and-revision-fields-v5' WHERE key LIKE 'office_text_revision:%'")
+        build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%Remaining%' AND truncated=1"), 1)
+
+    def test_readable_fragments_do_not_prove_absence_in_a_rebuilt_or_cached_body(self) -> None:
+        from rapidtriage.core.docs import extract_document_text
+        from tests.test_documents_found_by_their_words import docx
+        from tests.test_office_binary_text_decoding import hwp
+        from tests.test_pdf_cid_fonts import build_pdf
+
+        root = self.fixture["evidence"]
+        word = docx(root / "letter.docx", "Surviving", header1="</broken>")
+        preview = root / "preview.hwp"
+        preview.write_bytes(hwp({}, flags=2, preview="Surviving"))
+        page = root / "page.pdf"
+        page.write_bytes(build_pdf(b"BT (Surviving) Tj ET", {}, fonts=b"").replace(b"/Contents 4 0 R", b"/Contents [4 0 R 99 0 R]"))
+        intact = docx(root / "complete.docx", "Surviving")
+        rows, texts = [], []
+        for source in (word, preview, page, intact):
+            kind = source.suffix[1:]
+            result = extract_document_text(source, kind)
+            self.assertIn("Surviving", result.text)
+            rows.append(dict(path=str(source), kind=kind, text_status=result.status, text_reason=result.reason))
+            texts.append((str(source), result.text, result.not_indexed))
+        Path(self.summary["outputs"]["docs"]).write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        case = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(case).import_run_output(self.summary, case_id="mixed", hash_files=False, document_texts=texts)
+        for mode in ("cached", "legacy"):
+            if mode == "legacy":
+                with closing(sqlite3.connect(case)) as db, db:
+                    db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
+            build_search_index(self.run_dir, self.summary)
+            meta = index_meta(self.index)
+            with self.subTest(mode=mode):
+                expected = {word, preview, page, intact}
+                for suffix in (" NOT MissingWord", ""):
+                    q = "in:docs Surviving" + suffix
+                    result = run_query(self.index, meta, QueryRequest(q), budget=Budget(15))
+                    self.assertEqual({Path(row["path"]).name for row in result["rows"]}, {path.name for path in expected})
+                    self.assertEqual(result["page"]["total_exact"], not suffix)
+                    unverified = {Path(row["path"]).name for row in result["rows"] if row["flags"]["exclusion_unverified"]}
+                    self.assertEqual(unverified, {word.name, preview.name, page.name} if suffix else set())
+                    item, = run_count(self.index, meta, [{"q": q}], SearchOptions(), offset=0, budget=Budget(15))["items"]
+                    self.assertEqual((item["count"], item["count_exact"]), (len(expected), not suffix))
+
+    def test_failed_legacy_hwp_refresh_keeps_the_recorded_body_and_discloses_it(self) -> None:
+        path = self.fixture["evidence"] / "letter.hwp"
+        path.write_bytes(b"broken")
+        row = dict(path=str(path), kind="hwp", text_status="ok")
+        Path(self.summary["outputs"]["docs"]).write_text(json.dumps({"candidates": [row]}), encoding="utf-8")
+        case = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(case).import_run_output(self.summary, case_id="legacy", hash_files=False, document_texts=[(str(path), "SavedBody", None)])
+        with closing(sqlite3.connect(case)) as db, db:
+            db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
+        summary = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%SavedBody%' AND truncated=1"), 1)
+        self.assertEqual(summary["skipped"].get("doc-body-legacy-office-text-unextracted"), 1)
+
+    def test_partial_sheet_in_the_case_database_cannot_prove_a_negative_match(self) -> None:
+        path = self.fixture["evidence"] / "ledger.xlsx"
+        docs = Path(self.summary["outputs"]["docs"])
+        row = {"path": str(path), "kind": "xlsx", "text_status": "ok", "text_reason": "읽지 못한 문서 부분 1개"}
+        docs.write_text(json.dumps({"candidates": [row]}), encoding="utf-8")
+        db = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db).import_run_output(
+            self.summary, case_id="partial", hash_files=False, document_texts=[(str(path), "이월내역", None)],
+        )
+        build_search_index(self.run_dir, self.summary)
+        for q, exact in (("이월내역", True), ("이월내역 NOT 미확인", False)):
+            result = run_query(self.index, index_meta(self.index), QueryRequest("in:docs " + q), budget=Budget(15))
+            self.assertEqual(len(result["rows"]), 1)
+            self.assertEqual(result["rows"][0]["flags"]["exclusion_unverified"], not exact)
+            self.assertEqual(result["page"]["total_exact"], exact)
 
     def test_legacy_office_body_falls_back_to_case_db_when_source_is_gone(self) -> None:
         source = self.add_legacy_docx("ledger.docx", "Wire to account ZEBRA9931", "Wire to account ZEBRA9931")

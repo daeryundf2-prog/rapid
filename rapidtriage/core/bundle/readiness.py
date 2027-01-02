@@ -8,7 +8,6 @@ from pathlib import Path
 
 from ..compare import stable_payload_sha256
 from ..independent_reference import not_validated
-from ..submission import compute_hashes
 from .constants import (
     SUBMISSION_CITATION_TRUSTED_DIFF_BLOCKER_64,
     SUBMISSION_PROVENANCE_EXTERNAL_BLOCKER_90,
@@ -16,6 +15,7 @@ from .constants import (
     SUBMISSION_READINESS_PROFILE_VERSION,
     SUBMISSION_REPRODUCIBILITY_BLOCKER_89,
 )
+from .output import output_record
 
 
 def build_submission_readiness_matrix(
@@ -141,7 +141,7 @@ def build_submission_readiness_matrix(
         "commercial_gap_ids": [f"#{item_number}" for item_number in SUBMISSION_READINESS_ITEM_NUMBERS],
         "row_count": len(rows),
         "implemented_count": len(rows),
-        "usable_count": len(rows),
+        "usable_count": sum(1 for row in rows if row["usable"]),
         "internal_validated_count": sum(1 for row in rows if row.get("validated") is True),
         "external_evidence_required_count": sum(1 for row in rows if row.get("external_evidence_required")),
         "commercial_grade_count": 0,
@@ -248,22 +248,11 @@ def build_submission_report_reproducibility_profile(
     report_exports: Mapping[str, str],
     bundle_manifest_path: Path,
 ) -> dict[str, object]:
-    output_hashes = []
-    for label in ("md", "html", "docx", "pdf", "xlsx", "manifest"):
-        value = report_exports.get(label)
-        if not value:
-            continue
-        path = Path(value)
-        if not path.exists() or not path.is_file():
-            continue
-        output_hashes.append(
-            {
-                "label": label,
-                "path": str(path),
-                "hashes": compute_hashes(path),
-                "size_bytes": path.stat().st_size,
-            }
-        )
+    output_hashes = [
+        output_record(label, Path(value))
+        for label in ("md", "html", "docx", "pdf", "xlsx", "manifest")
+        if (value := report_exports.get(label))
+    ]
     manifest_output = next((row for row in output_hashes if row["label"] == "manifest"), {})
     manifest_hashes = manifest_output.get("hashes") if isinstance(manifest_output.get("hashes"), Mapping) else {}
     profile_core = {

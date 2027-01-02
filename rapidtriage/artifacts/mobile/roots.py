@@ -38,11 +38,13 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from ...core.doc_text import decode_text_bytes
+from ...core.doc_text import detect_and_decode_text
 from ...core.evidence_json import evidence_json
 from ...core.unread_evidence import note_unknown_start
 from .._shared import JSON_READ_ERRORS
-from .columns import phone_table
+from .columns import phone_table, standalone_phone_name
+from .constants import CSV_SUFFIXES
+from .loaders import DELIMITER_ERROR, csv_rows
 
 NO_MOBILE_ACQUISITION_NOTICE = "모바일 추출물 없음"
 PHONE_TABLE_KIND = "phone-table"
@@ -211,13 +213,20 @@ def _safe_iterdir(directory: Path) -> list[Path]:
         return []
 
 
-def phone_table_roots(walk_root: Path, files: Iterable[Path], roots: Sequence[MobileAcquisitionRoot]) -> list[MobileAcquisitionRoot]:
+def phone_table_roots(
+    walk_root: Path, files: Iterable[Path], roots: Sequence[MobileAcquisitionRoot], *, not_read: list[str] | None = None
+) -> list[MobileAcquisitionRoot]:
     """The CSV files outside ``roots`` that say by themselves that they are calls or messages, and the contact lists beside them."""
-    kinds = {
-        path: kind
-        for path in files
-        if path.suffix.lower() == ".csv" and root_for_path(path, roots) is None and (kind := _table_kind(path))
-    }
+    kinds = {}
+    for path in files:
+        if path.suffix.lower() not in CSV_SUFFIXES or root_for_path(path, roots) is not None:
+            continue
+        errors: list[str] = []
+        if kind := _table_kind(path, errors):
+            kinds[path] = kind
+        elif not_read is not None and DELIMITER_ERROR in errors:
+            name = path.relative_to(walk_root).as_posix() if path != walk_root else path.name
+            not_read.append(f"머리글에서 구분 기호를 확인할 수 없어 읽지 않은 표: {name}")
     folders = {path.parent for path, kind in kinds.items() if kind != "contact"}
     return [
         MobileAcquisitionRoot(path, PHONE_TABLE_KIND, "", path.name, single_file=True)
@@ -226,14 +235,27 @@ def phone_table_roots(walk_root: Path, files: Iterable[Path], roots: Sequence[Mo
     ]
 
 
-def _table_kind(path: Path) -> str:
-    if not (head := _read_head(path)):
+def _table_kind(path: Path, errors: list[str]) -> str:
+    if not standalone_phone_name(path.stem):
         return ""
-    whole = head[: head.rfind(b"\n")] if len(head) == _HEAD_BYTES and b"\n" in head else head
+    rows = []
     try:
-        rows = list(csv.DictReader(io.StringIO(decode_text_bytes(whole), newline="")))
-    except csv.Error:
+        with path.open("rb") as stream:
+            _, encoding = detect_and_decode_text(stream.read(_HEAD_BYTES), final=False)
+            stream.seek(0)
+            with io.TextIOWrapper(stream, encoding=encoding, errors="replace", newline="") as text:
+                remaining = _HEAD_BYTES
+                for row in csv_rows(text, errors=errors):
+                    rows.append(row)
+                    if len(rows) == 1 and (table := phone_table(path.name, rows, alone=True)):
+                        return table.kind
+                    remaining -= sum(len(cell) for cell in row.values() if isinstance(cell, str))
+                    if len(rows) >= 200 or remaining <= 0:
+                        break
+    except OSError:
         return ""
+    except csv.Error:
+        pass
     table = phone_table(path.name, rows, alone=True)
     return table.kind if table else ""
 

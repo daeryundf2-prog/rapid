@@ -7,7 +7,6 @@ Both keep one item per indexed file, folder, mail or page: ``Windows.edb`` as a 
 from __future__ import annotations
 
 import copy
-import mmap
 import re
 import sqlite3
 import struct
@@ -22,7 +21,7 @@ from pathlib import Path
 from ....core.filetime import filetime_to_iso
 from ....core.provider_progress import report_provider_progress
 from ....core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
-from ..._shared import quote_sqlite_identifier
+from ..._shared import quote_sqlite_identifier, source_view
 from ..ese_native import (
     PAGE_CHECKSUM_MISMATCH,
     EseDatabase,
@@ -200,7 +199,7 @@ def _narrowed(table: EseTable, names: Collection[str], *, fixed: bool | None = N
 def read_edb_items(path: Path, properties: frozenset[str], select: Selector, status: IndexReadStatus) -> Iterator[IndexItem]:
     """Items of a ``Windows.edb`` that ``select`` accepts; pages are mapped, not loaded."""
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as blob:
+        with path.open("rb") as handle, source_view(path, handle) as blob:
             database = EseDatabase(blob)
             if database.limitations:
                 status.limitations.append(UNREPLAYED_LOG_KO)

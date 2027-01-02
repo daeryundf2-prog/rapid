@@ -2,16 +2,13 @@
 
 An output lost after the run ended has no parser error and no warning, so without this check the
 tree counted its kind as 0 and the problem list was empty. The check stays cheap: a large output is
-judged by its first and last bytes and by the lines that name its rows file, not parsed.
+checked at its edges and for a reference to a separate row file without loading the row arrays.
 """
 
 from __future__ import annotations
 
-import json
-import mmap
 import os
-import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -20,6 +17,7 @@ from fastapi import HTTPException
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.jobs import RunJobStore, read_output_json
+from ...core.json_stream import open_json
 from ...core.run_summary_file import has_rows, unopened_row_outputs
 from .helpers import get_output_path
 from .json_rows import Revision, file_revision
@@ -33,10 +31,6 @@ ROWS_CUT_OFF = "행 파일이 잘렸거나 깨졌습니다"
 # WHY: up to this many bytes an output is parsed whole, which also finds damage between its two ends.
 PARSED_MAX_BYTES = 1024 * 1024
 _EDGE_BYTES = 4096
-# WHY: a run writes its outputs with two spaces of indent and a JSON string holds no raw line break, so a line
-# that starts like this is a top-level member and never evidence text of a preview row.
-_INDENTED = re.compile(rb'\{\r?\n  "')
-_ROWS_MEMBER = re.compile(rb'\n  "(records_path|records_file)": ("(?:[^"\\]|\\.)*")')
 
 
 def _edges(path: Path) -> tuple[bytes, bytes]:
@@ -47,29 +41,55 @@ def _edges(path: Path) -> tuple[bytes, bytes]:
         return head, handle.read().rstrip()
 
 
+ArtifactSignature = tuple[tuple[str, Path, Revision], ...]
+
+
 @lru_cache(maxsize=1024)
-def _rows_members(path: Path, _revision: Revision) -> Mapping[str, object]:
-    """``records_path`` / ``records_file`` of a large output, found without parsing its rows."""
-    with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        if _INDENTED.match(data) is None:
-            return read_output_json(path)
-        found: dict[str, object] = {}
-        position = data.find(b'\n  "records_')
-        while position >= 0:
-            member = _ROWS_MEMBER.match(data, position)
-            if member is not None:
-                found[member[1].decode()] = json.loads(member[2])
-            position = data.find(b'\n  "records_', position + 1)
-        return found
+def _records_reference(path: Path, revision: Revision) -> dict[str, object]:
+    """Share the row reference between joined views and the unread-output check."""
+    keys = ("records_file", "records_path")
+    if revision[2] <= PARSED_MAX_BYTES:
+        head = read_output_json(path)
+        if not isinstance(head, Mapping):
+            raise ValueError(CUT_OFF)
+        return {key: head[key] for key in keys if key in head}
+
+    # WHY: Only \u00xx can hide an ASCII key byte in JSON. Other escapes are common in paths.
+    prefix = b'"records_'
+    tail = b""
+    with path.open("rb") as stream:
+        while chunk := stream.read(1 << 22):
+            boundary = tail + chunk[:len(prefix) - 1]
+            if prefix in chunk or br'\u00' in chunk or prefix in boundary or br'\u00' in boundary:
+                break
+            tail = chunk[1 - len(prefix):]
+        else:
+            return {}
+    with open_json(path) as root:
+        return {key: node.materialize() for key, node in root.members() if key in keys}
+
+
+def artifact_signature(kinds: Iterable[str], output_path: Callable[[str], str | Path]) -> ArtifactSignature:
+    """A joined view depends on the output headers and the separate rows they name."""
+    signature: list[tuple[str, Path, Revision]] = []
+    for kind in kinds:
+        try:
+            path = Path(output_path(kind))
+            revision = file_revision(path.stat())
+            signature.append((kind, path, revision))
+            records = jsonl_records_path(_records_reference(path, revision), path)
+            if records is not None:
+                signature.append((kind, records, file_revision(records.stat())))
+        except (HTTPException, OSError, ValueError, RecursionError):
+            continue
+    return tuple(signature)
 
 
 def _file_problem(path: Path) -> str | None:
     head, tail = _edges(path)
     if not head.startswith(b"{") or not tail.endswith(b"}"):
         return CUT_OFF
-    stat = path.stat()
-    large = stat.st_size > PARSED_MAX_BYTES
-    records = jsonl_records_path(_rows_members(path, file_revision(stat)) if large else read_output_json(path), path)
+    records = jsonl_records_path(_records_reference(path, file_revision(path.stat())), path)
     if records is None:
         return None
     if not records.is_file():

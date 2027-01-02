@@ -9,6 +9,7 @@ import random
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -293,6 +294,7 @@ class HiddenFileRowsTests(unittest.TestCase):
         ]))
         build_search_index(run, summary, run_id="hide")
         self.index, self.meta = run / INDEX_FILE_NAME, index_meta(run / INDEX_FILE_NAME)
+        self.summary = summary
         self.good, self.other, self.picture = good, other, picture
         # WHY: NSRL lists give MD5 and SHA-1 only; the media row above holds a SHA-256.
         listed = "\n".join(_hashes(path)["md5"] for path in (*good, picture))
@@ -317,6 +319,14 @@ class HiddenFileRowsTests(unittest.TestCase):
                         self.assertEqual(self.shown(q, self.hidden, aggregates=aggregates, collapse=collapse), kept)
 
     def test_the_total_the_counts_and_the_facets_leave_the_hidden_rows_out(self) -> None:
+        incomplete = self.query("hiddenword", self.hidden)["page"]
+        self.assertEqual((incomplete["total"], incomplete["total_exact"]), (3, False))
+
+        with zipfile.ZipFile(Path(self.good[0]).with_suffix(".zip"), "w") as archive:
+            archive.writestr("in.txt", "membertext")
+        build_search_index(self.index.parent, self.summary, run_id="hide")
+        self.meta = index_meta(self.index)
+        self.assertEqual(self.shown("membertext", self.hidden), [("document-txt", "good0.zip::in.txt")])
         result = self.query("hiddenword", self.hidden)
         self.assertEqual((result["page"]["total"], result["page"]["total_exact"]), (3, True))
         self.assertEqual(sum(item["count"] for item in result["facets"]["collection"]), 3)

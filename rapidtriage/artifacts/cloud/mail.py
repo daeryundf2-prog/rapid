@@ -12,6 +12,7 @@ from .._written_time import DayMonthOrder
 from ..email.message_parts import (
     attachment_parts,
     message_body_parts,
+    mime_warning_fields,
     unknown_body_charsets,
 )
 from ..email.values import strip_html
@@ -40,6 +41,7 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
         "gmailThreadProfile": gmail_thread_profile(message),
         "body": extract_email_text_body(message),
         **unknown_body_charsets(message),
+        **mime_warning_fields(message),
         "attachmentCount": count_email_attachments(message),
         "endMissing": missing_end(message, raw)[0],
     }
@@ -47,10 +49,7 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
 
 def extract_email_text_body(message: email.message.Message) -> str:
     """Join body sections in MIME order, selecting one rendition of each alternative."""
-    bodies = list(message_body_parts(message))
-    if not message.is_multipart() and message.get_content_type() in {"text/plain", "text/html"}:
-        bodies = [message]
-    allowed = {id(part) for part in bodies}
+    allowed = {id(part) for part in message_body_parts(message)}
 
     def render(part: email.message.Message, depth: int = 0) -> str:
         if depth > MAX_BODY_DEPTH:
@@ -236,6 +235,7 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: 
         "body_preview": body[:1000],
         "body_sha256": sha256_text(body) if body else "",
         **({"body_unknown_charsets": row["body_unknown_charsets"]} if row.get("body_unknown_charsets") else {}),
+        **({"mime_warnings": row["mime_warnings"]} if row.get("mime_warnings") else {}),
         **mail_attachment_fields(row),
         "risk_flags": cloud_text_risk_flags(subject, body) + (["provider-archive-embedded-mail"] if archive_fields else []),
         "validation_checks": validation_checks,

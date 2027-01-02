@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .candidates import _sqlite_wal_frame
 from .publication import _atomic_output, _sync_directory, _verify_extract
 from .scan import SCAN_OVERLAP_BYTES
 from .signatures import (
@@ -33,9 +34,9 @@ from .sources import (
 )
 
 CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v3"
-CARVE_RESULT_REVISION = 2
+CARVE_RESULT_REVISION = 4
 """What carving finds in the same bytes: raised when a format is read differently (2: EML header names in any letter case, MIME
-boundaries). A checkpoint of another revision, or without one (1), is not continued."""
+boundaries, 3: Office parts beyond the ZIP probe, 4: SQLite WAL frames)."""
 CARVE_CHECKPOINT_NAME = "rapidtriage-carve.checkpoint.json"
 CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
 _UNREAD_REASONS = ("read-error:", "stat-error:", "scan-io-error:")
@@ -206,7 +207,7 @@ def _pending_directories(state: dict[str, Any], inventory: SourceInventory, foun
 
 def _load_checkpoint(
     checkpoint_path: Path, fingerprints: tuple[str, ...], root: Path, inventory: SourceInventory,
-    *, max_scan_bytes: int, extensions: set[str], max_candidates: int, extract: bool,
+    *, max_scan_bytes: int, extensions: set[str], max_candidates: int, extract: bool, checks_containers: bool,
 ) -> dict[str, object]:
     source_stamps = inventory.stamps
     try:
@@ -226,6 +227,9 @@ def _load_checkpoint(
             "cannot resume: carving options changed since the checkpoint was "
             "written; start a fresh carve in a new output directory"
         )
+    # WHY: Revision 3 changed only Office and HWPX formats, so other extracts remain valid.
+    if result_revision(state) == 2 and not checks_containers:
+        state["result_revision"] = 3
     saved_root = state.get("root")
     if saved_root != str(root) or not root.exists():
         if (root.is_file() and isinstance(saved_root, str)
@@ -251,6 +255,12 @@ def _load_checkpoint(
     _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
         _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
+    # WHY: Revision 4 affects only SQLite page-one frames, so ordinary databases can resume.
+    sqlite_offsets: dict[str, list[int]] = {}
+    if result_revision(state) == 3:
+        for row in state["entries"]:
+            if row["kind"] == "sqlite" and row["status"] != STATUS_REJECTED:
+                sqlite_offsets.setdefault(row["source_path"], []).append(row["offset"])
     if missing:
         unreadable = {
             row["path"] for row in state.get("skipped", [])
@@ -277,7 +287,12 @@ def _load_checkpoint(
             continue
         try:
             with _open_source(path, stamp) as handle:
-                actual = _hash_window(handle, min(stamp["size"], max_scan_bytes))
+                limit = min(stamp["size"], max_scan_bytes)
+                actual = _hash_window(handle, limit)
+                if sqlite_offsets and actual == expected:
+                    offsets = sqlite_offsets.get(str(path), ())
+                    if not any(_sqlite_wal_frame(handle, offset, None, limit) for offset in offsets):
+                        sqlite_offsets.pop(str(path), None)
         except FileNotFoundError:
             found.gone.append(path)
         except OSError as exc:
@@ -294,6 +309,8 @@ def _load_checkpoint(
     found.raise_changed(state, root)
     if found.unverified:
         raise CarvingError(f"cannot resume: {found.unverified}")
+    if result_revision(state) == 3 and not sqlite_offsets:
+        state["result_revision"] = 4
     # WHY: evidence extracts of another revision are moved aside, not reused; an interrupted start may have moved them already.
     for entry in state.get("entries", []) if result_revision(state) == CARVE_RESULT_REVISION else ():
         if entry.get("extracted_path"):
@@ -403,11 +420,13 @@ def _append_progress(
 
 def _replay_progress(journal: Path, state: dict, root: Path) -> bool:
     generation = state.get("generation")
-    if generation is None or not journal.exists():
+    if not journal.exists():
         return False
     try:
         with journal.open("rb") as handle:
-            if handle.readline() != (generation + "\n").encode("ascii"):
+            if not isinstance(generation, str) or handle.readline() != (generation + "\n").encode("ascii"):
+                if journal.is_relative_to(root):
+                    raise CarvingError("cannot resume: unrecognized journal in input; use a new output directory")
                 return False
             failures = {row["path"]: row for row in state["skipped"]}
             completed = set(state["completed_sources"])

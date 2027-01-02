@@ -17,10 +17,13 @@ from .._shared import (
     normalize_key,
     normalize_timestamp,
     optional_text,
+    quote_sqlite_identifier,
     sha256_text,
 )
+from .._shared import sqlite_table_names as read_sqlite_table_names
 from .constants import (
     CHAT_APP_GAP_IDS,
+    CSV_SUFFIXES,
 )
 
 
@@ -91,8 +94,12 @@ def _mobile_matrix_status(observed: bool) -> str:
     return "supported-not-observed"
 
 
+class TelegramMessage(dict[str, object]):
+    """An entry of a Telegram chat's messages array. Flat exports can have the same column names."""
+
+
 def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
-    normalized: dict[str, object] = {}
+    normalized: dict[str, object] = TelegramMessage() if isinstance(row, TelegramMessage) else {}
     for key, value in row.items():
         canonical = normalize_key(key)
         normalized[canonical] = value
@@ -286,6 +293,9 @@ def mobile_screen_time_review_profile(app_name: str, duration_present: bool, scr
     }
 
 
+CHAT_LINK_COLUMNS = ("chat_id", "thread_id", "conversation_id", "from_jid", "recipient", "remote_jid")
+
+
 def chat_table_is_message_candidate(table_name: str, columns: Iterable[str], profile_tables: Iterable[str]) -> bool:
     lowered_table = table_name.lower()
     lowered_columns = {column.lower() for column in columns}
@@ -293,7 +303,7 @@ def chat_table_is_message_candidate(table_name: str, columns: Iterable[str], pro
         return True
     return bool(
         lowered_columns.intersection({"message", "text", "body", "content", "timestamp", "date", "sender", "author"})
-        and lowered_columns.intersection({"chat_id", "thread_id", "conversation_id", "from_jid", "recipient", "remote_jid"})
+        and lowered_columns.intersection(CHAT_LINK_COLUMNS)
     )
 
 
@@ -399,13 +409,6 @@ def timestamp_order(value: str) -> float | None:
     return (moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)).timestamp()
 
 
-def first_truthy(*values: object) -> object:
-    for value in values:
-        if value:
-            return value
-    return None
-
-
 def csv_message_timestamp(value: object) -> dict[str, str]:
     """Read compact wall-clock dates used in message CSV exports, without guessing a zone.
 
@@ -471,7 +474,7 @@ def message_direction(row: Mapping[str, object]) -> str:
 
 def source_format_for(path: Path) -> str:
     suffix = path.suffix.lower()
-    if suffix == ".csv":
+    if suffix in CSV_SUFFIXES:
         return "csv"
     if suffix in {".jsonl", ".ndjson"}:
         return "jsonl"
@@ -726,31 +729,26 @@ def looks_like_ios_backup_path(path: Path) -> bool:
 
 def sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
     try:
-        return [
-            str(row[0])
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
-            )
-        ]
+        return read_sqlite_table_names(connection)
     except sqlite3.Error:
         return []
 
 
-def sqlite_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:
-    if not safe_sqlite_identifier(table_name):
-        return []
+def sqlite_columns(connection: sqlite3.Connection, table_name: str, *, errors: list[sqlite3.Error] | None = None) -> list[str]:
     try:
-        return [str(row[1]) for row in connection.execute(f'PRAGMA table_info("{table_name}")')]
-    except sqlite3.Error:
+        return [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})")]
+    except sqlite3.Error as error:
+        if errors is not None:
+            errors.append(error)
         return []
 
 
-def sqlite_row_count(connection: sqlite3.Connection, table_name: str) -> int | None:
-    if not safe_sqlite_identifier(table_name):
-        return None
+def sqlite_row_count(connection: sqlite3.Connection, table_name: str, *, errors: list[sqlite3.Error] | None = None) -> int | None:
     try:
-        row = connection.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()
-    except sqlite3.Error:
+        row = connection.execute(f"SELECT COUNT(*) FROM {quote_sqlite_identifier(table_name)}").fetchone()
+    except sqlite3.Error as error:
+        if errors is not None:
+            errors.append(error)
         return None
     return int(row[0]) if row else None
 

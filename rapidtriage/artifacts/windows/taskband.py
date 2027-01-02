@@ -140,8 +140,7 @@ def shell_link_target(data: bytes) -> tuple[str, str, str]:
         if prop["name"] == "System.AppUserModel.ID" and isinstance(prop["value"], str)
     ), "")
     method = str(details["target_path_source"])
-    # A printable string anywhere in a damaged link is insufficient to identify a pin.
-    if method and method != "embedded-path-string-scan":
+    if method:
         return str(details["target_path"]), method, app_id
     if details["environment_target"]:
         return str(details["environment_target"]), "environment-target", app_id

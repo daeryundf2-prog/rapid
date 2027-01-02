@@ -437,6 +437,89 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
 
 
 class MissingVisitDictionaryTests(unittest.TestCase):
+    def test_summary_uses_only_a_unique_dated_last_visit_for_transition_credit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "Users/sample/AppData/Roaming/Mozilla/Firefox/Profiles/a.default"
+            stamp = micros(BOOKMARK_ADDED)
+            sqlite_file(
+                profile / "places.sqlite",
+                """
+                CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER, visit_type INTEGER);
+                """,
+                {
+                    "moz_places": [(i, f"https://example.test/{i}", "", 0) for i in range(1, 5)],
+                    "moz_historyvisits": [
+                        (1, 1, stamp - 1, 1), (2, 1, stamp, 2),
+                        (3, 2, stamp, 1), (4, 2, stamp, 2),
+                        (5, 3, None, 1), (6, 4, stamp, 99),
+                    ],
+                },
+            )
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        summary, = details_by_type(rows, "browser-history-downloads")
+        timeline = summary["unified_timeline"]
+        self.assertEqual([(r["source_row_id"], r["transition"], r["transition_core"]) for r in timeline],
+                         [(1, "2", "TYPED"), (2, "", ""), (4, "", ""), (3, "", "")])
+        self.assertEqual(summary["browser_timeline_depth_manifest"]["timeline_scope"]["transition_metadata_count"], 1)
+        gate = next(g for g in summary["core_accuracy_gates"] if g["gap_id"] == "#20")
+        self.assertIn("transition semantics", gate["satisfied_checks"])
+        self.assertEqual(len(details_by_type(rows, "browser-visit")), 6)
+
+    def test_visit_rows_are_evidence_even_when_their_dates_are_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "Users/sample/AppData/Roaming/Mozilla/Firefox/Profiles/a.default"
+            sqlite_file(
+                profile / "places.sqlite",
+                """
+                CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+                """,
+                {
+                    "moz_places": [(1, "https://www.google.com/search?q=kept", "", 0),
+                                   (2, "https://www.google.com/search?q=unused", "", 0)],
+                    "moz_historyvisits": [(11, 1, None), (12, 1, None)],
+                },
+            )
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        summary, = details_by_type(rows, "browser-history-downloads")
+        self.assertEqual([(r["source_row_id"], r["timestamp"]) for r in summary["unified_timeline"]], [(1, None)])
+        self.assertEqual([r["term"] for r in details_by_type(rows, "browser-search")], ["kept"])
+        self.assertEqual(len(details_by_type(rows, "browser-visit")), 2)
+
+    def test_unvisited_bookmarks_are_neither_searches_nor_service_visits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "Users/sample/AppData/Roaming/Mozilla/Firefox/Profiles/a.default"
+            sqlite_file(
+                profile / "places.sqlite",
+                """
+                CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_date INTEGER);
+                CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+                CREATE TABLE moz_bookmarks(id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, title TEXT);
+                """,
+                {
+                    "moz_places": [
+                        (1, "https://www.google.com/search?q=bookmark", "", 0, None),
+                        (2, "https://chatgpt.com/", "", 0, None),
+                        (3, "https://www.google.com/search?q=visit", "", 0, None),
+                        (4, "https://www.google.com/search?q=count", "", 1, None),
+                        (5, "https://www.google.com/search?q=date", "", 0, micros(BOOKMARK_ADDED)),
+                    ],
+                    "moz_historyvisits": [(11, 3, micros(BOOKMARK_ADDED))],
+                    "moz_bookmarks": [(1, 1, 1, "검색"), (2, 1, 2, "도움말"), (3, 1, 3, "방문")],
+                },
+            )
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        summary, = details_by_type(rows, "browser-history-downloads")
+        self.assertEqual({r["source_row_id"] for r in summary["unified_timeline"]}, {3, 4, 5})
+        self.assertEqual(summary["ai_usage_count"], 0)
+        self.assertEqual([r["term"] for r in details_by_type(rows, "browser-search")], ["visit", "count", "date"])
+        self.assertEqual(len(details_by_type(rows, "browser-history")), 5)
+        self.assertEqual([r["name"] for r in details_by_type(rows, "browser-bookmark")], ["검색", "도움말", "방문"])
+
     def test_visits_survive_a_missing_url_table_in_either_browser(self) -> None:
         for path, table, columns, dictionary in (
             ("Local/Google/Chrome/User Data/Default/History", "visits", "url, visit_time, transition", "urls"),

@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 import unittest
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -360,6 +361,42 @@ class EmailClientTests(unittest.TestCase):
         self.assertEqual(profile["mail_folder_count"], 3)
         for item in messages + attachments + list(contacts.values()) + [event]:
             assert_provenance(self, item)
+
+    def test_gloda_reads_the_selected_message_even_when_its_text_is_past_the_row_cap(self) -> None:
+        profile = self.home / "AppData/Roaming/Thunderbird/Profiles/demo.default"
+        profile.mkdir(parents=True)
+        with (
+            closing(sqlite3.connect(profile / "global-messages-db.sqlite")) as connection,
+            mock.patch.object(email_clients_module.provider, "MAX_SQLITE_ROWS", 1),
+            mock.patch.object(email_clients_module.readers, "MAX_SQLITE_ROWS", 1),
+        ):
+            connection.executescript("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE messages (id INTEGER PRIMARY KEY, deleted INTEGER);
+                CREATE TABLE messagesText_content (docid INTEGER PRIMARY KEY, c0body TEXT, c1subject TEXT);
+                INSERT INTO messagesText_content VALUES (1, 'other', 'old');
+                PRAGMA wal_checkpoint(TRUNCATE);
+                INSERT INTO messages VALUES (2, 1);
+                INSERT INTO messagesText_content VALUES (2, 'abc', 'Lunch');
+            """)
+            rows = rows_of(EmailClientsProvider(), self.root)
+        message, = of_type(rows, "email-message")
+        self.assertEqual(message["deleted_state"], "deleted-or-recovered-candidate")
+        self.assertEqual((message["subject"], message["body_preview"], message["body_length"]), ("Lunch", "abc", 3))
+
+    def test_gloda_respects_the_sqlite_parameter_limit(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.execute("CREATE TABLE texts (docid INTEGER, c0body TEXT)")
+            connection.executemany("INSERT INTO texts VALUES (?, ?)", ((i, str(i)) for i in range(1002)))
+            if hasattr(connection, "setlimit"):
+                connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 32)
+            rows = [{"id": i} for i in range(1001, 0, -1)]
+            texts = email_clients_module.readers._gloda_texts(connection, "texts", rows)
+            if hasattr(connection, "setlimit"):
+                connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 1)
+                pair = email_clients_module.readers._gloda_texts(connection, "texts", rows[:2])
+                self.assertEqual(pair, {key: texts[key] for key in ("1001", "1000")})
+        self.assertEqual({key: row["c0body"] for key, row in texts.items()}, {str(i): str(i) for i in range(1, 1002)})
 
     def test_windows_mail_and_live_mail(self) -> None:
         fx.windows_mail(self.home)

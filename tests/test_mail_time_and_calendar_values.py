@@ -17,6 +17,11 @@ from unittest.mock import patch
 from rapidtriage.artifacts.email.provider import EmailArtifactsProvider
 from rapidtriage.artifacts.email_clients.provider import EmailClientsProvider
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+from rapidtriage.core.triage_rules.email import (
+    DateReceivedSkew,
+    ExternalBulkAttachments,
+    RowView,
+)
 
 OPEN = "local-unknown"
 EPOCH = dt.datetime(1970, 1, 1)
@@ -98,6 +103,21 @@ class MailAndCalendarValueTests(unittest.TestCase):
         self.assertEqual({name: (row["email_thread_profile"]["date_raw"], row["sent_at"], row.get("sent_at_timezone")) for name, row in rows.items()}, dates)
         self.assertEqual({row["bcc"] for row in rows.values()}, {"c@c.com"})
         self.assertEqual({name: row.get("date_timezone") for name, row in rows.items()}, {name: zone for name, (_, _, zone) in dates.items()})
+
+    def test_bulk_attachment_days_apply_the_local_offset_once(self) -> None:
+        for zone, flagged in (("+09:00", 2), ("+00:00", 0), ("+09:60", 0)):
+            with self.subTest(zone=zone):
+                rule = ExternalBulkAttachments({"min_attachments": 2, "tz_offset_hours": 9})
+                for index, hour in enumerate((12, 19)):
+                    details = {
+                        "folder": "Sent", "from": "a@foo.test", "to": "b@bar.test", "attachment_count": 1,
+                        "date": f"2024-05-01T{hour}:30:00{zone}", "received": "from x; 3 May 2024 23:00 +0000",
+                    }
+                    row = RowView(kind="email", collection="artifacts", source_kind="email", index=index,
+                                  row={"artifact_type": "email-message", "details": details})
+                    rule.apply(row, None)
+                    self.assertEqual(DateReceivedSkew().apply(row, None) is not None, zone != "+09:60")
+                self.assertEqual(len(list(rule.finalize(None))), flagged)
 
     def test_a_thunderbird_mail_without_a_zone(self) -> None:
         store = self.root / "Users/kim/AppData/Roaming/Thunderbird/Profiles/x.default/Mail/Local Folders"

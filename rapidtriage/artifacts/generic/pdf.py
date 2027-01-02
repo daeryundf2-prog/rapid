@@ -8,7 +8,7 @@ import re
 import zlib
 from pathlib import Path
 
-from .._shared import find_bytes
+from .._shared import find_bytes, source_view
 from .values import W3CDTF_ZONE_RE, unique_values
 
 PDF_INFO_KEYS = {
@@ -32,7 +32,7 @@ PDF_XREF_ROW_RE = re.compile(rb"\d{10} \d{5} [nf]")
 
 def pdf_document_profile(path: Path) -> dict[str, object]:
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with path.open("rb") as handle, source_view(path, handle) as data:
             return pdf_profile_from_bytes(data)
     except (OSError, ValueError) as exc:
         return {

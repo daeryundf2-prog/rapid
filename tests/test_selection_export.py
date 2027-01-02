@@ -333,6 +333,15 @@ def test_a_changed_list_is_not_handed_out(run: Run) -> None:
     assert run.client.get(str(summary["download_url"])).status_code == 409
 
 
+def test_a_list_with_a_wrong_recorded_size_is_not_handed_out(run: Run) -> None:
+    summary = run.export([run.file_row("계약서.txt")], "csv")
+    path = run.output / "extract" / str(summary["name"]) / "rapidtriage-extract-manifest.json"
+    manifest = json.loads(path.read_bytes())
+    manifest["entries"][0]["size"] -= 1
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert run.client.get(str(summary["download_url"])).status_code == 409
+
+
 def test_a_place_that_is_no_result_row_is_refused(run: Run) -> None:
     for row in ({"collection": "files", "locator": "/../x"}, {"collection": "outputs", "locator": "/files/0"}, {"collection": "artifacts", "locator": "/artifacts/0"},
                 {"collection": "analysis", "kind": "a/b", "locator": "/rows/0"}, {"collection": "analysis", "kind": "..", "locator": "/rows/0"}):

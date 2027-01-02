@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ...core.audit import write_text_atomic
+from ...core.audit import compute_sha256, write_text_atomic
 from ...core.case_db.base import CaseDatabaseError
 from ...core.case_db.intake import ImageOfCase, RunOfCase
 from ...core.case_package import (
@@ -45,8 +45,9 @@ from ...core.case_package.send import (
 from ...core.e01.segments import discover_e01_segments
 from ...core.evidence.raw_and_iso import discover_raw_parts_for_guidance
 from ...core.evidence_state import drive_file_system
-from ...core.jobs import ACTIVE_JOB_STATUSES, RunJob, RunJobStore
+from ...core.jobs import ACTIVE_JOB_STATUSES, RunControlConflict, RunJob, RunJobStore
 from ...core.jobs.output_dirs import default_output_parent
+from ...core.jobs.statuses import SUPERSEDED_GONE_MESSAGE
 from ...core.jobs.steps import now_iso
 from ...core.local_paths import path_within
 from .case_workspace import (
@@ -203,7 +204,7 @@ class CaseMoves:
         case_id, params = str(leaving["case_id"]), leaving["params"]
         assert isinstance(params, Mapping)
         made, sha256 = Path(str(params["path"])), str(params["sha256"])
-        if not made.is_file() or made.stat().st_size != params["size_bytes"]:
+        if not made.is_file() or made.stat().st_size != params["size_bytes"] or compute_sha256(made) != sha256:
             return ""
         if not self._workspace.intake.export_recorded(case_id, sha256):
             self._workspace.intake.record(case_id, "case.exported", actor=str(leaving["actor"]), params={**params, "recorded_after_a_stop": True})
@@ -231,8 +232,24 @@ class CaseMoves:
         for jobs in sharing.values():
             # WHY: evidence: a run that goes on from another one writes into the folder of that one, and both share one database of
             # verdicts. Sent twice, a verdict that is given on one of them would be missing on the other.
-            ids = {job.run_id for job, _evidence in jobs}
-            last, evidence = max(jobs, key=lambda item: (item[0].superseded_by not in ids, item[0].created_at))
+            current = []
+            for job, citation in jobs:
+                try:
+                    self._store.get_for_outputs(job.run_id)
+                except (KeyError, RunControlConflict):
+                    continue
+                current.append((job, citation))
+            if not current:
+                listed = {run.run_id for run in self._store.list()}
+                missing += [
+                    left_out(
+                        f"처리 작업 {job.run_id}",
+                        f"다른 처리 작업 {job.superseded_by}이 결과 폴더를 이어받아 담지 않음" if job.superseded_by in listed else SUPERSEDED_GONE_MESSAGE,
+                    )
+                    for job, _ in jobs
+                ]
+                continue
+            last, evidence = max(current, key=lambda item: item[0].created_at)
             earlier = [job for job, _evidence in jobs if job is not last]
             folder = last.output_dir()
             assert folder is not None
@@ -302,6 +319,12 @@ class CaseMoves:
             }  # fmt: skip
 
             def complete(sha256: str, size: int) -> None:
+                # WHY: A folder can change owners between reads without changing any of the planned file timestamps.
+                for run in plan.runs:
+                    try:
+                        self._store.get_for_outputs(run.run_id)
+                    except (KeyError, RunControlConflict) as exc:
+                        raise PackageError(f"내보내는 동안 처리 작업 {run.run_id}의 결과가 바뀌었습니다. 다시 내보내세요") from exc
                 params.update(sha256=sha256, size_bytes=size)
                 self._note_folder("export", work_folder, {"case_id": case_id, "actor": actor, "params": params})
 

@@ -260,7 +260,7 @@ class ExportLoadingTests(_Temp):
         for name, data, count in (
             ("a.json", f"[{row}, {row[:-9]}", 1),
             ("a.jsonl", f"{row}\n{row[:-9]}\n{row}", 2),
-            ("a.csv", "sender,text\nKim,hi\nLee," + "x" * 2_000 + "\n" + "Kim,later\n" * 200_000, 1),
+            ("a.csv", "sender,text\nKim,hi\nLee," + "x" * 2_000 + "\n" + (" " * 990 + "\n") * 2_000 + "Kim,later\n", 2),
         ):
             with self.subTest(name):
                 messages, report = collect(name, data)
@@ -282,6 +282,52 @@ class ExportLoadingTests(_Temp):
             with self.subTest(chat=chat["type"]):
                 rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(chat))) if r.artifact_type == "mobile-message"]
                 self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_text"]) for r in rows], [(*expected, "hi")])
+
+    def test_telegram_export_keeps_formatted_text_actions_and_media_in_the_chat(self) -> None:
+        rich = ["안녕 ", {"type": "bold", "text": "친구"}, {"type": "text_link", "text": "!", "href": "https://example.test"}]
+        chat = {"id": 7, "type": "private_supergroup", "name": "모임", "messages": [
+            {"id": 11, "type": "message", "from": "봄", "text": rich},
+            {"id": 12, "type": "service", "actor": "여름", "action": "pin_message", "message_id": 11},
+            {"id": 13, "type": "message", "from": "가을", "photo": "photos/풍경.jpg", "text": ""},
+            {"id": 14, "type": "message", "from": "겨울", "file": "files/눈.pdf"},
+            {"id": 15, "type": "message", "from": "봄", "text": '["그대로"]'},
+        ]}
+        for payload in (chat, {"left_chats": {"list": [chat]}}):
+            path = self.write("result.json", json.dumps(payload, ensure_ascii=False))
+            rows = [r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-message"]
+            self.assertEqual([row["message_id"] for row in rows], ["11", "12", "13", "14", "15"])
+            self.assertEqual({(row["service"], row["conversation_id"]) for row in rows}, {("Telegram", "7")})
+            self.assertEqual(rows[0]["message_text"], "안녕 친구!")
+            self.assertEqual(rows[0]["message_text_sha256"], hashlib.sha256("안녕 친구!".encode()).hexdigest())
+            self.assertEqual(rows[0]["raw"]["text"], rich)
+            self.assertEqual((rows[1]["action"], rows[1]["actor"], rows[1]["action_target_message_id"]), ("pin_message", "여름", "11"))
+            self.assertEqual(rows[1]["sender"], "")
+            self.assertEqual(rows[2]["media_reference"], "photos/풍경.jpg")
+            self.assertEqual((rows[3]["sender"], rows[3]["media_reference"]), ("겨울", "files/눈.pdf"))
+            self.assertEqual(rows[4]["message_text"], '["그대로"]')
+
+    def test_chat_fields_in_a_vendor_export_do_not_turn_other_records_into_telegram(self) -> None:
+        common = {"chat_type": "private_group", "chat_id": 7, "date_unixtime": "1704067200"}
+        data = [
+            {**common, "id": 1, "type": "call", "call_type": "missed", "duration": 70},
+            {**common, "id": 2, "type": "location", "latitude": 22.2, "longitude": 129.3},
+            {**common, "id": 3, "type": "message", "app": "Signal", "text": "글", "message_id": "s7"},
+        ]
+        path = self.write("messages.json", json.dumps(data))
+        call, place, message = list(collect_mobile_export(path))[:3]
+        self.assertEqual((call.artifact_type, call.details["call_type"], call.details["duration_seconds"]), ("mobile-call", "missed", "70"))
+        self.assertEqual((place.artifact_type, place.details["latitude"]), ("mobile-location", 22.2))
+        self.assertEqual((message.details["service"], message.details["message_id"]), ("Signal", "s7"))
+
+    def test_telegram_phone_call_retains_its_duration_and_other_services_keep_their_text(self) -> None:
+        chat = {"id": 7, "type": "private_group", "messages": [
+            {"id": 1, "type": "service", "actor": "봄", "action": "phone_call", "duration_seconds": 123},
+            {"id": 2, "type": "message", "Service": "Signal", "text": ["가", "나"]},
+        ]}
+        call, message = list(collect_mobile_export(self.write("result.json", json.dumps(chat))))[:2]
+        self.assertEqual((call.artifact_type, call.details["duration_seconds"]), ("mobile-call", "123"))
+        self.assertEqual((call.details["service"], call.details["actor"], call.details["action"]), ("Telegram", "봄", "phone_call"))
+        self.assertEqual((message.details["service"], message.details["message_text"]), ("Signal", '["가", "나"]'))
 
     def test_csv_quoting_bom_and_blank_rows(self) -> None:
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""
@@ -305,6 +351,158 @@ class ExportLoadingTests(_Temp):
         """RFC 4180 sets no field length; Python's csv module stops at 131,072 characters by default."""
         path = self.write("sms.csv", "sender,text\na,hi\nb," + "x" * 140_000 + "\nc,yo\n")
         self.assertEqual([(r["sender"], len(r["text"])) for r in loaders.load_rows(path)], [("a", 2), ("b", 140_000), ("c", 2)])
+
+    def test_duplicate_headers_keep_each_cell_and_report_the_collision(self) -> None:
+        for heading in ("text", "Text ", "t_ext"):
+            with self.subTest(heading=heading):
+                path = self.write("messages.csv", f"sender,text,{heading}\n가,앞,\n나,앞,뒤\n다,,끝\n")
+                records = list(collect_mobile_export(path))
+                messages = [r.details for r in records if r.artifact_type == "mobile-message"]
+                self.assertEqual([m["message_text"] for m in messages], ["앞", "앞", "끝"])
+                self.assertEqual([m["raw"]["textcolumn3"] for m in messages], ["", "뒤", "끝"])
+                self.assertEqual(messages[2]["raw"]["textcolumn2"], "")
+                source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+                self.assertEqual(source["coverage_status"], "partial")
+                self.assertIn("2, 3", source["source_read_errors"][0])
+        path = self.write("문자.csv", "날짜,내용,전화번호,전화번호\n2026-03-10,한줄,01000000001,\n")
+        self.assertEqual(roots.phone_table_roots(self.root, [path], [])[0].path, path)
+
+    def test_empty_spreadsheet_padding_is_not_a_read_error(self) -> None:
+        from rapidtriage.core.artifacts import run_artifact_collection
+
+        text = "날짜,내용,전화번호,,\r\n2026-03-10,한줄,01000000001,,\r\n"
+        for encoding in ("utf-8-sig", "utf-16", "cp949"):
+            with self.subTest(encoding):
+                path = self.write("문자.csv", text.encode(encoding))
+                summary = run_artifact_collection(self.root, kind="mobile-export", use_cache=False)["summary"]
+                self.assertEqual((summary["collection_status"], summary["parser_error_count"]), ("completed", 0))
+        path.write_bytes((text + "2026-03-11,둘,01000000002,앞,뒤\r\n").encode())
+        records = list(collect_mobile_export(path))
+        raw = [r.details["raw"] for r in records if r.artifact_type == "mobile-message"][-1]
+        self.assertEqual((raw["column4"], raw["column5"]), ("앞", "뒤"))
+        source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+        self.assertIn("4, 5", source["source_read_errors"][0])
+
+    def test_single_json_records_keep_the_same_kind_as_list_entries(self) -> None:
+        for name, row, kind, field, value in (
+            ("messages.json", {"text": "hello", "address": "5550001"}, "message", "message_text", "hello"),
+            ("messages.json", {"body": "hi", "phone": None, "address": "555"}, "message", "message_text", "hi"),
+            ("contacts.json", {"name": "Lee", "number": "555"}, "contact", "phone_number", "555"),
+            ("calls.json", {"number": "555", "type": "missed"}, "call", "call_type", "missed"),
+            ("contacts.json", {"name": "Kim", "phone": "", "email": ""}, "contact", "contact_name", "Kim"),
+            ("contacts.json", {"name": "Kim", "mobile": ""}, "contact", "contact_name", "Kim"),
+            ("contacts.json", {"phone": "", "mobile": "555"}, "contact", "phone_number", "555"),
+            ("contacts.json", {"email": "", "number": "555"}, "contact", "phone_number", "555"),
+            ("contacts.json", {"phone": "", "email_address": "a@example.test"}, "contact", "email", "a@example.test"),
+            ("export.json", {"phone": "555", "duration": None}, "call", "phone_number", "555"),
+            ("messages.json", {"body": "hi", "address": "555", "phone": "", "attachments": []}, "message", "message_text", "hi"),
+            ("contacts_calls.json", {"name": "Kim", "phone": "555", "email": "a@example.test", "duration": None}, "contact", "email", "a@example.test"),
+            ("messages.json", {"body": "hi", "address": "555", "phone": ""}, "message", "message_text", "hi"),
+            ("export.json", {"phone": "555", "duration": None, "type": "missed"}, "call", "call_type", "missed"),
+            ("export.json", {"phone": "555", "duration": "", "date": 1700000000}, "call", "phone_number", "555"),
+        ):
+            for payload in (row, [row], {"export": row}):
+                with self.subTest(name=name, payload=payload):
+                    records = collect_mobile_export(self.write(name, json.dumps(payload)))
+                    self.assertEqual([r.details[field] for r in records if r.artifact_type == "mobile-" + kind], [value])
+
+    def test_an_export_date_is_not_an_extra_call(self) -> None:
+        for metadata in ({"date": "2024-01-02"}, {"metadata": {"date": "2024-01-02"}}):
+            with self.subTest(metadata=metadata):
+                payload = {**metadata, "calls": [{"number": "555", "type": "missed", "duration": 50}]}
+                records = collect_mobile_export(self.write("calls.json", json.dumps(payload)))
+                self.assertEqual([r.details["phone_number"] for r in records if r.artifact_type == "mobile-call"], ["555"])
+
+    def test_a_single_sms_uses_the_export_hint_and_the_written_offset(self) -> None:
+        row = {"text": "hello", "address": "5550001", "date": "Wed, 1 May 2024 01:30 +09:00(KST)"}
+        path = self.write("part.json", json.dumps(row))
+        records = collect_mobile_export(path, hint=Path("SMS/part.json"))
+        self.assertEqual([r.details["timestamp"] for r in records if r.artifact_type == "mobile-message"], ["2024-04-30T16:30:00+00:00"])
+        self.assertEqual(list(collect_mobile_export(path)), [])
+
+    def test_csv_byte_damage_is_reported_without_losing_other_cells(self) -> None:
+        text = "sender,text\n가,하나\n나,둘"
+        for encoding in ("utf-8-sig", "utf-16", "cp949"):
+            with self.subTest(encoding):
+                path = self.write("messages.csv", text.encode(encoding)[:-1])
+                records = list(collect_mobile_export(path))
+                self.assertEqual([r.details["sender"] for r in records if r.artifact_type == "mobile-message"], ["가", "나"])
+                source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+                self.assertEqual(source["coverage_status"], "partial")
+                self.assertIn("undecodable", source["source_read_errors"][0])
+        path = self.write("messages.csv", text + "�")
+        source = next(r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-export-source")
+        self.assertNotIn("source_read_errors", source)
+
+    def test_run_counts_partial_sources_even_when_they_yield_rows(self) -> None:
+        from rapidtriage.core.artifacts import run_artifact_collection
+
+        self.write("문자.csv", '전화번호,날짜,내용\n01000000001,2026-03-10,앞\n01000000002,2026-03-11,"뒤\n')
+        self.write("cut.ab", ab(tar_bytes([("shared/0/note", b"one")]), compressed=True)[:-4])
+        result = run_artifact_collection(self.root, kind="mobile-export", use_cache=False)
+        summary = result["summary"]
+        self.assertEqual((summary["collection_status"], summary["parser_error_count"]), ("unreadable-partial", 2))
+        types = [r["artifact_type"] for r in result["artifacts"]]
+        self.assertEqual((types.count("mobile-message"), types.count("android-backup-member")), (2, 1))
+
+    def test_broken_first_message_still_identifies_a_damaged_phone_table(self) -> None:
+        from rapidtriage.core.artifacts import run_artifact_collection
+
+        self.write("문자.csv", '전화번호,날짜,내용\n01000000001,2026-03-10,"앞\n01000000002,2026-03-11,뒤\n')
+        result = run_artifact_collection(self.root, kind="mobile-export", use_cache=False)
+        self.assertEqual(result["summary"]["collection_status"], "unreadable-partial")
+        messages = [r["details"] for r in result["artifacts"] if r["artifact_type"] == "mobile-message"]
+        self.assertEqual([row["message_text"] for row in messages], ["앞", "뒤"])
+        self.assertEqual(messages[0]["parser_confidence"], "low")
+        self.assertNotIn("csv_recovered_line", messages[1])
+
+    def test_quoted_heading_and_damaged_row_keep_the_table_separator(self) -> None:
+        for sep in (",", ";", "\t"):
+            with self.subTest(sep=sep):
+                text = '"x,;\t"|sender|text\n1|a|"open\n2|b|end\n'.replace("|", sep)
+                errors = []
+                rows = list(loaders.csv_rows(io.StringIO(text), errors=errors))
+                self.assertEqual(rows, [{"x,;\t": "1", "sender": "a", "text": "open"},
+                                        {"x,;\t": "2", "sender": "b", "text": "end"}])
+                self.assertEqual(len(errors), 1)
+                self.assertIn("line 2", errors[0])
+
+    def test_unclosed_csv_quote_does_not_join_different_messages(self) -> None:
+        path = self.write("messages.csv", 'sender,text\n가,"하나\n계속"\n나,"둘\n다,셋\n')
+        records = list(collect_mobile_export(path))
+        messages = [r.details for r in records if r.artifact_type == "mobile-message"]
+        self.assertEqual([r["message_text"] for r in messages], ["하나\n계속", "둘", "셋"])
+        self.assertEqual([r.get("csv_recovered_line") for r in messages], [None, 4, None])
+        source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+        self.assertEqual(source["coverage_status"], "partial")
+        self.assertRegex(source["source_read_errors"][0], r"line 4:.*1 additional row")
+        self.assertEqual(source["source_hashes"]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_csv_recovery_preserves_a_long_tail_and_strict_multiline_records(self) -> None:
+        for broken, merged in (('"그가 "내일" 보낸다"', 0), ('"끝나지 않음', 4970)):
+            with self.subTest(broken=broken):
+                text = "sender,text\r\n" + "".join(f"{i},{broken if i == 30 else i}\r\n" for i in range(1, 5001))
+                errors: list[str] = []
+                rows = list(loaders.csv_rows(iter(io.StringIO(text, newline="")), errors=errors))
+                self.assertEqual([r["sender"] for r in rows], [str(i) for i in range(1, 5001)])
+                self.assertEqual(rows[-1]["text"], "5000")
+                self.assertEqual(len(errors), 1)
+                self.assertRegex(errors[0], rf"line 31:.* {merged} additional row")
+        text = 'sender,text\na,"bad\nb,"real\nmessage"\nc,ok\n'
+        rows = loaders.load_rows(self.write("sms.csv", text))
+        self.assertEqual(rows[1:], [{"sender": "b", "text": "real\nmessage"}, {"sender": "c", "text": "ok"}])
+
+    def test_broken_call_name_keeps_the_following_call(self) -> None:
+        data = '이름,전화번호,날짜,종류\r\n"김"사장,01012345678,2024-05-01,수신\r\n박,01023456789,2024-05-02,발신\r\n'
+        records = list(collect_mobile_export(self.write("통화내역.csv", data.encode("cp949"))))
+        calls = [r.details for r in records if r.artifact_type == "mobile-call"]
+        self.assertEqual([r["phone_number"] for r in calls], ["01012345678", "01023456789"])
+        self.assertEqual(calls[0]["parser_confidence"], "low")
+        self.assertNotIn("csv_recovered_line", calls[1])
+        self.assertNotIn("csv_recovered_line", calls[0]["raw"])
+        source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+        self.assertEqual(source["coverage_status"], "partial")
+        self.assertIn("line 2", source["source_read_errors"][0])
 
     def test_a_csv_that_breaks_keeps_the_rows_before_it(self) -> None:
         path = self.write("sms.csv", "sender,text,date\na,hi,1700000000\nb," + "x" * 2_000 + ",1700000000\n")
@@ -511,6 +709,17 @@ class AdbBackupTests(_Temp):
                 self.assertEqual([(m.details["package"], m.details["sha256"]) for m in members],
                                  [("com.example.a", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")])
 
+    def test_tar_end_does_not_prove_that_the_compressed_backup_is_complete(self) -> None:
+        payload = tar_bytes([("apps/com.example.a/f/1", b"one"), ("shared/0/2", b"two")])
+        for padding in (0, 200_000):
+            with self.subTest(padding=padding):
+                data = ab(payload + bytes(padding), compressed=True)
+                summary, *members = adb_backup.collect_adb_backup(self.write("cut.ab", data[:-4]))
+                self.assertEqual((summary.details["status"], len(members)), ("partial", 2))
+                self.assertIn("zlib", summary.details["status_reason"])
+                whole = next(adb_backup.collect_adb_backup(self.write("whole.ab", data)))
+                self.assertEqual(whole.details["status"], "completed")
+
     def test_backup_without_its_end_marker_is_partial(self) -> None:
         """AOSP PerformAdbBackupTask.finalizeBackup writes two zero blocks ("Standard 'tar' EOF sequence") last. A
         stream that ends at a member border, inside a header or in damaged bytes lost everything behind it."""
@@ -518,6 +727,9 @@ class AdbBackupTests(_Temp):
         for name, data, status, count in (
             ("whole", payload, "completed", 2),
             ("one zero block", payload[: 2048 + 512], "completed", 2),
+            ("zero before later member", payload[:1024] + bytes(512) + payload[1024:], "partial", 1),
+            ("two zeros before later member", payload[:1024] + bytes(1024) + payload[1024:], "partial", 1),
+            ("long padding before later member", payload[:1024] + bytes(200 * 1024) + payload[1024:], "partial", 1),
             ("member border", payload[:1024], "partial", 1),
             ("inside a header", payload[: 1024 + 100], "partial", 1),
             ("damaged header", payload[:1024] + b"\xff" * 512 + payload[1536:], "partial", 1),

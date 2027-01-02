@@ -10,6 +10,7 @@ from rapidtriage.artifacts.mobile.collector import MobileExportProvider
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.plan import unfinished_tasks
 from rapidtriage.core.run.steps import _artifact_step
+from rapidtriage.core.schema_validation import load_schema, validate
 
 
 class PhoneExportTests(unittest.TestCase):
@@ -29,6 +30,40 @@ class PhoneExportTests(unittest.TestCase):
 
     def facts(self, kind: str, *names: str) -> list[tuple[object, ...]]:
         return [tuple(row.get(name, "") for name in names) for row in self.rows(kind)]
+
+    def test_standalone_tables_use_the_header_separator(self) -> None:
+        self.put("messages.tsv", "date\ttext\tsender\n2026-03-10\thi\t01000000000\n")
+        self.put("calls.csv", "number;date;duration;type\n01000000000;1773120000000;12;1\n")
+        self.put("SMS.tsv", "date|text|sender\n2026-03-10|test|01000000000\n")
+        self.assertEqual(self.facts("mobile-message", "message_text"), [("hi",)])
+        self.assertEqual(self.facts("mobile-call", "call_type"), [("수신",)])
+        self.assertIn("SMS.tsv", str(self.provider.not_read))
+
+    def test_phone_table_separator_comes_from_the_header(self) -> None:
+        self.put("x.ufd", "")
+        for ext, sep in (("tsv", "\t"), ("csv", ";")):
+            with self.subTest(ext=ext):
+                self.put(f"SMS.{ext}", "address|date|type|body\n01000000000|1773120000000|1|".replace("|", sep)
+                         + '"a,;\t""b""\nend"\n', "utf-16")
+                self.put(f"calls.{ext}", "number|date|duration|type\n01000000000|1773120000000|12|1\n".replace("|", sep))
+                self.assertEqual(self.facts("mobile-message", "message_text", "direction"), [('a,;\t"b"\nend', "incoming")])
+                self.assertEqual(self.facts("mobile-call", "call_type"), [("수신",)])
+            for path in self.root.glob(f"*.{ext}"):
+                path.unlink()
+
+    def test_unrecognized_separator_reaches_collection_results(self) -> None:
+        self.put("x.ufd", "")
+        self.put("SMS.csv", "address|date|body\n01000000000|2026-03-10|test\n")
+        self.assertRegex(str(self.rows("collection-error")), "delimiter|separator")
+
+    def test_an_empty_table_and_one_with_a_single_heading_are_read_in_full(self) -> None:
+        self.put("x.ufd", "")
+        for text, messages in (("", []), ("\ufeff\n\n", []), ("body\nhello\n", [("hello",)])):
+            with self.subTest(text):
+                self.put("SMS.csv", text)
+                records = list(self.provider.collect(self.root))
+                self.assertEqual([record.details for record in records if record.details.get("source_read_errors")], [])
+                self.assertEqual(self.facts("mobile-message", "message_text"), messages)
 
     def test_the_direction_of_an_android_message(self) -> None:
         self.put("x.ufd", "")
@@ -88,6 +123,22 @@ class PhoneExportTests(unittest.TestCase):
             [("김영희", "010-2345-6789; 02-345-6789", "yh@a.example", ""), ("박철수", "+82 10-9876-5432", "", "deleted")],
         )
         self.assertEqual(self.provider.not_read, [])
+
+    def test_standalone_messages_accept_numbers_in_sender_and_recipient_columns(self) -> None:
+        for key in ("sender", "from", "recipient", "to"):
+            with self.subTest(key=key):
+                self.put("messages.csv", f"date,text,{key}\n2026-03-10,hi,01000000001\n")
+                role = "sender" if key in ("sender", "from") else "recipient"
+                self.assertEqual(self.facts("mobile-message", role, "message_text"), [("01000000001", "hi")])
+        self.put("messages.csv", "date,text,sender\n2026-03-10,hi,a@example.test\n")
+        self.assertEqual(self.rows("mobile-message"), [])
+
+    def test_standalone_message_can_span_the_detection_sample(self) -> None:
+        body = "가" * 9_999 + "\n계속"
+        for encoding in ("utf-8", "utf-16", "cp949"):
+            with self.subTest(encoding):
+                self.put("문자.csv", f'날짜,본문,전화번호\n2026-03-10,"{body}",01000000001\n', encoding)
+                self.assertEqual(self.facts("mobile-message", "message_text", "counterpart"), [(body, "01000000001")])
 
     def test_korean_tables_without_the_file_of_a_tool(self) -> None:
         head = "번호,이름,전화번호,구분,"
@@ -231,9 +282,18 @@ class PhoneExportTests(unittest.TestCase):
             connection.execute("CREATE TABLE sms (body)")
         connection.close()
         output = self.root / "out"
-        run_triage_mode(self.root / "evidence", mode="fraud", output_dir=output)
-        plan = json.loads((output / "rapidtriage-run-plan.json").read_text(encoding="utf-8"))
-        self.assertEqual((plan["outcome"], [task["reason"] for task in unfinished_tasks(plan)]), ("partial", ["읽지 못한 자료가 있음"]))
+        self.put("evidence/폰/sms.csv", "date,address,type,body\n2024-05-01 10:00:00,01000000000,1,hi\n")
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                run_triage_mode(self.root / "evidence", mode="fraud", output_dir=output, resume=resume)
+                plan = json.loads((output / "rapidtriage-run-plan.json").read_text(encoding="utf-8"))
+                unfinished = unfinished_tasks(plan)
+                self.assertEqual((plan["outcome"], [task["reason"] for task in unfinished]), ("partial", ["읽지 못한 자료가 있음"]))
+                self.assertEqual([task["reused"] for task in unfinished], [resume])
+        phone = json.loads((output / "artifacts/rapidtriage-artifacts-mobile-export.json").read_text(encoding="utf-8"))
+        self.assertGreater(phone["summary"]["artifact_count"], 0)
+        # WHY: evidence: a bookmark on a row is refused when the output does not fit this schema.
+        validate(phone, load_schema("artifacts.schema.json"))
 
 
 if __name__ == "__main__":

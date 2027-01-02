@@ -399,33 +399,37 @@ class _PdfDocument:
     def encrypted(self) -> bool:
         return bool(re.search(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
 
-    def pages(self) -> list[_PdfObject]:
-        return [obj for obj in self.objects.values() if _PDF_PAGE_RE.search(obj.dictionary)]
+    def pages(self) -> tuple[list[_PdfObject], int]:
+        """Pages in tree order (7.7.3), then surviving unlisted pages, and the index where those begin.
 
-    def removed_pages(self) -> list[_PdfObject]:
-        """Pages the current page tree (7.7.3) does not list, such as pages deleted by an incremental update.
-
-        Empty when the tree cannot be followed to every one of its kids."""
+        A damaged tree still orders its readable pages but cannot establish which pages were removed."""
         roots = re.findall(rb"/Root\s+(\d+)\s+\d+\s+R", self.data)
         catalog = self.get(int(roots[-1])) if roots else None
-        pending = [_pdf_ref(_pdf_dict_value(catalog.dictionary, b"Pages")) if catalog is not None else None]
-        listed: set[int | None] = set()
-        kept: list[_PdfObject] = []
+        root = _pdf_ref(_pdf_dict_value(catalog.dictionary, b"Pages")) if catalog is not None else None
+        pending = [root] if root is not None else []
+        visited: set[int] = set()
+        pages: list[_PdfObject] = []
+        damaged = False
         while pending:
             number = pending.pop()
-            if number in listed:
-                continue
-            listed.add(number)
             node = self.get(number)
-            if node is None:
-                return []
-            if _PDF_PAGE_RE.search(node.dictionary):
-                kept.append(node)
+            if node is None or number in visited:
+                damaged = True
                 continue
-            kids = self.resolve_dict(_pdf_dict_value(node.dictionary, b"Kids"))
-            pending.extend(int(kid) for kid, _generation in _PDF_REF_RE.findall(kids))
-        current = {id(page) for page in kept}
-        return [page for page in self.pages() if id(page) not in current] if kept else []
+            visited.add(number)
+            if _PDF_PAGE_RE.search(node.dictionary):
+                pages.append(node)
+                continue
+            kids = self.resolve_dict(_pdf_dict_value(node.dictionary, b"Kids")).strip()
+            if not (kids.startswith(b"[") and kids.endswith(b"]")):
+                damaged = True
+                continue
+            pending.extend(int(kid) for kid, _generation in reversed(_PDF_REF_RE.findall(kids)))
+        listed = len(pages)
+        pages.extend(obj for number, obj in self.objects.items() if number not in visited and _PDF_PAGE_RE.search(obj.dictionary))
+        if damaged:
+            self.warnings.append("페이지 목록 손상: 일부 페이지의 순서와 삭제 여부를 확인할 수 없음")
+        return pages, listed if listed and not damaged else len(pages)
 
     def page_resources(self, page: _PdfObject) -> bytes:
         current: _PdfObject | None = page

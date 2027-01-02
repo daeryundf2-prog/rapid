@@ -16,7 +16,7 @@ from .constants import (
     PARSER_VERSION,
 )
 from .urls import detect_ai_service, extract_query_hint, normalize_host, safe_parse_url
-from .values import _resolved_browser_path, count_field
+from .values import _resolved_browser_path, browser_int, count_field
 
 
 def build_browser_history_download_citation_manifest(
@@ -61,7 +61,7 @@ def build_browser_history_download_citation_manifest(
             source_index=index,
             default_source_table=str(row.get("source_table") or "downloads"),
             timestamp=str(row.get("started_at") or ""),
-            url=str(row.get("source_url") or row.get("tab_url") or ""),
+            url=str(row.get("source_url") or ""),
             target_path=str(row.get("target_path") or ""),
         )
         for index, row in enumerate(download_rows[:MAX_BROWSER_TIMELINE_ROWS])
@@ -142,7 +142,8 @@ def build_browser_timeline_depth_manifest(
     citation_manifest: Mapping[str, object],
 ) -> dict[str, object]:
     timeline_type_counts = count_field(unified_timeline, "timeline_type")
-    transition_count = sum(1 for row in unified_timeline if row.get("transition"))
+    timestamp_count = int(timeline_integrity_profile["timestamped_count"])
+    transition_count = sum(1 for row in unified_timeline if browser_int(row.get("transition")) is not None)
     source_table_counts = count_field(unified_timeline, "source_table")
     manifest: dict[str, object] = {
         "manifest_version": "browser-timeline-depth-manifest-v1",
@@ -165,14 +166,14 @@ def build_browser_timeline_depth_manifest(
             "timeline_type_counts": timeline_type_counts,
             "source_table_counts": source_table_counts,
             "transition_metadata_count": transition_count,
-            "timestamp_source_count": sum(1 for row in unified_timeline if row.get("timestamp")),
+            "timestamp_source_count": timestamp_count,
             "bounded_to_max_rows": False,
             "unified_timeline_truncated": False,
         },
         "integrity": {
             "sorted_descending": bool(timeline_integrity_profile.get("sorted_descending")),
             "source_index_complete": bool(timeline_integrity_profile.get("source_index_complete")),
-            "timestamp_count": int(timeline_integrity_profile.get("timestamp_count") or 0),
+            "timestamp_count": timestamp_count,
             "missing_timestamp_count": int(timeline_integrity_profile.get("missing_timestamp_count") or 0),
             "integrity_profile_version": str(timeline_integrity_profile.get("profile_version") or ""),
         },
@@ -310,7 +311,7 @@ def build_unified_browser_timeline(
                 "transition": "" if row.get("transition") is None else row.get("transition"),
                 "transition_core": str(row.get("transition_core") or ""),
                 "visit_duration_micros": numbers["visit_duration_micros"],
-                "ai_service": ai_row.get("ai_service") or detect_ai_service(url, str(row.get("title") or "")),
+                "ai_service": ai_row.get("ai_service") or detect_ai_service(url),
                 "query_hint": row.get("query_hint") or extract_query_hint(url),
                 "source_path": resolve_path(history_path),
                 "source_sha256": str(source_hashes.get("sha256") or ""),
@@ -322,7 +323,7 @@ def build_unified_browser_timeline(
             }
         )
     for index, row in enumerate(download_rows):
-        source_url = str(row.get("source_url") or row.get("tab_url") or "")
+        source_url = str(row.get("source_url") or "")
         numbers, unread = carried_numbers(row, "total_bytes", "state")
         row_source_path = Path(str(row.get("source_path") or source_path))
         row_source_hashes = row.get("source_hashes") if isinstance(row.get("source_hashes"), Mapping) else source_hashes

@@ -51,7 +51,7 @@ def funnel_case_to_report(events: Sequence[Event]) -> dict[str, object]:
         first[key].setdefault(str(event["event"]), ts_of(event))
     started = {key: steps for key, steps in first.items() if "case_created" in steps}
     reached = {
-        step: sum(1 for steps in started.values() if step in steps and steps[step] <= steps["case_created"] + F1_WINDOW)
+        step: sum(1 for steps in started.values() if step in steps and steps[step] - steps["case_created"] <= F1_WINDOW)
         for step in F1_STEPS
     }
     return {
@@ -76,7 +76,7 @@ def funnel_case_to_report_taken(events: Sequence[Event]) -> dict[str, object]:
         first[key].setdefault(name, ts_of(event))
     started = {key: steps for key, steps in first.items() if "case_created" in steps}
     reached = {
-        step: sum(1 for steps in started.values() if step in steps and steps[step] <= steps["case_created"] + F1_WINDOW)
+        step: sum(1 for steps in started.values() if step in steps and steps[step] - steps["case_created"] <= F1_WINDOW)
         for step in F1B_STEPS
     }
     return {
@@ -99,7 +99,7 @@ def funnel_search_to_tag(events: Sequence[Event]) -> dict[str, object]:
     for search in searches:
         start = ts_of(search)
         times = tags.get((search.get("install_hid"), search.get("session_id")), [])
-        tagged += any(start <= moment <= start + F2_WINDOW for moment in times)
+        tagged += any(start <= moment and moment - start <= F2_WINDOW for moment in times)
     returned = by_name(events, "search_results_returned")
     return {
         "window_minutes": int(F2_WINDOW.total_seconds() // 60),

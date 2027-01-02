@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v8"
+PARSER_VERSION = "mobile-export-v14"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -9,7 +9,8 @@ FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 
 
-MOBILE_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
+CSV_SUFFIXES = frozenset({".csv", ".tsv"})
+MOBILE_EXPORT_SUFFIXES = {*CSV_SUFFIXES, ".json", ".jsonl", ".ndjson"}
 
 
 MAX_IOS_BACKUP_FILES = 50_000
@@ -410,25 +411,25 @@ VENDOR_ARTIFACT_MAPPER_KEYS = {
 MESSAGE_TEXT_KEYS = ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")
 
 
-MESSAGE_ID_KEYS = {"guid", "id", "messageid", "msgid", "rowid", "serverid"}
+MESSAGE_ID_KEYS = ("messageid", "msgid", "guid", "id", "serverid", "rowid")
 
 
-REACTION_KEYS = {"reaction", "reactions", "emoji", "like", "likes"}
+REACTION_KEYS = ("reaction", "reactions", "emoji", "like", "likes")
 
 
-MEDIA_REFERENCE_KEYS = {
-    "attachment",
-    "attachmentname",
+MEDIA_REFERENCE_KEYS = (
     "attachmentpath",
-    "attachmenturl",
-    "file",
-    "filename",
-    "media",
-    "mediafilename",
     "mediapath",
+    "attachmenturl",
     "mediaurl",
+    "file",
+    "attachment",
+    "media",
+    "attachmentname",
+    "mediafilename",
+    "filename",
     "thumbnail",
-}
+)
 
 
 CHAT_APP_PROFILES: tuple[dict[str, object], ...] = (

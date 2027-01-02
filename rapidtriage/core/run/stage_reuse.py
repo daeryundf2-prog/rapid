@@ -32,7 +32,7 @@ NON_REUSABLE_COLLECTION_STATUSES = frozenset(
 
 
 # WHY: evidence: a stage whose reading of the same evidence was corrected is made again on resume, and so is what reads it.
-STAGE_REVISIONS = {"docs": 2, "files": 2, "timeline": 2, "indicators": 2, "dated_rules": 2}
+STAGE_REVISIONS = {"docs": 2, "files": 2, "timeline": 3, "indicators": 2, "dated_rules": 2}
 
 
 def artifact_output_ref(artifact_path: Path) -> dict[str, str]:

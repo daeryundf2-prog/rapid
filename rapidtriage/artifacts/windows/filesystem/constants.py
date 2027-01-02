@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-PARSER_VERSION = "windows-filesystem-v13"
+PARSER_VERSION = "windows-filesystem-v14"
 PROVIDER_NAME = "windows-filesystem"
 NATIVE_SCAN_LIMIT = 16 * 1024 * 1024
 MFT_RECORD_SCAN_LIMIT = 5000

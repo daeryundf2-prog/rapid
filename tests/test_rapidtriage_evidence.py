@@ -17,6 +17,7 @@ from rapidtriage.core.e01 import (
     build_e01_partition_browser_contract,
 )
 from rapidtriage.core.evidence import discover_snapshot_candidates, identify_evidence
+from tests.ewf_writer import ewf_segments, ex01_file, write_e01
 
 
 class RapidTriageEvidenceAdapterTests(unittest.TestCase):
@@ -32,10 +33,24 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
             self.assertEqual(result["scan_strategy"], "scan-folder")
             self.assertFalse(result["external_validation_required"])
 
+    def test_a_decoder_cannot_make_a_truncated_segment_header_extractable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch("rapidtriage.core.e01_native.native_e01_available", return_value=True):
+            e01, ex01 = ewf_segments(bytes(512))[0], ex01_file(bytes(512))
+            for suffix, data in (("E01", e01[:3]), ("E01", e01[:8]), ("E01", e01[:88]), ("Ex01", ex01[:8]), ("Ex01", ex01[:95])):
+                with self.subTest(suffix=suffix, size=len(data)):
+                    path = Path(tmp) / f"case.{suffix}"
+                    path.write_bytes(data)
+                    result = identify_evidence(path).to_dict()
+                    self.assertFalse(result["supported"])
+                    self.assertFalse(result["can_extract"])
+                    self.assertFalse(result["ingest_workflow"]["direct_extract_ready"])
+                    self.assertFalse(result["e01_intake_profile"]["processing_decision"]["can_continue_to_dependency_preflight"])
+                    self.assertEqual(result["failure_guidance"]["category"], "corrupt-image")
+
     def test_identifies_e01_and_reports_external_tool_readiness(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             image_path = Path(tmp_dir) / "case.E01"
-            image_path.write_bytes(b"EVF\t\r\n\xff\x00")
+            write_e01(image_path, bytes(32768))
 
             result = identify_evidence(image_path).to_dict()
 
@@ -167,6 +182,21 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
                 e01_uplift["reportability_decision"]["failed_validation_matrix_ids"],
             )
 
+    def test_a_cut_e01_needs_the_native_reader_even_with_all_external_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source = Path(tmp_dir) / "case.E01"
+            source.write_bytes(b"EVF\t\r\n\xff\x00")
+            with patch("rapidtriage.core.evidence.ewf.missing_e01_tools", return_value=[]), patch(
+                "rapidtriage.core.e01_native.native_e01_available", return_value=False
+            ):
+                result = identify_evidence(source).to_dict()
+            self.assertFalse(result["supported"])
+            self.assertFalse(result["can_extract"])
+            self.assertFalse(result["segment_set_profile"]["contiguous"])
+            facts = result["e01_intake_profile"]["hash_feasibility"]
+            self.assertFalse(facts["full_hash_feasible_in_preflight"])
+            self.assertEqual(facts["preflight_hash_status"], "selected-segment-only")
+
     def test_e01_partition_browser_marks_recommendation_and_manual_override(self) -> None:
         browser = build_e01_partition_browser_contract(
             partition_selection={
@@ -209,7 +239,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
     def test_e01_identify_exposes_failure_guidance_when_tools_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             image_path = Path(tmp_dir) / "case.E01"
-            image_path.write_bytes(b"EVF")
+            write_e01(image_path, bytes(512))
 
             with patch("rapidtriage.core.evidence.ewf.missing_e01_tools", return_value=["ewfmount"]), patch(
                 "rapidtriage.core.e01_native.native_e01_available", return_value=False
@@ -241,7 +271,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
         for label, (fake_pyewf, support_level, can_extract) in cases.items():
             with self.subTest(label), tempfile.TemporaryDirectory() as tmp_dir:
                 image_path = Path(tmp_dir) / "case.E01"
-                image_path.write_bytes(b"EVF")
+                write_e01(image_path, bytes(512))
                 with patch("rapidtriage.core.evidence.ewf.missing_e01_tools", return_value=all_missing), patch.object(
                     e01_native.media, "pyewf", fake_pyewf
                 ), patch.object(e01_native.media, "NTFS", object), patch.object(e01_native.media, "_distribution_version", return_value="3.16"):

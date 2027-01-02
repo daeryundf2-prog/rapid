@@ -32,7 +32,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 __all__ = [
     "ARRAY_TYPES",
@@ -44,8 +44,10 @@ __all__ = [
     "StoredArray",
     "file_mentions",
     "iter_array_items",
+    "iter_jsonl_bytes",
     "iter_jsonl_items",
     "iter_jsonl_lines",
+    "iter_jsonl_rows",
     "open_json",
     "parse_jsonl_line",
     "read_member",
@@ -464,6 +466,51 @@ def iter_jsonl_items(
         yielded += 1
         if limit is not None and yielded >= limit:
             return
+
+
+def iter_jsonl_bytes(handle: BinaryIO) -> Iterator[bytes]:
+    """Keep byte offsets and undecodable rows intact across LF, CRLF and CR."""
+    pending = bytearray()
+    while block := handle.readline(8192):
+        if not pending and block.endswith(b"\n") and block.find(b"\r", 0, -2) == -1:
+            yield block
+            continue
+        # WHY: A CRLF pair can straddle a byte buffer boundary.
+        if pending.endswith(b"\r") and not block.startswith(b"\n"):
+            yield bytes(pending)
+            pending.clear()
+        lines = block.splitlines(keepends=True)
+        tail = lines.pop() if not block.endswith(b"\n") else b""
+        if pending and lines:
+            pending.extend(lines[0])
+            lines[0] = bytes(pending)
+            pending.clear()
+        yield from lines
+        pending.extend(tail)
+    if pending:
+        yield bytes(pending)
+
+
+def iter_jsonl_rows(
+    path: Path, *, limit: int | None = None, unreadable: Callable[[], None] | None = None,
+) -> Iterator[tuple[int, dict[str, object] | None]]:
+    """``(record_index, row)``: every ``{``-line takes one index (invalid JSON -> ``None``), like the API readers."""
+    index = 0
+    with open(path, "rb") as handle:
+        for line in iter_jsonl_bytes(handle):
+            stripped = line.strip()
+            if not stripped.startswith(b"{"):
+                if stripped and unreadable is not None:
+                    unreadable()
+                continue
+            if limit is not None and index >= limit:
+                return
+            try:
+                row = json.loads(stripped.decode("utf-8"))
+            except ValueError:
+                row = None
+            yield index, row if isinstance(row, dict) else None
+            index += 1
 
 
 def iter_jsonl_lines(path: Path, *, start: int = 0, first_line_number: int = 1) -> Iterator[tuple[int, str]]:

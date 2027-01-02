@@ -24,6 +24,15 @@ _MAIL_HEADER = re.compile(
     rb"(?:return-path|received|delivered-to|from|to|cc|subject|date|message-id|mime-version|content-type|reply-to|sender|status|x-[\w-]+):",
     re.IGNORECASE,
 )
+_DATED_ENVELOPE = re.compile(
+    rb"From \S+\s+(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?"
+    rb"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+"
+    rb"\d{1,2}:\d{2}(?::\d{2})?\s+(?:[A-Z]{1,5}\s+|[+-]\d{4}\s+)?\d{4}\b",
+    re.IGNORECASE,
+)
+_CONTENT_LENGTH = re.compile(rb"Content-Length:\s*(\d{1,15})\s*", re.IGNORECASE)
+_CLOCK = re.compile(rb"\b\d{1,2}:\d{2}(?::\d{2})?\b")
+_YEAR = re.compile(rb"\b\d{4}\b")
 
 
 def mbox_separator(line: bytes, following: bytes = b"") -> bool:
@@ -35,7 +44,10 @@ def mbox_separator(line: bytes, following: bytes = b"") -> bool:
     parts = line.split()
     if len(parts) == 2 or parts[1:2] == [b"-"] or b"@" in b"".join(parts[1:2]):
         return True
-    clock, year = re.search(rb"\b\d{1,2}:\d{2}(?::\d{2})?\b", line), re.search(rb"\b\d{4}\b", line)
+    clock, year = _CLOCK.search(line), _YEAR.search(line)
+    # WHY: A time range in the body can mimic an mbox envelope timestamp even before a "Subject:" line.
+    if clock and line[clock.end():].lstrip().lower().startswith(b"to "):
+        return False
     # WHY: an older envelope format has a two-digit year or no clock ("From joe Sat Jan  3 01:05:34 96"); the mail header after it decides.
     return bool(clock and year or (clock or year) and _MAIL_HEADER.match(following))
 
@@ -88,12 +100,17 @@ class MboxBoundaries:
         self.enclosed = 0
         """Lines inside the declared lengths that start a message with its own header."""
 
-    def separator(self, line: bytes, offset: int, following: bytes = b"", *, allowed: bool = True) -> bool:
+    def separator(self, line: bytes, offset: int, following: bytes = b"", *, require_dated_header: bool = False) -> bool:
+        if not self.in_headers and not line.startswith(b"From "):
+            return False
         if offset < self.body_end:
             if mbox_separator(line, following) and _MAIL_HEADER.match(following):
                 self.enclosed += 1
             return False
-        if allowed and mbox_separator(line, following):
+        if mbox_separator(line, following):
+            if require_dated_header and offset != self.body_end and not (_DATED_ENVELOPE.match(line) and _MAIL_HEADER.match(following)):
+                self.body_end = 0
+                return False
             self.in_headers = True
             self.length = None
             return True
@@ -104,9 +121,19 @@ class MboxBoundaries:
                     end = offset + len(line) + self.length
                     if self._valid_boundary(end):
                         self.body_end = end
-            elif match := re.fullmatch(rb"(?i)Content-Length:\s*(\d{1,15})\s*", line):
+            elif match := _CONTENT_LENGTH.fullmatch(line):
                 self.length = int(match[1])
         return False
+
+    def message_size(self, offset: int, size: int, previous: bytes, separator: bytes) -> int:
+        """Exclude the separator, retaining exactly the body bytes of a verified Content-Length."""
+        start = offset - size
+        if self.body_end > start:
+            return self.body_end - start
+        if not separator or not size:
+            return size
+        width = 2 if previous.endswith(b"\r\n") and separator.endswith(b"\r\n") else 1
+        return max(0, size - width)
 
     def _valid_boundary(self, end: int) -> bool:
         stream = self.stream
@@ -165,7 +192,7 @@ def enclosed_mail_fields(count: int) -> dict[str, object]:
 class MboxReader:
     """Split a stream once, retaining at most one bounded message at a time.
 
-    A separator consumes the preceding LF and any blank lines before the next header.
+    A separator consumes its preceding line break and any blank lines before the next header.
     Count skipped and excess messages without buffering them. Downloads can select a
     single ordinal and stop as soon as it is yielded.
     """
@@ -186,22 +213,28 @@ class MboxReader:
         kept = bytearray()
         size = start = offset = 0
         boundaries = MboxBoundaries(self._handle, ends=self._ends)
-        line_start = True
+        tail = b""
+        selected = self._selected()
         for line, following in lines_with_next(self._handle):
-            if line_start and boundaries.separator(line, offset, following):
+            if (not offset or tail.endswith(b"\n")) and boundaries.separator(line, offset, following):
                 if size:
-                    yield from self._finish(kept, start, size - 1, boundaries.enclosed)
+                    size = boundaries.message_size(offset, size, tail, line)
+                    yield from self._finish(kept, start, size, boundaries.enclosed)
+                    selected = self._selected()
                 kept.clear()
                 size = boundaries.enclosed = 0
             elif size or line.strip():
                 if not size:
                     start = offset
-                if self._selected() and len(kept) < self._max_bytes:
-                    kept.extend(line[: self._max_bytes - len(kept)])
                 size += len(line)
+                if selected and size <= self._max_bytes:
+                    kept.extend(line)
+                elif selected and len(kept) < self._max_bytes:
+                    kept.extend(line[: self._max_bytes - len(kept)])
             offset += len(line)
-            line_start = line.endswith(b"\n")
+            tail = line if len(line) > 1 else tail[-1:] + line
         if size:
+            size = boundaries.message_size(offset, size, tail, b"")
             yield from self._finish(kept, start, size, boundaries.enclosed)
 
     def _selected(self) -> bool:

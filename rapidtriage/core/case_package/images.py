@@ -20,18 +20,33 @@ def recorded_parts(summary: Mapping[str, object]) -> dict[str, Mapping[str, obje
     return {PureWindowsPath(str(row["path"])).name.casefold(): row for row in integrity_rows(summary) if row.get("path")}
 
 
-def image_notes(parts: Mapping[str, tuple[int, str]], recorded: Mapping[str, Mapping[str, object]]) -> list[str]:
-    """Where an image (size and SHA-256 by file name) differs from the one that was processed, as far as the run recorded it."""
-    notes, unread = [], []
+def _compare_parts(parts: Parts, recorded: Mapping[str, Mapping[str, object]]) -> tuple[dict[str, str], list[str]]:
+    """Differences from the run, and files whose digest the run did not record."""
+    missing = dict(recorded)
+    if len(parts) == len(recorded) == 1:
+        _, digest = next(iter(parts.values()))
+        row = next(iter(recorded.values()))
+        if digest and str(row.get("sha256") or "").lower() == digest:
+            return {}, []
+    changed, unread = {}, []
     for name, (size, digest) in parts.items():
-        then = recorded.get(name.casefold(), {})
+        then = missing.pop(name.casefold(), {})
         if then.get("sha256"):
             if str(then["sha256"]).lower() != digest:
-                notes.append(f"{name}: 처리할 때와 SHA-256이 다름")
-        elif then.get("size") is not None and str(then["size"]) != str(size):
-            notes.append(f"{name}: 처리할 때와 크기가 다름")
+                changed[name] = "처리할 때와 SHA-256이 다름"
+        elif str(then.get("size")).isdecimal() and str(then["size"]) != str(size):
+            changed[name] = "처리할 때와 크기가 다름"
         else:
             unread.append(name)
+    for key, row in missing.items():
+        name = PureWindowsPath(str(row.get("path") or key)).name
+        changed[name] = "처리 기록에는 있으나 사건 파일에 없음"
+    return changed, unread
+
+
+def image_notes(parts: Parts, recorded: Mapping[str, Mapping[str, object]]) -> list[str]:
+    changed, unread = _compare_parts(parts, recorded)
+    notes = [f"{name}: {reason}" for name, reason in changed.items()]
     if unread:
         more = f" 외 {len(unread) - 1}개" if len(unread) > 1 else ""
         notes.append(f"{unread[0]}{more}: 처리 기록에 SHA-256이 없어 처리한 파일과 같은지 확인하지 못함")
@@ -81,5 +96,5 @@ def stale_hash(item: Mapping[str, object], audit: object, parts: Parts, whole: s
             return "무엇과 견주어 일치했는지 기록에 없어 확인하지 못했습니다"
         if expected != computed:
             return "적힌 기대 해시와 계산한 해시가 서로 다릅니다"
-    changed = [name for name, (_size, digest) in parts.items() if (known := recorded.get(name.casefold(), {}).get("sha256")) and str(known).lower() != digest]
-    return f"함께 온 이미지의 파일이 처리할 때와 다릅니다: {', '.join(changed[:5])}" if changed else ""
+    changed, _ = _compare_parts(parts, recorded)
+    return f"함께 온 이미지의 파일이 처리할 때와 다릅니다: {', '.join(list(changed)[:5])}" if changed else ""

@@ -16,6 +16,7 @@ from rapidtriage.core.run.progress import RunProgress
 from rapidtriage.core.search_index.query import parse_query
 from rapidtriage.core.telemetry.derive import query_shape
 from rapidtriage.core.telemetry.export import TelemetryExportError, export_bundle
+from rapidtriage.core.telemetry.funnels import build_report
 from rapidtriage.core.telemetry.recorder import (
     ACTIVE_ENV,
     DIR_ENV,
@@ -72,6 +73,43 @@ class RecorderTests(TelemetryCase):
         self.assertFalse(telemetry.record("crash_reported", {"component": "api"}))
         self.assertEqual(self.lines(), [])
 
+    def test_invalid_settings_keep_recording_off_until_repaired(self) -> None:
+        self.dir.mkdir()
+        for raw in ('{"enabled":"false"}', '[]', '{}', '{"enabled":0}', '{"enabled":false,"enabled":true}'):
+            with self.subTest(raw=raw):
+                (self.dir / "settings.json").write_text(raw, encoding="utf-8")
+                self.assertFalse(telemetry.record("crash_reported", {"component": "api"}))
+        self.assertEqual(self.lines(), [])
+        telemetry.write_settings(enabled=True, directory=self.dir)
+        self.assertTrue(telemetry.record("crash_reported", {"component": "api"}))
+
+    def test_a_damaged_line_does_not_hide_other_events_or_break_metrics(self) -> None:
+        telemetry.record("run_started", {}, run_id="one")
+        path, = self.dir.glob("events-*.jsonl")
+        with path.open("ab") as log:
+            log.write(b'\xff\n{}\n{"ts":"bad","event":"run_started"}\n{"ts":"2025-01-01","event":"run_started"}\n')
+            log.write(b'{"ts":"2025-01-01T10:00Z","event":"run_started","run_hid":[]}\n')
+        telemetry.record("run_finished", {"status": "completed"}, run_id="one")
+        with self.assertLogs("rapidtriage.core.telemetry.recorder", level="WARNING") as warnings:
+            report = build_report(self.lines())
+        self.assertEqual(report["event_count"], 2)
+        self.assertEqual(report["metrics"]["ttr"]["n"], 1)
+        self.assertEqual(len(warnings.output), 5)
+        self.assertIn("line 2", warnings.output[0])
+
+    def test_bad_offsets_and_unusable_numbers_do_not_break_metrics(self) -> None:
+        telemetry.record("grid_loaded", {"latency_ms": 9})
+        row, = self.lines()
+        log, = self.dir.glob("events-*.jsonl")
+        for edit in ({"ts": "2025-01-01T12:00:00+09:67"}, {"ts": "2025-01-01/12:00:00+00:00"},
+                     {"props": {"latency_ms": 10**400}}, {"props": {"latency_ms": 1.0}}):
+            with self.subTest(edit=edit):
+                log.write_text(json.dumps(row | edit) + "\n" + json.dumps(row), encoding="utf-8")
+                with self.assertLogs("rapidtriage.core.telemetry.recorder", level="WARNING"):
+                    self.assertEqual(build_report(self.lines())["event_count"], 1)
+                with self.assertRaises(TelemetryExportError):
+                    export_bundle(self.dir.parent / "bundle", source_dir=self.dir)
+
     def test_linked_run_events_carry_the_case(self) -> None:
         telemetry.link_run_case("run-linked", "case-9")
         telemetry.record("run_started", {"actor": "web"}, run_id="run-linked")
@@ -105,6 +143,42 @@ class PrivacyGuardTests(TelemetryCase):
             handle.write(json.dumps({"ts": "2000-01-01T00:00:00+00:00", "event": "x", "props": {"path": PATH_VALUE}}) + "\n")
         with self.assertRaises(TelemetryExportError):
             export_bundle(self.dir.parent / "bundle", source_dir=self.dir)
+
+    def test_export_checks_the_entire_record_before_writing(self) -> None:
+        telemetry.record("review_tag_applied", {"action": "tag"}, tag="test")
+        row, = self.lines()
+        log, = self.dir.glob("events-*.jsonl")
+        bundle = self.dir.parent / "bundle"
+        for edit in ({"path": PATH_VALUE}, {"session_id": PATH_VALUE}, {"props": {"unknown": "free text"}},
+                     {"props": {"tag_hid": "raw"}}, {"props": {"action": "unlisted"}}, {"props": {"nested": {"path": PATH_VALUE}}}):
+            with self.subTest(edit=edit):
+                log.write_text(json.dumps(row) + "\n" + json.dumps(row | edit), encoding="utf-8")
+                with self.assertRaises(TelemetryExportError):
+                    export_bundle(bundle, source_dir=self.dir)
+                self.assertFalse(bundle.exists())
+        log.write_text(json.dumps(row), encoding="utf-8")
+        self.assertEqual(export_bundle(bundle, source_dir=self.dir)["event_count"], 1)
+
+    def test_legacy_v1_latencies_are_exported_as_buckets_only(self) -> None:
+        for name in ("search_results_returned", "timeline_entered"):
+            telemetry.record(name, {})
+        rows = self.lines()
+        log, = self.dir.glob("events-*.jsonl")
+        for row in rows:
+            row["props"] = {"latency_ms": 501}
+        original = b"".join(json.dumps(row).encode() + b"\r\n" for row in rows)
+        log.write_bytes(original)
+        bundle = self.dir.parent / "bundle"
+        self.assertEqual(export_bundle(bundle, source_dir=self.dir)["event_count"], 2)
+        self.assertEqual(log.read_bytes(), original)
+        exported = [json.loads(line) for line in (bundle / "events.jsonl").read_bytes().splitlines()]
+        self.assertEqual([event["props"] for event in exported], [{"latency_bucket": "0.5-2s"}] * 2)
+        self.assertEqual(build_report(self.lines())["metrics"]["first_result"]["timeline"]["n"], 1)
+        for bad in ({"latency_ms": "501"}, {"latency_ms": True}, {"latency_ms": -1}, {"latency_ms": 1, "latency_bucket": "60s+"}):
+            with self.subTest(props=bad):
+                log.write_text(json.dumps(rows[0] | {"props": bad}), encoding="utf-8")
+                with self.assertRaises(TelemetryExportError):
+                    export_bundle(self.dir.parent / "other", source_dir=self.dir)
 
     def test_export_bundle_has_events_and_manifest_without_salt(self) -> None:
         telemetry.record("crash_reported", {"component": "api"})

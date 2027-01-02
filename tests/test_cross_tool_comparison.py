@@ -14,7 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.core.cross_tool import datasets, event_logs
+from rapidtriage.artifacts.windows.eventlog.normalize import details_from_mapping
+from rapidtriage.core.cross_tool import datasets, event_logs, report
 from rapidtriage.core.cross_tool.comparison import compare_datasets
 from rapidtriage.core.cross_tool.ese import infer_ese_family
 from rapidtriage.core.cross_tool.event_logs import evtx_timestamp_identity
@@ -37,6 +38,7 @@ from rapidtriage.core.cross_tool.windows_activity import (
     infer_system_artifact_family,
     infer_user_activity_family,
 )
+from rapidtriage.core.timeline import extract_artifact_events
 
 ALICE = "S-1-5-21-1111-2222-3333-1001"
 
@@ -154,6 +156,38 @@ class WindowsArtifactComparisonTests(DatasetCase):
         self.assertIn(("admin_status", "true", "false"),
                       self.mismatches(self.compare([rapid], [{**reference, "IsAdmin": "No"}]), "os_account_field_comparison"))
 
+    def test_event_times_compare_at_the_recorded_filetime_precision(self) -> None:
+        stamp = "2024-05-01T10:00:00.123456"
+        reference = {"EventRecordID": 17, "TimeCreated": "2024-05-01 10:00:00.1234561"}
+        for fields in (
+            {"timestamp": stamp + "1Z"},
+            {"timestamp": "20240501T190000.1234561+0900"},
+            {"timestamp": "2024-05-01t19:00:00.1234561+09"},
+            {"timestamp": stamp + "1+00:00"},
+            {"timestamp": stamp + "+00:00", "timestamp_100ns": stamp + "1Z"},
+        ):
+            rapid = {"details": {"record_id": 17, **fields}}
+            with self.subTest(fields=fields):
+                self.assertEqual(self.compare([rapid], [reference])["status"], "pass")
+                changed = self.compare([rapid], [{**reference, "TimeCreated": stamp + "7+00:00"}])
+                self.assertEqual(changed["status"], "failed")
+                self.assertEqual(self.mismatches(changed, "record_field_comparison"),
+                                 {("event_created_at", "20240501T100000.1234561", "20240501T100000.1234567")})
+
+    def test_exported_event_keeps_its_assumed_utc_fraction(self) -> None:
+        reference = {"EventRecordID": 17, "TimeCreated": "2024-05-01 10:00:00.1234561"}
+        details = details_from_mapping(reference, parser="csv", source_format="csv", source_path=self.root / "a.csv",
+                                       source_index=1, source_hashes={})
+        row = {"artifact_type": "eventlog-event", "details": details}
+        event, = extract_artifact_events({"artifacts": [row]}, self.root / "events.json")
+        self.assertEqual(event["timestamp"], "2024-05-01T10:00:00.1234561+00:00")
+        self.assertEqual(event["details"]["timestamp_utc_basis"], "iso-no-offset-assumed-utc")
+        fields = ("record_id", "event_created_at", "timestamp_100ns", "timestamp_utc_basis")
+        rapid = {"details": {key: details[key] for key in fields}}
+        self.assertEqual(self.compare([rapid], [reference])["status"], "pass")
+        changed = dict(reference, TimeCreated="2024-05-01 10:00:00.1234567")
+        self.assertEqual(self.compare([rapid], [changed])["status"], "failed")
+
     def test_event_record(self) -> None:
         rapid = {"artifact_type": "eventlog-event", "details": {
             "channel": "Security", "record_id": 77, "event_id": 4624, "provider_name": "Microsoft-Windows-Security-Auditing",
@@ -247,6 +281,20 @@ class RecordJoinTests(DatasetCase):
 
 
 class RowReadingTests(DatasetCase):
+    def test_overlap_threshold_uses_all_keys_before_sampling_or_rounding(self) -> None:
+        rapid, reference = self.root / "rapid.csv", self.root / "reference.csv"
+        rapid.write_bytes(b"path\na\nb\nc\n")
+        reference.write_bytes(b"path\na\nb\nd\n")
+        with mock.patch.object(report, "MAX_REPORTED_KEYS", 2):
+            result = report.build_cross_tool_validation_report(
+                rapid_output=rapid, reference_outputs={"export": reference}, min_overlap=0.6667
+            )
+        compared = result["comparisons"][0]
+        self.assertEqual(compared["status"], "failed")
+        self.assertEqual((compared["overlap_count"], compared["reference_key_count"]), (2, 3))
+        self.assertEqual(compared["missing_in_rapid_sample"], ["d"])
+        self.assertEqual(result["rapid_output"]["keys"], ["a", "b"])
+
     def test_same_rows_from_every_format(self) -> None:
         rows = [{"path": "C:/\ud55c\uae00.txt", "record_id": "1"}, {"path": "C:/b,\"q\".txt", "record_id": "2"}]
         lines = "".join(json.dumps(row, ensure_ascii=False) + "\n\n" for row in rows)
@@ -315,6 +363,35 @@ class RowReadingTests(DatasetCase):
                 self.load(name, text)
         with self.assertRaises(CrossToolValidationError):
             datasets.load_tool_dataset("missing", self.root / "missing.csv")
+
+    def test_columns_cannot_hide_a_conflicting_value_after_normalization(self) -> None:
+        for name, text in (
+            ("a.csv", "EventRecordID,EventID,eventid\n1,42,33\n"),
+            ("a.json", '[{"details":{"record_id":1,"event_id":33},"details.event_id":42}]'),
+            ("a.jsonl", '{"details.event_id":33,"details":{"record_id":1,"event_id":42}}'),
+            ("b.jsonl", '{"EventRecordID":1,"EventID":42,"eventid":33}'),
+        ):
+            with self.subTest(name=name), self.assertRaises(CrossToolValidationError):
+                self.load(name, text)
+
+    def test_damaged_or_ambiguous_records_are_not_silently_discarded(self) -> None:
+        for suffix, data in (
+            ("csv", b'path\n"a.txt'),
+            ("csv", b"path,size\na.txt\n"),
+            ("csv", b"path\na.txt,extra\n"),
+            ("csv", b"path,path\na.txt,b.txt\n"),
+            ("csv", b"path\n\xff.txt\n"),
+            ("json", b'[{"path":"a.txt"}, null]'),
+            ("jsonl", b'{"path":"a.txt"}\n42'),
+            ("json", b'[{"path":"a.txt","path":"b.txt"}]'),
+            ("jsonl", b'{"path":"a.txt","path":"b.txt"}'),
+            ("json", b'[{"path":"\xff.txt"}]'),
+            ("jsonl", b'{"path":"\xff.txt"}'),
+        ):
+            path = self.root / f"invalid.{suffix}"
+            path.write_bytes(data)
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                datasets.load_tool_dataset("reference", path)
 
     def test_rows_without_identity_and_repeated_rows_block_the_comparison(self) -> None:
         rapid = self.load("rapid.json", json.dumps([{"path": "/a"}, {"path": "/a"}]))

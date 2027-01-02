@@ -15,6 +15,7 @@ from unittest.mock import patch
 from rapidtriage.core import e01_native
 from rapidtriage.core.e01_native import extraction
 from rapidtriage.core.e01_native.partitions import select_native_partition
+from tests.disc_volume_gen import UdfDisc
 from tests.ntfs_volume_gen import VolumeBuilder
 
 BASIC_DATA = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
@@ -138,6 +139,42 @@ class GptTests(unittest.TestCase):
         ("c12a7328-f81f-11d2-ba4b-00a0c93ec93b", 64, 255, "EFI"), (BASIC_DATA, 256, 3999, "Basic data partition"),
     ]
     ROWS: ClassVar[list[tuple[object, ...]]] = [(0, 64, 192, "EFI system partition"), (1, 256, 3744, "Basic data partition")]
+
+    def test_a_raw_disk_keeps_its_partitions_when_the_first_or_second_sector_is_lost(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            image = Path(temp) / "disk.dd"
+            for sector in (512, 4096):
+                data = gpt_disk(self.PARTS, sector=sector)
+                for lost in (0, 1):
+                    with self.subTest(sector=sector, lost=lost):
+                        image.write_bytes(data[:lost * sector] + bytes(sector) + data[(lost + 1) * sector:])
+                        with e01_native.open_image_media(image) as (handle, _kind):
+                            table, size = e01_native.native_partition_table(handle)
+                        self.assertEqual(size, sector)
+                        self.assertEqual([row["byte_offset"] for row in table], [64 * sector, 256 * sector])
+
+    def test_unreadable_primary_sector_keeps_a_disc_and_a_verified_backup_readable(self) -> None:
+        class Unreadable(Media):
+            def read(self, size: int = -1) -> bytes:
+                if self.tell() == 512:
+                    raise OSError("unreadable sector")
+                return super().read(size)
+
+        disc = UdfDisc("Disc")
+        disc.session({"memo.txt": b"test"})
+        table, _ = e01_native.native_partition_table(Unreadable(disc.image()))
+        self.assertEqual(table[0]["description"], "UDF volume image")
+        disk = gpt_disk(self.PARTS)
+        self.assertEqual(rows(Unreadable(disk)), self.ROWS)
+        with self.assertRaisesRegex(OSError, "unreadable sector"):
+            e01_native.native_partition_table(Unreadable(disk[:-512]))
+
+    def test_empty_checksums_on_a_torn_header_do_not_hide_the_backup(self) -> None:
+        data = bytearray(gpt_disk(self.PARTS))
+        data[512 + 12:512 + 20] = bytes(8)
+        struct.pack_into("<Q", data, 512 + 72, len(data) // 512)
+        data[512 + 88:512 + 92] = bytes(4)
+        self.assertEqual(rows(Media(data)), self.ROWS)
 
     def test_backup_header_serves_a_damaged_primary(self) -> None:
         """UEFI 5.3.2: a primary header with a wrong signature or checksum is replaced by the backup in the last sector."""

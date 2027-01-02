@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 
 from ...core.report_grade import as_mapping
 from .._shared import optional_text
 from .helpers import stable_mobile_sha256
+
+VALIDATION_OUTPUT_ROOT = Path("<absolute-work-directory-outside-evidence>")
+VALIDATION_OUTPUT_STEP = "Replace the work-directory placeholder in all commands with an absolute directory outside the evidence."
 
 
 def seal_manifest(manifest: dict[str, object], key: str = "manifest_sha256") -> dict[str, object]:

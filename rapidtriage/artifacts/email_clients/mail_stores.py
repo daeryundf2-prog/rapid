@@ -200,33 +200,47 @@ def _account_row(account_key: str, server_key: str, server: Mapping[str, object]
 
 def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_MESSAGE_BYTES,
                        digest: hashlib._Hash | None = None) -> Iterator[MboxMessage]:
-    """Messages of an mbox, streaming; a separator after a blank line starts one. ``offset`` is that of its separator."""
+    """Messages of an mbox, with offsets at the start of their envelope lines."""
     offset = size = 0
     start = -1
     buffer = bytearray()
     previous_blank = line_start = True
+    tail = b""
     with path.open("rb") as handle:
         boundaries = MboxBoundaries(handle, read_limit=read_limit)
         for line, following in lines_with_next(handle):
-            separator = line_start and boundaries.separator(line, offset, following, allowed=previous_blank)
+            # WHY: The Thunderbird mbox format can omit the blank line before an envelope, leaving "From " ambiguous.
+            separator = line_start and boundaries.separator(line, offset, following, require_dated_header=not previous_blank)
+            if separator and start >= 0:
+                size = boundaries.message_size(offset, size, tail, line)
+                del buffer[size:]
+                yield MboxMessage(bytes(buffer), start, size, boundaries.enclosed)
+                start = -1
             if offset >= read_limit:
-                # WHY: evidence: this unread line belongs to the open message unless it is the ``From `` line of the next one (mbox, RFC 4155).
-                if start >= 0 and not separator:
+                if start >= 0:
                     size += len(line)
                 break
+            remaining = read_limit - offset
+            available = line if len(line) <= remaining else line[:remaining]
             if digest is not None:
-                digest.update(line)
+                digest.update(available)
             if separator:
-                if start >= 0:
-                    yield MboxMessage(bytes(buffer), start, size, boundaries.enclosed)
+                if len(line) > remaining:
+                    break
                 start, buffer, size, boundaries.enclosed = offset, bytearray(), 0, 0
             elif start >= 0:
                 size += len(line)
-                if len(buffer) + len(line) <= message_limit:
-                    buffer += line
+                if size <= message_limit:
+                    buffer.extend(available)
+                elif len(buffer) < message_limit:
+                    buffer.extend(available[: message_limit - len(buffer)])
             previous_blank = line_start and line in (b"\n", b"\r\n")
+            tail = line if len(line) > 1 else tail[-1:] + line
             line_start = line.endswith(b"\n")
             offset += len(line)
+        else:
+            size = boundaries.message_size(offset, size, tail, b"")
+            del buffer[size:]
     if start >= 0:
         yield MboxMessage(bytes(buffer), start, size, boundaries.enclosed)
 

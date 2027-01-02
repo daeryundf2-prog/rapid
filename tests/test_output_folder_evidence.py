@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import sqlite3
 import tempfile
@@ -16,6 +18,7 @@ from fastapi.testclient import TestClient
 from rapidtriage.api.app import create_app
 from rapidtriage.api.app.case_access import _snapshot_binds_run
 from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.input_root import derive_child_input_root, resolve_input_root
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run import RunModeError, run_triage_mode
 from rapidtriage.core.run.output_check import check_run_output
@@ -40,6 +43,87 @@ class OutputFolderCase(unittest.TestCase):
 
 
 class SecondEvidenceTests(OutputFolderCase):
+    def test_missing_serial_allows_a_large_legacy_file_but_checks_recorded_edges(self) -> None:
+        from rapidtriage.core.run.incremental_indexing import (
+            build_run_input_fingerprint,
+        )
+
+        path = self.first / "large.bin"
+        with path.open("wb") as stream:
+            stream.truncate(16 * 1024**2 + 1)
+        stamp = path.stat().st_mtime_ns
+        self.output.mkdir()
+        record = self.output / "rapidtriage-run-fingerprint.json"
+        listing = build_run_input_fingerprint(self.first, evidence_identity={"source_path": str(self.first)})
+        listing.pop("volume_serial", None)
+        large = next(row for row in listing["files"] if row["relative_path"] == path.name)
+        self.assertIsNone(large["sha256"])
+        edges = large.pop("edges_sha256")
+        with mock.patch("rapidtriage.core.run.output_claim.volume_serial", return_value="BBBB0002"):
+            record.write_text(json.dumps(listing), encoding="utf-8")
+            self.assertTrue(check_run_output(self.first, self.output, measure_space=False).writable)
+            os.utime(path, ns=(stamp, stamp + 5_000_000_000))
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+            os.utime(path, ns=(stamp, stamp))
+            large["edges_sha256"] = edges
+            record.write_text(json.dumps(listing), encoding="utf-8")
+            self.assertTrue(check_run_output(self.first, self.output).writable)
+            for offset in (0, path.stat().st_size - 1):
+                with path.open("r+b") as stream:
+                    stream.seek(offset)
+                    stream.write(b"x")
+                os.utime(path, ns=(stamp, stamp))
+                self.assertEqual(check_run_output(self.first, self.output).level, "block")
+                with path.open("r+b") as stream:
+                    stream.seek(offset)
+                    stream.write(b"\0")
+                os.utime(path, ns=(stamp, stamp))
+            listing["volume_serial"] = "AAAA0001"
+            record.write_text(json.dumps(listing), encoding="utf-8")
+            self.assertFalse(check_run_output(self.first, self.output, measure_space=False).writable)
+
+    def test_a_derived_input_can_resume_only_with_the_same_child_folder(self) -> None:
+        parent = resolve_input_root(self.first)
+        child = derive_child_input_root(parent, self.first / "one")
+        other = derive_child_input_root(parent, self.first / "two")
+        for folder in (child.root_path, other.root_path):
+            folder.mkdir()
+            (folder / "file.txt").write_bytes(b"content")
+        run = partial(run_triage_mode, mode="fraud", output_dir=self.output, case_db=False)
+        run(child)
+        run(child, resume=True)
+        with self.assertRaisesRegex(RunModeError, "원본 폴더"):
+            run(other, resume=True)
+
+    def test_one_missing_volume_number_does_not_bypass_content_comparison(self) -> None:
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        record = self.output / "rapidtriage-run-fingerprint.json"
+        listing = json.loads(record.read_bytes())
+        listing.pop("volume_serial", None)
+        record.write_text(json.dumps(listing), encoding="utf-8")
+        source = self.first / "A.txt"
+        stamp = source.stat().st_mtime_ns
+        with mock.patch("rapidtriage.core.run.output_claim.volume_serial", return_value="BBBB0002"):
+            self.assertEqual(check_run_output(self.first, self.output).level, "ok")
+            source.write_bytes(source.read_bytes()[::-1])
+            os.utime(source, ns=(stamp, stamp))
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+
+    def test_damaged_records_do_not_allow_a_run_to_mix_results(self) -> None:
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        summary = self.output / "rapidtriage-run-summary.json"
+        fingerprint = self.output / "rapidtriage-run-fingerprint.json"
+        listing = json.loads(fingerprint.read_bytes())
+        listing["files"] = [{}]
+        for damaged in (json.dumps(listing), "{"):
+            fingerprint.write_text(damaged, encoding="utf-8")
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+        summary.write_bytes(b"{")
+        with self.assertRaises(RunModeError):
+            run_triage_mode(self.second, mode="fraud", output_dir=self.output, resume=True, case_db=False)
+        self.assertEqual(summary.read_bytes(), b"{")
+        self.assertEqual(fingerprint.read_bytes(), b"{")
+
     def test_a_second_evidence_source_is_refused_and_the_first_results_stay(self) -> None:
         run_triage_mode(self.first, mode="fraud", output_dir=self.output)
         before = {path: path.read_bytes() for path in self.output.rglob("*") if path.is_file()}
@@ -91,6 +175,23 @@ class SecondEvidenceTests(OutputFolderCase):
             with mounted, mock.patch(serial, return_value=now), self.assertRaisesRegex(RunModeError, "같은 경로"):
                 run(resume=True)
 
+    def test_a_different_volume_with_matching_names_sizes_and_times_is_checked_by_hash(self) -> None:
+        with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
+            run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        (path,) = self.first.iterdir()
+        stamp = path.stat().st_mtime_ns
+        with mock.patch("rapidtriage.core.run.output_claim.volume_serial", return_value="BBBB0002"):
+            self.assertEqual(check_run_output(self.first, self.output).level, "ok")
+            path.write_bytes("견적서".encode())
+            os.utime(path, ns=(stamp, stamp))
+            with mock.patch("rapidtriage.core.run.output_claim._HASHED_BYTES_MAX", 1), self.assertLogs(
+                "rapidtriage.core.run.output_claim", "WARNING"
+            ):
+                self.assertEqual(check_run_output(self.first, self.output).level, "warn")
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+            with self.assertRaisesRegex(RunModeError, "같은 경로"):
+                run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False, resume=True)
+
     def test_a_copy_of_the_same_evidence_on_a_disk_with_other_file_times_is_accepted(self) -> None:
         serial = "rapidtriage.core.run.output_claim.volume_serial"
         with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
@@ -104,6 +205,27 @@ class SecondEvidenceTests(OutputFolderCase):
             path.write_bytes(path.read_bytes()[::-1])
             os.utime(path, ns=(written + shift, written + shift))
             self.assertEqual(check_run_output(self.first, self.output).level, "block")
+
+    def test_an_unverified_volume_change_cannot_overwrite_results(self) -> None:
+        run = partial(run_triage_mode, self.first, mode="fraud", output_dir=self.output, case_db=False)
+        with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
+            run()
+        fingerprint = self.output / "rapidtriage-run-fingerprint.json"
+        summary = self.output / "rapidtriage-run-summary.json"
+        before = summary.read_bytes()
+        with mock.patch("rapidtriage.core.run.output_claim.volume_serial", return_value="BBBB0002"):
+            with mock.patch("rapidtriage.core.run.output_claim._HASHED_BYTES_MAX", 1):
+                preview = check_run_output(self.first, self.output)
+                self.assertFalse(preview.writable)
+                self.assertNotIn("저장합니다", preview.message)
+                with self.assertRaisesRegex(RunModeError, "비교하지 못했습니다"):
+                    run(resume=True)
+            record = json.loads(fingerprint.read_bytes())
+            record["summary"]["truncated"] = True
+            fingerprint.write_text(json.dumps(record), encoding="utf-8")
+            with self.assertRaisesRegex(RunModeError, "일부"):
+                run()
+        self.assertEqual(summary.read_bytes(), before)
 
     def test_files_with_another_time_are_compared_by_content(self) -> None:
         serial = "rapidtriage.core.run.output_claim.volume_serial"
@@ -147,6 +269,35 @@ class SecondEvidenceTests(OutputFolderCase):
 
 
 class OneRunAtATimeTests(OutputFolderCase):
+    def test_a_share_without_locks_names_the_missing_support(self) -> None:
+        from rapidtriage.cli.instance import ServerAlreadyRunning, _lock_run_list
+        from rapidtriage.core.run.output_claim import OutputFolderBusy
+
+        problem = OSError(errno.ENOTSUP, "unsupported")
+        with mock.patch("rapidtriage.core.run.output_claim.try_lock_file", side_effect=problem):
+            with self.assertRaisesRegex(OutputFolderBusy, "잠금 미지원"), claimed_output_dir(self.output):
+                self.fail("shared folder was opened without a lock")
+        with mock.patch("rapidtriage.cli.instance.try_lock_file", side_effect=problem):
+            with self.assertRaisesRegex(ServerAlreadyRunning, "잠금 미지원"):
+                _lock_run_list(self.output / "web.lock")
+
+    def test_a_sharing_error_cannot_let_a_second_run_write_into_the_folder(self) -> None:
+        busy = PermissionError(13, "공유 위반")
+        busy.winerror = 32
+        with claimed_output_dir(self.output), mock.patch("rapidtriage.core.run.output_claim.try_lock_file", side_effect=busy):
+            with self.assertRaisesRegex(RunModeError, "출력 폴더를 잠글 수 없어"):
+                run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_a_failed_identity_check_releases_the_lock_for_a_retry(self) -> None:
+        from rapidtriage.core.run.output_claim import OutputFolderBusy
+
+        with mock.patch.object(os.path, "samestat", side_effect=PermissionError(13, "공유 위반")):
+            with self.assertRaises(OutputFolderBusy), claimed_output_dir(self.output):
+                self.fail("unverified lock")
+        with claimed_output_dir(self.output):
+            self.assertTrue((self.output / RUN_LOCK_NAME).is_file())
+
     def test_a_folder_another_run_writes_into_is_refused(self) -> None:
         self.output.mkdir()
         with claimed_output_dir(self.output), self.assertRaisesRegex(RunModeError, "다른 처리 작업"):
