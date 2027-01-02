@@ -130,7 +130,8 @@
         "reason": { "type": "string" },
         "files": { "type": "string" },
         "outputs_id": { "type": "string" },
-        "content": { "type": "string" }
+        "content": { "type": "string" },
+        "files_method": { "type": "string" }
       }
     },
     "case_db": {

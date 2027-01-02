@@ -66,8 +66,6 @@ def run_timeline(
         inputs.append(Path(rule_set.path))
     for index, target in enumerate(output_paths):
         protected = [*inputs, *output_paths[:index]]
-        if target.exists() and (root is not None or not (normalized_files and normalized_docs and normalized_artifacts)):
-            protected.append(input_root.root_path)
         if output_conflicts(target, protected):
             raise TimelineError(f"timeline output overlaps an input or another output, or has other hard links: {target}")
 
