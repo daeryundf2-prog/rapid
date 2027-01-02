@@ -1,0 +1,68 @@
+import os
+from pathlib import Path
+
+import pytest
+
+from rapidtriage.core import audit
+from rapidtriage.core.run_validation import (
+    RUN_SUMMARY_NAME,
+    RunValidationAttachmentError,
+    attach_validation_diff_outputs,
+)
+
+
+@pytest.fixture
+def run(tmp_path: Path) -> Path:
+    folder = tmp_path / "run"
+    folder.mkdir()
+    (folder / RUN_SUMMARY_NAME).write_text('{"outputs": {}}', encoding="utf-8")
+    return folder
+
+
+def test_attachment_preserves_the_source_time_and_permissions(run: Path, tmp_path: Path) -> None:
+    source = tmp_path / "original.json"
+    source.write_bytes(b"{}")
+    os.utime(source, (1700000000, 1700000000))
+    source.chmod(0o400)
+    result = attach_validation_diff_outputs(run, {"usn": source})
+    saved = Path(result["attached_outputs"][0]["attached_path"])
+    assert saved.stat().st_mtime_ns == source.stat().st_mtime_ns
+    assert saved.stat().st_mode == source.stat().st_mode
+
+
+@pytest.mark.parametrize("failure", ["invalid-json", "audit-write"])
+def test_failed_batch_keeps_the_previous_run(run: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    first.write_text('{"status":"pass"}', encoding="utf-8")
+    result = attach_validation_diff_outputs(run, {"evtx": first})
+
+    def contents() -> dict[Path, bytes]:
+        return {path: path.read_bytes() for path in run.rglob("*") if path.is_file()}
+
+    before = contents()
+    first.write_text('{"status":"failed"}', encoding="utf-8")
+    second.write_text("{" if failure == "invalid-json" else "{}", encoding="utf-8")
+    replace = audit.replace_path
+
+    def publish(source: Path, target: Path) -> None:
+        if str(target) == result["audit_path"]:
+            raise PermissionError("busy")
+        replace(source, target)
+
+    if failure == "audit-write":
+        monkeypatch.setattr(audit, "replace_path", publish)
+    with pytest.raises(PermissionError if failure == "audit-write" else RunValidationAttachmentError):
+        attach_validation_diff_outputs(run, {"evtx": first, "usn": second}, overwrite=True)
+    assert contents() == before
+
+
+def test_replacing_an_attachment_preserves_other_links(run: Path, tmp_path: Path) -> None:
+    original, updated = tmp_path / "original.json", tmp_path / "updated.json"
+    original.write_bytes(b"{}")
+    updated.write_bytes(b'{"status":"failed"}')
+    folder = run / "validation-diffs"
+    folder.mkdir()
+    (folder / "evtx.json").hardlink_to(original)
+    attach_validation_diff_outputs(run, {"evtx": updated}, overwrite=True)
+    assert original.read_bytes() == b"{}"
+    assert (folder / "evtx.json").read_bytes() == updated.read_bytes()

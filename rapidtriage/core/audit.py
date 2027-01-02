@@ -299,8 +299,8 @@ _STAGE_LOCK_NAME = ".lock"
 
 
 @contextmanager
-def staged_files(targets: Sequence[Path]) -> Iterator[list[Path]]:
-    """Paths to write the files of one deliverable to; they replace ``targets`` (all in one folder) when the block ends.
+def staged_files(targets: Sequence[Path], *, metadata_from: Mapping[Path, Path] | None = None) -> Iterator[list[Path]]:
+    """Paths to write the files of one deliverable to; they replace ``targets`` (on one volume) when the block ends.
 
     The previous files stay, or are put back, when the block raises or one of them cannot be replaced (Windows
     refuses that while a program holds the file open), so the files always belong together. ``targets`` are replaced
@@ -312,13 +312,18 @@ def staged_files(targets: Sequence[Path]) -> Iterator[list[Path]]:
     folder.mkdir(parents=True)
     lock = _lock_stage(folder)
     try:
-        staged = [folder / target.name for target in targets]
+        parents = {path.parent: path for path in targets}
+        staged = [folder / (target.name if len(parents) == 1 else f"output-{number}") for number, target in enumerate(targets)]
         yield staged
-        for path in staged:
+        for path, target in zip(staged, targets, strict=True):
             with path.open("rb+") as handle:
                 os.fsync(handle.fileno())
+            if metadata_from and target in metadata_from:
+                # The original may be read-only. Finish the writable flush before copying its permissions.
+                shutil.copystat(metadata_from[target], path)
         _replace_together(staged, targets, folder)
-        _flush_folder_entry(targets[0])
+        for target in parents.values():
+            _flush_folder_entry(target)
     finally:
         if lock is not None:
             os.close(lock)  # WHY: Windows does not delete an open file, and the unfinished evidence report must go.
