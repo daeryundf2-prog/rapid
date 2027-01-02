@@ -48,6 +48,8 @@ def job_progress_view(job: RunJob) -> dict[str, object] | None:
             "stale": False,
             "plan": None,
         }
+    if job.retry_of_run_id and job.request.resume and not job.started_at:
+        return None
     output_dir = job.output_dir()
     progress = load_run_progress_view(output_dir) if output_dir is not None else None
     if job.status in ACTIVE_JOB_STATUSES and not progress_belongs_to_job(progress, job):

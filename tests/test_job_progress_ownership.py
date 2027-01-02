@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run.plan import build_run_plan
 from rapidtriage.core.run.progress import RunProgress
@@ -46,10 +48,6 @@ class JobProgressOwnershipTests(unittest.TestCase):
         self.assertIsNotNone(self.store.progress_view("done"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
     from fastapi.testclient import TestClient
 
@@ -81,3 +79,60 @@ def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
         assert client.get(path.format(earlier)).status_code == 409
         assert client.get(f"/api/runs/{earlier}/docs").status_code == 409
         assert client.get(f"/api/runs/{earlier}/plan").json()["superseded_by"] == second
+
+
+@pytest.mark.parametrize("stop", ["cancel", "shutdown", "restart"])
+def test_a_resume_stopped_before_execution_keeps_the_earlier_results(tmp_path, stop):
+    from threading import Event
+    from unittest.mock import patch
+
+    out, state = tmp_path / "결과", tmp_path / "runs.json"
+    out.mkdir()
+    docs = out / "rapidtriage-docs.json"
+    docs.write_text('{"documents":[{"path":"기록.txt"}]}', encoding="utf-8")
+    request = RunRequest(str(tmp_path / "자료"), "fraud", str(out))
+    store = RunJobStore(state_path=state)
+    store._jobs["old"] = RunJob(
+        "old", request, status="cancelled", summary={"output_dir": str(out), "outputs": {"docs": str(docs)}}
+    )
+    progress = RunProgress(out, run_id="old", heartbeat_interval=0)
+    progress.start(stage="files")
+    progress.set_plan(build_run_plan(mode="fraud"))
+    progress.task_finished("files", status="completed")
+    progress.finish(status="cancelled")
+    picked_up, release = Event(), Event()
+    execute = store._execute
+
+    def wait_for_cancel(run_id):
+        picked_up.set()
+        assert release.wait(15)
+        return execute(run_id)
+
+    with patch.object(store, "_execute", wait_for_cancel):
+        job = store.retry("old", resume=True)
+        try:
+            assert picked_up.wait(15)
+            if stop == "cancel":
+                store.cancel(job.run_id)
+            elif stop == "shutdown":
+                store.interrupt_queued()
+            before = state.read_bytes()
+            if stop == "restart":
+                store.interrupt_queued()
+        finally:
+            release.set()
+            store._executor.shutdown()
+    if stop == "restart":
+        state.write_bytes(before)
+    else:
+        assert state.read_bytes() == before
+    reopened = RunJobStore(state_path=state)
+    assert reopened.read_output("old", "docs")["documents"][0]["path"] == "기록.txt"
+    assert reopened.get("old").retried_by == job.run_id
+    assert reopened.get(job.run_id).status == ("cancelled" if stop == "cancel" else "interrupted")
+    assert reopened.get("old").superseded_by is None
+    assert reopened.progress_view(job.run_id) is None
+
+
+if __name__ == "__main__":
+    unittest.main()

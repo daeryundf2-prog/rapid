@@ -644,6 +644,16 @@ class RunJobStore:
         else:
             append_jsonl(log_path, records)
 
+    def _release_queued_locked(self, job: RunJob) -> None:
+        future = self._futures.get(job.run_id)
+        if future is not None:
+            future.cancel()
+        # A queued resume reserved the folder but never wrote to it.
+        previous = self._jobs.get(job.retry_of_run_id) if job.retry_of_run_id else None
+        if previous is not None and previous.superseded_by == job.run_id:
+            previous.superseded_by = None
+            previous.updated_at = now_iso()
+
     def cancel(self, run_id: str, *, by: str | None = None) -> RunJob:
         """"모두 취소": a queued run never starts; a running one gets ``cancel_all`` (control file).
 
@@ -665,14 +675,12 @@ class RunJobStore:
             job = self._jobs[run_id]
             if job.status not in ACTIVE_JOB_STATUSES:
                 return job
-            future = self._futures.get(run_id)
             append_job_transition(
                 job, event_type="cancel-requested", status=job.status, message="Cancellation requested", details={"actor": by or "web"}
             )
             if job.status == "queued":
+                self._release_queued_locked(job)
                 job.cancellation_requested = True
-                if future is not None:
-                    future.cancel()
                 job.status = "cancelled"
                 job.completed_at = now_iso()
                 job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
@@ -721,9 +729,7 @@ class RunJobStore:
             for job in self._jobs.values():
                 if job.status != "queued":
                     continue
-                future = self._futures.get(job.run_id)
-                if future is not None:
-                    future.cancel()
+                self._release_queued_locked(job)
                 job.status = "interrupted"
                 job.error = SHUTDOWN_INTERRUPTED_MESSAGE
                 job.error_type = "ServerShutdown"
@@ -849,8 +855,8 @@ class RunJobStore:
     def _execute(self, run_id: str) -> dict[str, object]:
         with self._lock:
             job = self._jobs.get(run_id)
-            if job is None or job.status == "interrupted":
-                return {}  # The submission was rolled back or interrupted before this worker got the lock.
+            if job is None or job.status != "queued":
+                return {}  # The run left the queue before this worker got the lock.
             job.status = "running"
             job.started_at = now_iso()
             job.updated_at = job.started_at
@@ -861,14 +867,6 @@ class RunJobStore:
                 self._fail_locked(job, exc, step="prepare")
                 raise
             _LOG.info("run %s started: mode=%s resume=%s", run_id, job.request.mode, job.request.resume)
-            if job.cancellation_requested:
-                job.status = "cancelled"
-                job.completed_at = now_iso()
-                job.updated_at = job.completed_at
-                job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
-                append_job_transition(job, event_type="job-cancelled", status="cancelled", step="prepare", message="Canceled before execution")
-                self._save_settled_locked(job)
-                return {}
         try:
             self._mark_step(run_id, "prepare", "completed", message="Run request accepted")
             self._mark_step(run_id, "triage", "running", message="Executing triage workflow")
@@ -1002,8 +1000,11 @@ class RunJobStore:
         if legacy_removed:
             with self._lock:
                 self._append_jsonl_locked(self.removed_runs_log_path, self._removed, legacy_removed)
+        self._jobs = jobs
         for job in jobs.values():
             if job.status in ACTIVE_JOB_STATUSES:
+                if job.status == "queued":
+                    self._release_queued_locked(job)
                 # Plan P2 §3.2: a run the server was executing when it stopped
                 # is "중단됨"; "이어서 실행" (retry resume) reuses its completed tasks.
                 job.status = "interrupted"
@@ -1013,7 +1014,6 @@ class RunJobStore:
                 job.updated_at = job.completed_at
                 append_job_transition(job, event_type="job-recovered-interrupted", status="interrupted", message=job.error)
                 changed = True
-            self._jobs[job.run_id] = job
         if changed:
             try:
                 with self._lock:
