@@ -259,10 +259,10 @@ class _Package:
             self._stream.close()
 
 
-def _open(source: Path) -> tuple[BinaryIO, bytes]:
+def _open(source: Path) -> tuple[BinaryIO, os.stat_result, bytes]:
     stream = source.open("rb")
     try:
-        return stream, stream.read(CHUNK)
+        return stream, os.fstat(stream.fileno()), stream.read(CHUNK)
     except BaseException:
         stream.close()
         raise
@@ -274,16 +274,24 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
     WHY: evidence: an image with 80,000 small files took 26 minutes to pack, and two thirds of it went into opening files for the first
     time, 13 ms each while a virus scanner looks at them. Eight at a time take 2 ms each."""
 
-    def pieces(name: str, stream: BinaryIO, first: bytes) -> Iterator[bytes]:
-        piece = first
-        while piece:
-            yield piece
-            try:
+    def pieces(member: Member, stream: BinaryIO, initial: os.stat_result, first: bytes) -> Iterator[bytes]:
+        piece, size = first, 0
+        try:
+            while piece:
+                size += len(piece)
+                yield piece
                 piece = stream.read(CHUNK)
-            except OSError as exc:
-                raise _unreadable(name, exc) from exc
+            final = os.fstat(stream.fileno())
+        except OSError as exc:
+            raise _unreadable(member.name, exc) from exc
+        if not (
+            initial.st_size == size == final.st_size == member.size
+            and initial.st_mtime_ns == final.st_mtime_ns
+            and initial.st_ctime_ns == final.st_ctime_ns
+        ):
+            raise PackageError(f"담는 동안 파일이 바뀌었습니다: {member.name}. 처리나 분석이 끝난 뒤 다시 하세요")
 
-    waiting: deque[tuple[Member, Future[tuple[BinaryIO, bytes]]]] = deque()
+    waiting: deque[tuple[Member, Future[tuple[BinaryIO, os.stat_result, bytes]]]] = deque()
     left = deque(members)
     with ThreadPoolExecutor(_OPENERS, thread_name_prefix="rapidtriage-case-file-read") as openers:
         try:
@@ -297,11 +305,11 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
                     return
                 member, opened = waiting.popleft()
                 try:
-                    stream, first = opened.result()
+                    stream, initial, first = opened.result()
                 except OSError as exc:
                     raise _unreadable(member.name, exc) from exc
                 with stream:
-                    yield member, pieces(member.name, stream, first)
+                    yield member, pieces(member, stream, initial, first)
         finally:
             for _member, opened in waiting:
                 if not opened.cancel() and opened.exception() is None:
@@ -376,7 +384,7 @@ def write_package(
         streams = {f"images/{number}": hashlib.sha256() for number in range(1, len(plan.images) + 1)}
         with closing(_read_ahead(members)) as ahead:
             for entry, (member, pieces) in zip(entries[1:], ahead, strict=True):
-                digest, size = hashlib.sha256(), 0
+                digest = hashlib.sha256()
                 stream_of_image = streams.get(member.name.rpartition("/")[0])
                 stop_if(cancelled)
                 for piece in package.add(member.name, pieces, packed=member.source.suffix.lower() in _PACKED_ALREADY):
@@ -384,13 +392,10 @@ def write_package(
                     digest.update(piece)
                     if stream_of_image is not None:
                         stream_of_image.update(piece)
-                    size += len(piece)
                     done += len(piece)
                     progress("파일 담기", done, total)
-                if size != member.size:
-                    raise PackageError(f"담는 동안 파일이 바뀌었습니다: {member.name}. 처리나 분석이 끝난 뒤 다시 하세요")
                 entry["sha256"] = digest.hexdigest()
-                digests[member.name] = size, digest.hexdigest()
+                digests[member.name] = member.size, digest.hexdigest()
         package.finish(manifest())
         whole, size = hashlib.sha256(), 0
         with temporary.open("rb") as stream:

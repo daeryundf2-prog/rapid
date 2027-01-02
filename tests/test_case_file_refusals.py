@@ -94,6 +94,21 @@ def _write(plan: send.ExportPlan, target: Path) -> dict[str, object]:
     return write_package(plan, target, actor="", created_at="", progress=lambda *_a: None, cancelled=threading.Event())
 
 
+def test_a_same_size_rewrite_during_export_does_not_mix_versions(tmp_path: Path) -> None:
+    source, usb = tmp_path / "run" / "a.bin", _usb(tmp_path)
+    plan = _plan(tmp_path, {"a.bin": b"A" * (2 * send.CHUNK)})
+
+    def rewrite(_phase: str, done: int, _total: int) -> None:
+        if done == send.CHUNK:
+            source.write_bytes(b"B" * (2 * send.CHUNK))
+            os.utime(source, (1_700_000_000,) * 2)
+
+    with pytest.raises(PackageError, match="a.bin"):
+        write_package(plan, usb / "a.rapidcase", actor="", created_at="", progress=rewrite, cancelled=threading.Event())
+    assert source.read_bytes() == b"B" * (2 * send.CHUNK)
+    assert list(usb.iterdir()) == []
+
+
 def test_entries_that_share_their_bytes_are_refused(sent: Sent, pc: Pc, tmp_path: Path) -> None:  # noqa: F811
     data = os.urandom(300_000)
     path = _changed(sent[3], tmp_path / "plain.rapidcase", lambda files: files.update({f"runs/1/{number}": data for number in range(9)}))
