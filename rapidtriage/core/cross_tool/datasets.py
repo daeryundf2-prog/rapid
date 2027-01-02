@@ -62,7 +62,7 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "truncated": truncated,
         "row_cap": MAX_ROWS_PER_TOOL,
         "key_count": len(keys),
-        "keys": keys[:5000],
+        "keys": keys,
         "key_quality": key_quality_profile(row_keys),
         "sample_rows": rows[:5],
         "record_field_index": record_field_index(rows),

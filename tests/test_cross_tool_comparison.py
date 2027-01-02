@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.core.cross_tool import datasets, event_logs
+from rapidtriage.core.cross_tool import datasets, event_logs, report
 from rapidtriage.core.cross_tool.comparison import compare_datasets
 from rapidtriage.core.cross_tool.ese import infer_ese_family
 from rapidtriage.core.cross_tool.event_logs import evtx_timestamp_identity
@@ -247,6 +247,20 @@ class RecordJoinTests(DatasetCase):
 
 
 class RowReadingTests(DatasetCase):
+    def test_overlap_threshold_uses_all_keys_before_sampling_or_rounding(self) -> None:
+        rapid, reference = self.root / "rapid.csv", self.root / "reference.csv"
+        rapid.write_bytes(b"path\na\nb\nc\n")
+        reference.write_bytes(b"path\na\nb\nd\n")
+        with mock.patch.object(report, "MAX_REPORTED_KEYS", 2):
+            result = report.build_cross_tool_validation_report(
+                rapid_output=rapid, reference_outputs={"export": reference}, min_overlap=0.6667
+            )
+        compared = result["comparisons"][0]
+        self.assertEqual(compared["status"], "failed")
+        self.assertEqual((compared["overlap_count"], compared["reference_key_count"]), (2, 3))
+        self.assertEqual(compared["missing_in_rapid_sample"], ["d"])
+        self.assertEqual(result["rapid_output"]["keys"], ["a", "b"])
+
     def test_same_rows_from_every_format(self) -> None:
         rows = [{"path": "C:/\ud55c\uae00.txt", "record_id": "1"}, {"path": "C:/b,\"q\".txt", "record_id": "2"}]
         lines = "".join(json.dumps(row, ensure_ascii=False) + "\n\n" for row in rows)

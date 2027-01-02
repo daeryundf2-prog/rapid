@@ -20,6 +20,8 @@ from .trusted_manifest import (
     file_integrity,
 )
 
+MAX_REPORTED_KEYS = 5_000
+
 
 def build_cross_tool_validation_report(
     *,
@@ -56,6 +58,8 @@ def build_cross_tool_validation_report(
         compare_datasets(rapid_dataset, dataset, min_overlap=min_overlap)
         for dataset in reference_datasets.values()
     ]
+    for dataset in (rapid_dataset, *reference_datasets.values()):
+        dataset["keys"] = dataset["keys"][:MAX_REPORTED_KEYS]
     mapped_items = list(dict.fromkeys(int(item) for item in (backlog_items or [])))
     source_evidence_integrity = [file_integrity(path) for path in source_evidence]
     independent_review_integrity = [file_integrity(path) for path in independent_reports]
