@@ -6,7 +6,12 @@ import sqlite3
 from pathlib import Path
 
 from ...core.sqlite_snapshot import open_sqlite_snapshot
-from .._shared import LINE_APP_NAME_RE, read_prefix, sqlite_table_names
+from .._shared import (
+    LINE_APP_NAME_RE,
+    quote_sqlite_identifier,
+    read_prefix,
+    sqlite_table_names,
+)
 from .constants import MAX_ANDROID_SQLITE_COLUMNS, MAX_ANDROID_SQLITE_TABLES
 
 
@@ -123,6 +128,7 @@ def build_android_source_layout_profile(path: Path, package: str) -> dict[str, o
 def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
     tables: list[dict[str, object]] = []
     table_names: list[str] = []
+    total_rows = 0
     opened = False
     error = ""
     provenance: dict[str, object] = {}
@@ -134,30 +140,42 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
             opened = True
             table_names = sqlite_table_names(connection)
             for table_name in table_names[:MAX_ANDROID_SQLITE_TABLES]:
-                columns = android_sqlite_columns(connection, table_name)[:MAX_ANDROID_SQLITE_COLUMNS]
+                identifier = quote_sqlite_identifier(table_name)
+                columns: list[str] = []
+                count = None
+                table_error = ""
+                try:
+                    info = connection.execute(f"PRAGMA table_info({identifier})").fetchall()
+                    columns = [str(row[1]) for row in info[:MAX_ANDROID_SQLITE_COLUMNS]]
+                    count = connection.execute(f"SELECT COUNT(*) FROM {identifier}").fetchone()[0]
+                    total_rows += count
+                except sqlite3.Error as exc:
+                    table_error = str(exc)[:240]
+                    error = error or f"{table_name}: {exc}"[:240]
                 tables.append(
                     {
                         "table": table_name,
-                        "row_count": android_sqlite_row_count(connection, table_name),
+                        "row_count": count,
                         "columns": columns,
                         "artifact_family": android_table_artifact_family(table_name, columns),
+                        **({"sqlite_error": table_error} if table_error else {}),
                     }
                 )
     except sqlite3.Error as exc:
         error = str(exc)[:240]
-    total_rows = sum(int(table.get("row_count") or 0) for table in tables)
+    complete = opened and not error and not provenance.get("damaged_pages") and len(table_names) == len(tables)
     return {
         "profile_version": "android-sqlite-schema-inventory-v1",
         "opened_readonly": opened,
         "table_count": len(table_names),
         "tables_truncated": len(table_names) > len(tables),
-        "total_row_count": total_rows,
+        "total_row_count": total_rows if complete else None,
         "tables": tables,
         "values_redacted": True,
         "read_policy": "schema-and-counts-only",
         "sqlite_error": error,
         "sqlite_snapshot_provenance": provenance,
-        "validation_status": "inventory-ready" if opened else "review-required",
+        "validation_status": "inventory-ready" if complete else "review-required",
     }
 
 
@@ -205,21 +223,6 @@ def android_table_artifact_family(table_name: str, columns: list[str]) -> str:
     if any(token in haystack for token in ("account", "token", "password", "secret", "credential")):
         return "credential-or-account"
     return "other"
-
-
-def android_sqlite_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:
-    safe_name = table_name.replace('"', '""')
-    rows = connection.execute(f'PRAGMA table_info("{safe_name}")').fetchall()
-    return [str(row[1]) for row in rows]
-
-
-def android_sqlite_row_count(connection: sqlite3.Connection, table_name: str) -> int | None:
-    safe_name = table_name.replace('"', '""')
-    try:
-        row = connection.execute(f'SELECT COUNT(*) FROM "{safe_name}"').fetchone()
-    except sqlite3.Error:
-        return None
-    return int(row[0]) if row else None
 
 
 def android_app_data_category(path: Path) -> str:

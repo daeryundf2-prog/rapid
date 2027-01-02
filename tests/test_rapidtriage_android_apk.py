@@ -21,6 +21,32 @@ class RapidTriageAndroidApkTests(unittest.TestCase):
 
         self.assertIn("android-apk", help_text)
 
+    def test_unavailable_search_index_does_not_hide_messages_or_count_as_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            path = root / "data/user_de/10/com.example.phone/databases/문자.db"
+            path.parent.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    CREATE TABLE sms(_id INTEGER PRIMARY KEY, body TEXT);
+                    INSERT INTO sms VALUES (1, '가'), (2, '나');
+                    PRAGMA writable_schema = ON;
+                    INSERT INTO sqlite_master VALUES ('table', 'search_index', 'search_index', 0,
+                        'CREATE VIRTUAL TABLE search_index USING phone_fts(body)');
+                """)
+            details = next(AndroidApkProvider().collect(root)).details
+        inventory = details["android_app_data_profile"]["sqlite_schema_inventory"]
+        manifest = details["android_app_data_deep_parser_manifest"]["sqlite_inventory"]
+        for tables in (inventory["tables"], manifest["table_summaries"]):
+            self.assertEqual({row["table"]: row["row_count"] for row in tables}, {"search_index": None, "sms": 2})
+        self.assertIn("search_index", inventory["sqlite_error"])
+        self.assertEqual(inventory["validation_status"], "review-required")
+        self.assertIsNone(inventory["total_row_count"])
+        self.assertIsNone(manifest["total_row_count"])
+        self.assertIsNone(details["android_parser_manifest"]["app_data_inventory"]["sqlite_total_row_count"])
+        plan = details["android_app_data_report_grade_validation_plan"]
+        self.assertIn("read-only-sqlite-schema-inventory", plan["blocking_slot_ids"])
+
     def test_android_apk_artifacts_collect_manifest_permissions_hashes_and_risk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

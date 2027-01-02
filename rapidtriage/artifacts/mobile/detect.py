@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
 from .._shared import optional_text
+from .columns import call_side
 from .constants import (
     ACCOUNT_KEYS,
     APP_KEYS,
@@ -15,8 +16,10 @@ from .constants import (
     CHAT_KEYS,
     CONTACT_FIELDS,
     CONTACT_IDENTIFIERS,
+    CONTACT_KEYS,
     CONTACT_MOBILE_KEYS,
     CONTACT_NAME_KEYS,
+    CONTACT_PHONE_KEYS,
     FILE_KEYS,
     HEALTH_KEYS,
     LOCATION_KEYS,
@@ -27,7 +30,7 @@ from .constants import (
     SCREEN_TIME_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import is_whatsapp_jid, mobile_artifact_goal
+from .helpers import TelegramMessage, is_whatsapp_jid, mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 
@@ -58,14 +61,22 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     path tokens are matched as whole words, never as absolute-path substrings.
     """
 
+    if isinstance(row, TelegramMessage):
+        if row.get("type") == "service" and row.get("action") == "phone_call":
+            return "mobile-call"
+        return "mobile-message"
     words = _hint_words(path)
     keys = set(row)
-    # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
+    # WHY: format: a JSON log names every field of its schema on every line; an empty party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
-    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
+    filled = present = keys
+    if path.suffix.lower() != ".csv":
+        present = {key for key, value in row.items() if value is not None}
+        filled = {key for key in present if not isinstance(row[key], str) or row[key].strip()}
+    message_fields = present if filled.intersection(MESSAGE_KEYS) else filled
     if keys.intersection(MESSAGE_KEYS) and (
-        filled.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
-        or filled.intersection(CHAT_KEYS)
+        message_fields.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
+        or message_fields.intersection(CHAT_KEYS)
         or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
         or detect_chat_service(row, path)
     ):
@@ -88,17 +99,28 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     ):
         return "mobile-browser"
     if keys.intersection(LOCATION_KEYS) and (
-        keys.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
+        filled.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
         or _hint_has(words, ("location", "gps", "geofence", "map"))
     ):
         return "mobile-location"
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
-    if keys.intersection(CALL_KEYS):
+    call_hint = _hint_has(words, ("call",)) and bool(keys.intersection({"phone", "phonenumber", "number", "date", "timestamp"}))
+    if filled.intersection(CALL_KEYS):
         return "mobile-call"
-    if keys.intersection(CONTACT_IDENTIFIERS):
+    # A missed call can have no duration. Mixed contact/call exports share those empty columns.
+    call_columns = keys.intersection(CALL_KEYS)
+    if (call_hint or call_columns) and any(call_side(optional_text(row.get(key))) for key in ("type", "direction")):
+        return "mobile-call"
+    if call_columns:
+        if filled.intersection({"date", "timestamp", "datetime", "starttime"}):
+            return "mobile-call"
+        number_only = filled.intersection(CONTACT_PHONE_KEYS) and not filled.intersection(CONTACT_NAME_KEYS)
+        if (call_hint or number_only) and not _hint_has(_hint_words(Path(path.name)), ("contact", "addressbook")):
+            return "mobile-call"
+    if filled.intersection(CONTACT_IDENTIFIERS):
         return "mobile-contact"
-    if _hint_has(words, ("call",)) and any(key in keys for key in ("phone", "phonenumber", "number", "date", "timestamp")):
+    if call_hint:
         return "mobile-call"
     if keys.intersection(ACCOUNT_KEYS) and _hint_has(words, ("account", "profile", "user", "owner", "identity")):
         return "mobile-account"
@@ -111,12 +133,14 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-file"
     # WHY: format: this rule comes last, because calls, accounts and files also have columns such as Number and Mail or
     # lie below Contacts. A column Cell alone can hold the number of a radio cell.
+    if present.intersection(CONTACT_IDENTIFIERS) and filled.intersection(CONTACT_KEYS):
+        return "mobile-contact"
     if filled.intersection(CONTACT_NAME_KEYS) and (
-        any(_may_be_phone_number(row[key]) for key in filled.intersection(CONTACT_MOBILE_KEYS) - {"cell"})
-        or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))
+        any(_may_be_phone_number(row[key]) for key in present.intersection(CONTACT_MOBILE_KEYS) - {"cell"})
+        or (_hint_has(words, ("contact", "addressbook")) and keys.intersection(CONTACT_FIELDS))
     ):
         return "mobile-contact"
-    return ""
+    return "mobile-call" if call_columns else ""
 
 
 def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False) -> float | None:

@@ -94,7 +94,7 @@ def service_parser_manifest(
                 "metadata_collapsed_by_default": True,
                 "max_sqlite_tables": MAX_SQLITE_TABLES,
                 "table_inventory_count": table_inventory_count,
-                "table_inventory_capped": len(as_list(details.get("table_summaries"))) >= MAX_SQLITE_TABLES,
+                "table_inventory_capped": bool(details.get("tables_skipped")) or len(as_list(details.get("table_summaries"))) > MAX_SQLITE_TABLES,
                 "viewer_default": viewer_default,
             },
             "commercial_blockers": commercial_blockers,

@@ -59,7 +59,7 @@ from ...core.models import ArtifactRecord
 
 ADB_MAGIC = b"ANDROID BACKUP\n"
 PARSER = "android-adb-backup"
-PARSER_VERSION = "android-adb-backup-v2"
+PARSER_VERSION = "android-adb-backup-v4"
 MAX_HEADER_BYTES = 4096
 MAX_MEMBERS = 50_000
 MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024
@@ -179,7 +179,7 @@ class _Inflate:
             self.read_in += len(chunk)
             if not chunk:
                 self.eof = True
-                return self.decoder.flush()
+                return b""
             self.pending = chunk
         data = self.decoder.decompress(self.pending, max(room, INFLATE_STEP))
         self.pending = b"" if self.decoder.eof else self.decoder.unconsumed_tail
@@ -225,6 +225,19 @@ class _TarMember(tarfile.TarInfo):
         return super()._proc_member(archive)
 
 
+def _end_error(archive: tarfile.TarFile, stream: _Inflate) -> str:
+    # AOSP ends the tar with zero blocks. Check all padding through tarfile's read-ahead buffer.
+    end = archive.last_header_error
+    if not isinstance(end, tarfile.EOFHeaderError):
+        return f"tar-end-marker-missing: {end}"[:300]
+    while padding := archive.fileobj.read(INFLATE_STEP):
+        if padding.count(0) != len(padding):
+            return "tar-data-after-end-marker"
+    if stream.decoder is not None and not stream.decoder.eof:
+        return "zlib-end-marker-missing"
+    return ""
+
+
 def member_mtime(value: object) -> str | None:
     """ISO UTC of a tar member mtime; ``None`` for 0, negative, non-finite or out-of-range values
     (a PAX ``mtime=1e300`` header must not raise ``OverflowError``)."""
@@ -259,6 +272,13 @@ def _base(path: Path, artifact_type: str, fields: dict[str, object], *, timestam
         "timestamp_timezone": "UTC" if timestamp else "",
         **fields,
     }
+    if artifact_type == "android-backup" and fields.get("status") in {"partial", "unreadable"}:
+        details.update(
+            parser_error=True,
+            collection_status="unreadable-partial",
+            reason=fields["status_reason"],
+            reason_ko="Android 백업을 끝까지 읽지 못했습니다. 누락된 항목이 있는지 원본을 확인하세요.",
+        )
     return ArtifactRecord(provider="mobile-export-artifacts", artifact_type=artifact_type, path=str(path), supported=True, details=details)
 
 
@@ -478,14 +498,19 @@ def _read_member(
         sinks: list[Callable[[bytes], object]] = [hasher.update] if hasher is not None else []
         handle = None
         try:
-            if inventory_path is not None:
-                handle = extractor.open(inventory_path) if target is not None and extractor is not None else inventory_path.open("xb")
+            if target is not None and extractor is not None:
+                try:
+                    handle = extractor.open(target)
+                except FileExistsError:
+                    extractor.skipped += 1
+                    inner_fields = {"inner_extract_skipped": "name-collision", "inner_extract_skipped_reason": "name-collision"}
+                    target = inventory_path = None
+            elif inventory_path is not None:
+                handle = inventory_path.open("xb")
+            if handle is not None:
                 sinks.append(handle.write)
             if sinks:
                 _stream_member(extracted, head, member.size, sinks)
-        except FileExistsError:
-            inner_fields = {"inner_extract_skipped": "name-collision", "inner_extract_skipped_reason": "name-collision"}
-            target = inventory_path = None
         except BaseException:
             # R6 S2 review: a stream that ends mid-member leaves no partial copy behind.
             if handle is not None:
@@ -715,10 +740,8 @@ def collect_adb_backup(
                                 continue
                             members.append(record)
                         else:
-                            end = archive.last_header_error
-                            # WHY: AOSP PerformAdbBackupTask.finalizeBackup ends the tar with two 512-byte zero blocks.
-                            if not isinstance(end, tarfile.EOFHeaderError):
-                                status, error = "partial", f"tar-end-marker-missing: {end}"[:300]
+                            if error := _end_error(archive, stream):
+                                status = "partial"
                 except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError, OverflowError) as exc:
                     status, error = "partial", f"{type(exc).__name__}: {exc}"[:300]
     except (AdbBackupError, OSError) as exc:

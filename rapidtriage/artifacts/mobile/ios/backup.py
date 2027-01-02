@@ -26,14 +26,18 @@ from ..constants import (
 from ..helpers import (
     _mobile_vendor_export_validation_command,
     compute_file_sha256,
-    first_truthy,
     ios_backup_file_risk_flags,
     is_message_store_name,
     normalize_timestamp,
     sha256_text,
     source_record_id,
 )
-from ..validation_plans import report_slot_ids, seal_manifest
+from ..validation_plans import (
+    VALIDATION_OUTPUT_ROOT,
+    VALIDATION_OUTPUT_STEP,
+    report_slot_ids,
+    seal_manifest,
+)
 
 
 def build_ios_backup_scope_profile(
@@ -53,7 +57,7 @@ def build_ios_backup_scope_profile(
         "profile_version": "ios-backup-scope-v1",
         "manifest_row_count": len(rows),
         "row_limit": validation.get("row_limit", MAX_IOS_BACKUP_FILES),
-        "truncated_by_row_limit": len(rows) >= int(validation.get("row_limit", MAX_IOS_BACKUP_FILES) or 0),
+        "truncated_by_row_limit": bool(validation.get("truncated_by_row_limit")),
         "domain_count": len(domain_counts),
         "top_domains": [
             {"domain": domain, "file_count": count}
@@ -64,6 +68,14 @@ def build_ios_backup_scope_profile(
         "encrypted_backup_unlock": "not-performed",
         "reporting_status": "manifest-inventory-validation-required",
     }
+
+
+def _mapping_complete(validation: Mapping[str, object]) -> bool:
+    return bool(
+        validation.get("opened_readonly") and validation.get("file_mapping_columns_present")
+        and not validation.get("sqlite_error") and not validation.get("damaged_pages")
+        and not validation.get("truncated_by_row_limit")
+    )
 
 
 def build_ios_backup_root_profile(
@@ -83,14 +95,10 @@ def build_ios_backup_root_profile(
     keychain_profile, _ = companions["keychain-2.db"]
     # WHY: An unreadable Manifest.plist leaves the encryption state of the backup evidence unknown.
     manifest_profile, manifest_metadata = companions["Manifest.plist"]
-    encrypted_hint = first_truthy(
-        manifest_profile.get("read_error"),
-        manifest_profile.get("metadata_error"),
-        *(
-            metadata.get(key)
-            for metadata in (manifest_metadata, info_metadata, status_metadata)
-            for key in ("is_encrypted", "encrypted")
-        ),
+    encrypted_hint = manifest_profile.get("read_error") or manifest_profile.get("metadata_error") or any(
+        metadata[key] is not False
+        for metadata in (manifest_metadata, info_metadata, status_metadata)
+        for key in ("is_encrypted", "encrypted") if key in metadata
     )
     domain_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
@@ -123,12 +131,12 @@ def build_ios_backup_root_profile(
         "product_version": optional_text(info_metadata.get("product_version")),
         "last_backup_date": normalize_timestamp(info_metadata.get("last_backup_date", "")),
         "snapshot_state": optional_text(status_metadata.get("snapshot_state")),
-        "is_full_backup": bool(status_metadata["is_full_backup"]) if "is_full_backup" in status_metadata else None,
+        "is_full_backup": status_metadata.get("is_full_backup"),
         "encrypted_backup_state": "encrypted-or-unknown" if encrypted_hint else "not-indicated",
         "encrypted_backup_unlock": "authority-required-if-encrypted",
         "validation_status": "inventory-ready"
         if all(file.get("sha256") and not file.get("metadata_error") for file in root_files.values())
-        and validation.get("opened_readonly") and validation.get("file_mapping_columns_present")
+        and _mapping_complete(validation)
         else "review-required",
         "reporting_status": "backup-root-inventory-not-content-decode",
     }
@@ -147,7 +155,7 @@ def build_ios_backup_deep_parser_manifest(
     candidate_rows: list[dict[str, object]] = []
     category_counts: dict[str, int] = {}
     app_domain_count = 0
-    for index, row in enumerate(manifest_rows[:MAX_IOS_BACKUP_FILES]):
+    for index, row in enumerate(manifest_rows):
         domain = optional_text(row.get("domain"))
         relative_path = optional_text(row.get("relativePath"))
         file_id = optional_text(row.get("fileID"))
@@ -194,8 +202,8 @@ def build_ios_backup_deep_parser_manifest(
             "opened_readonly": bool(validation.get("opened_readonly")),
             "files_table_present": bool(validation.get("files_table_present")),
             "manifest_row_count": len(manifest_rows),
-            "row_limit": MAX_IOS_BACKUP_FILES,
-            "truncated_by_row_limit": len(manifest_rows) >= int(validation.get("row_limit", MAX_IOS_BACKUP_FILES) or 0),
+            "row_limit": scope_profile["row_limit"],
+            "truncated_by_row_limit": scope_profile["truncated_by_row_limit"],
         },
         "root_integrity": {
             "required_files_present": bool(root_profile.get("required_files_present")),
@@ -266,7 +274,7 @@ def build_ios_backup_report_grade_validation_plan(
     deep_parser_manifest: Mapping[str, object],
 ) -> dict[str, object]:
     backup_root = manifest_path.parent
-    output_root = Path("<absolute-work-directory-outside-evidence>")
+    output_root = VALIDATION_OUTPUT_ROOT
     encrypted_state = optional_text(root_profile.get("encrypted_backup_state"))
     encrypted_or_unknown = encrypted_state not in {"", "not-indicated"}
     required_files = as_mapping(root_profile.get("required_files"))
@@ -351,11 +359,11 @@ def build_ios_backup_report_grade_validation_plan(
             "id": "manifest-files-table-readonly-open",
             "label": "Manifest.db Files table opened read-only",
             "status": "complete"
-            if validation.get("opened_readonly") and validation.get("files_table_present")
+            if _mapping_complete(validation)
             else "review-required",
             "required_before_report": True,
             "manifest_row_count": manifest_row_count,
-            "row_limit": MAX_IOS_BACKUP_FILES,
+            "row_limit": scope_profile["row_limit"],
             "truncated_by_row_limit": bool(scope_profile.get("truncated_by_row_limit")),
         },
         {
@@ -396,7 +404,8 @@ def build_ios_backup_report_grade_validation_plan(
         {
             "id": "app-database-candidate-map",
             "label": "App database/message/media candidate map from Manifest.db",
-            "status": "complete" if deep_parser_manifest.get("manifest_sha256") else "pending-deep-parser-manifest",
+            "status": "review-required" if not _mapping_complete(validation)
+            else "complete" if deep_parser_manifest.get("manifest_sha256") else "pending-deep-parser-manifest",
             "required_before_report": True,
             "deep_parser_manifest_sha256": optional_text(deep_parser_manifest.get("manifest_sha256")),
             "candidate_count": int(app_candidates.get("candidate_count") or 0),
@@ -471,7 +480,7 @@ def build_ios_backup_report_grade_validation_plan(
         ),
         "commercial_grade_blockers": list(IOS_BACKUP_REPORT_GRADE_BLOCKERS),
         "operator_next_steps": [
-            "Replace the work-directory placeholder in all commands with an absolute directory outside the evidence.",
+            VALIDATION_OUTPUT_STEP,
             "Preserve the original iOS backup folder and hash Manifest.db before import.",
             "Regenerate RapidTriage iOS backup rows from the backup root.",
             "Run trusted iLEAPP/Cellebrite/AXIOM diff for Manifest.db file/domain/path rows.",
@@ -597,7 +606,9 @@ def sanitize_ios_plist(payload: Mapping[str, object]) -> dict[str, object]:
     for source_key, output_key in allowed.items():
         if source_key in payload:
             value = payload[source_key]
-            if isinstance(value, dt.datetime):
+            if output_key in {"is_full_backup", "is_encrypted", "encrypted"}:
+                sanitized[output_key] = {"true": True, "1": True, "false": False, "0": False}.get(plist_text(value).strip().lower())
+            elif isinstance(value, dt.datetime):
                 sanitized[output_key] = plist_date_text(value)
             else:
                 sanitized[output_key] = value if isinstance(value, bool) else plist_text(value)

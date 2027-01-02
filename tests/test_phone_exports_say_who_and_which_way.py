@@ -89,6 +89,22 @@ class PhoneExportTests(unittest.TestCase):
         )
         self.assertEqual(self.provider.not_read, [])
 
+    def test_standalone_messages_accept_numbers_in_sender_and_recipient_columns(self) -> None:
+        for key in ("sender", "from", "recipient", "to"):
+            with self.subTest(key=key):
+                self.put("messages.csv", f"date,text,{key}\n2026-03-10,hi,01000000001\n")
+                role = "sender" if key in ("sender", "from") else "recipient"
+                self.assertEqual(self.facts("mobile-message", role, "message_text"), [("01000000001", "hi")])
+        self.put("messages.csv", "date,text,sender\n2026-03-10,hi,a@example.test\n")
+        self.assertEqual(self.rows("mobile-message"), [])
+
+    def test_standalone_message_can_span_the_detection_sample(self) -> None:
+        body = "가" * 9_999 + "\n계속"
+        for encoding in ("utf-8", "utf-16", "cp949"):
+            with self.subTest(encoding):
+                self.put("문자.csv", f'날짜,본문,전화번호\n2026-03-10,"{body}",01000000001\n', encoding)
+                self.assertEqual(self.facts("mobile-message", "message_text", "counterpart"), [(body, "01000000001")])
+
     def test_korean_tables_without_the_file_of_a_tool(self) -> None:
         head = "번호,이름,전화번호,구분,"
         for encoding in ("cp949", "utf-8-sig", "utf-16"):

@@ -29,7 +29,7 @@ def build_android_app_data_deep_parser_manifest(details: dict[str, object]) -> d
         table_summaries.append(
             {
                 "table": str(table.get("table") or ""),
-                "row_count": int(table.get("row_count") or 0),
+                "row_count": table.get("row_count"),
                 "column_count": len(as_list(table.get("columns"))),
                 "columns_sample": list(as_list(table.get("columns")))[:40],
                 "artifact_family": str(table.get("artifact_family") or "other"),
@@ -69,7 +69,7 @@ def build_android_app_data_deep_parser_manifest(details: dict[str, object]) -> d
             "sqlite_header_present": bool(app_data_profile.get("sqlite_header_present")),
             "opened_readonly": bool(sqlite_inventory.get("opened_readonly")),
             "table_count": int(sqlite_inventory.get("table_count") or 0),
-            "total_row_count": int(sqlite_inventory.get("total_row_count") or 0),
+            "total_row_count": sqlite_inventory.get("total_row_count", 0),
             "values_redacted": bool(sqlite_inventory.get("values_redacted", True)),
             "read_policy": str(sqlite_inventory.get("read_policy") or "schema-and-counts-only"),
             "table_summaries": table_summaries,
@@ -153,6 +153,7 @@ def build_android_app_data_report_grade_validation_plan(details: dict[str, objec
     source_sha256 = str(hashes.get("sha256") or "")
     package = str(details.get("package") or "")
     sqlite_opened = bool(sqlite_inventory.get("opened_readonly"))
+    sqlite_incomplete = sqlite_inventory.get("validation_status") == "review-required"
     values_redacted = bool(sqlite_inventory.get("values_redacted", True))
     secret_values_extracted = bool(validation_checks.get("secret_values_extracted"))
     positive_families = list(artifact_family_matrix.get("positive_families") or [])
@@ -178,8 +179,8 @@ def build_android_app_data_report_grade_validation_plan(details: dict[str, objec
         {
             "id": "read-only-sqlite-schema-inventory",
             "label": "SQLite app DB candidates are opened read-only for schema and counts only",
-            "status": "complete" if sqlite_opened else "not-applicable-or-not-sqlite",
-            "blocking": False,
+            "status": "review-required" if sqlite_incomplete else "complete" if sqlite_opened else "not-applicable-or-not-sqlite",
+            "blocking": sqlite_incomplete,
             "evidence_refs": [
                 f"sqlite_opened_readonly:{sqlite_opened}",
                 f"sqlite_table_count:{sqlite_inventory.get('table_count', 0)}",

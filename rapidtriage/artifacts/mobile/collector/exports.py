@@ -85,7 +85,14 @@ def collect_mobile_export(
             details=details,
             schema_matrix_cache=schema_matrix_cache,
         )
-    if snapshot.read_errors and not emitted:
+    read_failure = {
+        "parser_error": True,
+        "reason": "unreadable export: " + "; ".join(snapshot.read_errors),
+        "reason_ko": "휴대폰 내보내기 파일의 일부 또는 전체를 정확히 읽지 못했습니다. 원본의 행과 열을 확인하세요.",
+        "source_read_errors": snapshot.read_errors,
+        "collection_status": "unreadable-partial",
+    } if snapshot.read_errors else {}
+    if read_failure and not emitted:
         name = str(path.absolute())
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -95,10 +102,7 @@ def collect_mobile_export(
             details={
                 "source_path": name,
                 "source_hashes": source_hashes,
-                "parser_error": True,
-                "reason": "unreadable export: " + "; ".join(snapshot.read_errors),
-                "source_read_errors": snapshot.read_errors,
-                "collection_status": "unreadable-partial",
+                **read_failure,
             },
         )
     if len(rows) > emitted:
@@ -149,7 +153,7 @@ def collect_mobile_export(
                 "input_row_count": len(rows),
                 "artifact_types": sorted(detected_types),
                 "coverage_status": "partial" if snapshot.read_errors else "vendor-export-import",
-                **({"source_read_errors": snapshot.read_errors} if snapshot.read_errors else {}),
+                **read_failure,
                 "commercial_grade_ready": False,
                 "mobile_export_source_profile": source_profile,
                 "mobile_vendor_schema_mapper_manifest": mapper_manifest,

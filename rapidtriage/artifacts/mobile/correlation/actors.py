@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 
 from ....core.report_grade import validation_slot
@@ -20,6 +21,10 @@ from ..helpers import (
     unique_non_empty,
 )
 from ..validation_plans import seal_manifest, validation_slot_blockers
+
+
+def _call_identifier(call: Mapping[str, object]) -> str:
+    return optional_text(call.get("phone_number") or call.get("contact_name"))
 
 
 def build_unified_contact_call_sms_view(
@@ -91,7 +96,7 @@ def build_unified_contact_call_sms_view(
             update_seen(actor, optional_text(message.get("timestamp")))
 
     for call in call_rows:
-        identifier = optional_text(call.get("phone_number") or call.get("contact_name"))
+        identifier = _call_identifier(call)
         if not identifier:
             continue
         actor = actor_for(identifier)
@@ -190,6 +195,7 @@ def build_mobile_actor_citation_manifest(
     limit: int = 200,
 ) -> dict[str, object]:
     actor_entries: list[dict[str, object]] = []
+    calls_by_actor = Counter(_call_identifier(call) for call in call_rows)
     for index, actor in enumerate(actor_rows[:limit], start=1):
         actor_value = optional_text(actor.get("actor"))
         actor_hash = sha256_text(actor_value) if actor_value else ""
@@ -210,16 +216,6 @@ def build_mobile_actor_citation_manifest(
                 optional_text(row.get("contact_name")),
             }
         )
-        linked_call_count = sum(
-            1
-            for row in call_rows
-            if actor_value
-            and actor_value
-            in {
-                optional_text(row.get("phone_number")),
-                optional_text(row.get("contact_name")),
-            }
-        )
         entry_payload = {
             "entry_index": index,
             "actor_sha256": actor_hash,
@@ -228,7 +224,7 @@ def build_mobile_actor_citation_manifest(
             "contact_record_count": int(actor.get("contact_record_count") or 0),
             "linked_message_count": linked_message_count,
             "linked_contact_count": linked_contact_count,
-            "linked_call_count": linked_call_count,
+            "linked_call_count": calls_by_actor[actor_value] if actor_value else 0,
             "first_seen_at": optional_text(actor.get("first_seen_at")),
             "last_seen_at": optional_text(actor.get("last_seen_at")),
             "service_count": len(actor.get("services") or []),
