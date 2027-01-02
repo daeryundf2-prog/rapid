@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.email_external import (
     EmailExternalParserError,
@@ -96,6 +97,20 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
             "external-email-export-file",
         )
         self.assertIn("email_external_trusted_diff_ready", payload["commercial_uplift_evidence"]["passed_checks"])
+
+    def test_export_sample_marks_only_the_file_cut_by_its_read_limit(self) -> None:
+        mail = b"Subject: file\nContent-Type: application/pdf; name=f.pdf\n\nABCDEF"
+        for suffix, prefix in ((".eml", b""), (".mbox", b"From a\n" + mail + b"\nFrom b\n")):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / ("mail" + suffix)
+                path.write_bytes(prefix + mail)
+                with patch("rapidtriage.artifacts.email_external.EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES", len(prefix + mail) - 3):
+                    rows = parse_external_email_export(path, {})
+                if prefix:
+                    self.assertNotIn("incomplete", rows[0]["attachments"][0])
+                self.assertTrue(rows[-1]["message_bytes_truncated"])
+                part, = rows[-1]["attachments"]
+                self.assertEqual((part["size"], part["hash_scope"]), (3, "available-part"))
 
     def test_forwarded_mail_in_export_uses_its_stored_bytes_and_file_offset(self) -> None:
         inner = b"Subject: forwarded\n\nbody"

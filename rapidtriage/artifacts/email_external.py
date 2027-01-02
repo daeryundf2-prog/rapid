@@ -576,35 +576,36 @@ def email_external_export_review_profile(
 
 def parse_external_email_export(path: Path, export_row: dict[str, object]) -> list[dict[str, object]]:
     suffix = path.suffix.lower()
-    if suffix == ".mbox" or looks_like_mbox(path):
-        return parse_external_mbox_samples(path, export_row)
-    if suffix in {".eml", ".msg"} or looks_like_rfc822_message(path):
-        try:
-            data = path.read_bytes()[:EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES]
-            return [external_email_message_sample(path, export_row, 1, data)]
-        except OSError:
-            return []
-    return []
-
-
-def parse_external_mbox_samples(path: Path, export_row: dict[str, object]) -> list[dict[str, object]]:
+    limit = EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES
     try:
         with path.open("rb") as handle:
-            data = handle.read(EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES)
+            head = handle.read(512)
+            mailbox = suffix == ".mbox" or (head.startswith(b"From ") and b"\nSubject:" in head[:256])
+            if not mailbox and suffix not in {".eml", ".msg"} and not re.search(rb"(?im)^(from|to|subject|date|message-id):\s+", head):
+                return []
+            handle.seek(0)
+            data = handle.read(limit + 1)
     except OSError:
         return []
+    truncated = len(data) > limit
+    data = data[:limit]
+    if not mailbox:
+        return [external_email_message_sample(path, export_row, 1, data, truncated=truncated)]
     reader = MboxReader(io.BytesIO(data), message_limit=EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES, max_bytes=len(data))
     return [
-        external_email_message_sample(path, export_row, index, message.raw, raw_offset=message.offset)
+        external_email_message_sample(
+            path, export_row, index, message.raw, raw_offset=message.offset,
+            truncated=truncated and message.offset + message.size == len(data),
+        )
         for index, message in enumerate(reader, 1)
     ]
 
 
 def external_email_message_sample(
-    path: Path, export_row: dict[str, object], index: int, data: bytes, *, raw_offset: int = 0
+    path: Path, export_row: dict[str, object], index: int, data: bytes, *, raw_offset: int = 0, truncated: bool = False
 ) -> dict[str, object]:
     message = email.message_from_bytes(data, policy=MAIL_POLICY)
-    attachments = attachment_summaries(message, raw=data, raw_offset=raw_offset)
+    attachments = attachment_summaries(message, raw=data, raw_offset=raw_offset, truncated=truncated)
     body_preview = external_email_body_preview(message)
     headers = {
         "message_id": str(message.get("message-id", "")),
@@ -620,6 +621,7 @@ def external_email_message_sample(
         "relative_path": str(export_row.get("relative_path") or path.name),
         "export_sha256": str(export_row.get("sha256") or ""),
         "headers": headers,
+        **({"message_bytes_truncated": True} if truncated else {}),
         "body_preview": body_preview,
         "body_preview_sha256": sha256_text(body_preview),
         **unknown_body_charsets(message),
@@ -651,22 +653,6 @@ def external_email_body_preview(message: email.message.EmailMessage) -> str:
         if isinstance(value, str):
             parts.append(value.strip())
     return "\n\n".join(parts)[:EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS]
-
-
-def looks_like_rfc822_message(path: Path) -> bool:
-    try:
-        head = path.read_bytes()[:512]
-    except OSError:
-        return False
-    return bool(re.search(rb"(?im)^(from|to|subject|date|message-id):\s+", head))
-
-
-def looks_like_mbox(path: Path) -> bool:
-    try:
-        head = path.read_bytes()[:256]
-    except OSError:
-        return False
-    return head.startswith(b"From ") and b"\nSubject:" in head[:512]
 
 
 def tail_text(value: str, limit: int = 4000) -> str:
