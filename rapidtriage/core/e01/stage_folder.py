@@ -4,11 +4,21 @@ from __future__ import annotations
 
 import itertools
 import os
-from collections.abc import Mapping
+import shutil
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
+from typing import TypeVar
 
 from ..e01_extract_engine import E01_CATALOG_FILE_NAME
-from ..e01_lazy import PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME, stop_lazy_tree
+from ..e01_lazy import (
+    FILLED_FILE_NAME,
+    PLAN_FILE_NAME,
+    SERVER_LOG_NAME,
+    STATS_FILE_NAME,
+    prepared_the_other_way,
+    stop_lazy_tree,
+)
 from ..extraction_failures import (
     ADS_MAP_NAME,
     LONG_PATH_MAP_NAME,
@@ -28,10 +38,10 @@ from ..extraction_failures.stage_files import (
 from ..extraction_failures.stored_times import FAT_TIMES_NAME
 from ..json_stream import read_member
 from .checkpoint import BUILT_IN_READER, SLEUTH_KIT, TOOL_UNKNOWN, recorded_tool
-from .contract import E01ExtractionError
+from .contract import E01ExtractionError, mapping_or_empty
 from .partitions import default_mmls_partition
 
-_BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
+_BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME, FILLED_FILE_NAME)
 # WHY: they describe the evidence copies of the folder, whichever tool wrote both, so they go where the copies go.
 _STAGE_RECORDS = (
     SYSTEM_DIR_NAME, ADS_MAP_NAME, ADS_DIR_NAME, LONG_PATH_MAP_NAME, LONG_PATH_DIR_NAME, ZERO_BYTE_LISTING_NAME,
@@ -39,6 +49,7 @@ _STAGE_RECORDS = (
     *_BUILT_IN_RECORDS,
 )
 _SET_ASIDE_NAMES = {BUILT_IN_READER: "native-partial", TOOL_UNKNOWN: "earlier-partial"}
+_Prepared = TypeVar("_Prepared")
 _SET_ASIDE_PENDING = ".rapidtriage-set-aside-pending"
 
 
@@ -132,6 +143,43 @@ def claim_extraction_folder(
             f"{reason} 이전 결과를 옮기려 했지만 옮기지 못해 추출하지 않았습니다({exc}). 다른 출력 폴더를 지정하세요: {extract_dir}"
         ) from exc
     return [f"{reason} 처음부터 다시 추출했습니다. 이전 결과는 {aside}에 있습니다."]
+
+
+def prepared_the_chosen_way(
+    stage: Path, extract_dir: Path, checkpoint: Mapping[str, object], source_signature: Mapping[str, object], sector: int | None,
+    prepare: Callable[[], _Prepared],
+) -> _Prepared | None:
+    """What ``prepare`` makes in an empty ``stage`` when a run that replaces another was asked to read the same partition the other way;
+    ``None`` when nothing has to change. What the earlier run prepared goes only when the new one is there, and comes back otherwise."""
+    if (
+        not checkpoint.get("completed") or checkpoint.get("source_signature") != dict(source_signature)
+        or checkpoint.get("requested_start_sector") != sector
+        or not prepared_the_other_way(extract_dir, mapping_or_empty(mapping_or_empty(checkpoint, "recovered_root_manifest"), "e01_materialization"))
+    ):
+        return None
+    stop_lazy_tree(extract_dir)
+    former = next(path for number in itertools.count(1) if not (path := stage.with_name(f"{stage.name}-replaced-{number}")).exists())
+    try:
+        stage.rename(former)
+    except OSError as exc:
+        raise E01ExtractionError(
+            f"이미지의 파일을 읽는 방식이 앞 처리와 달라 앞 처리의 준비 자료를 옮기려 했지만 옮기지 못했습니다({exc.strerror or exc}): {stage}. "
+            "이 결과를 보고 있는 다른 Rapid이나 프로그램을 닫고 다시 하세요."
+        ) from exc
+    try:
+        prepared = prepare()
+    except BaseException:
+        stop_lazy_tree(extract_dir)
+        if stage.exists():
+            shutil.rmtree(extended_length_path(stage))
+        former.rename(stage)
+        raise
+    try:
+        shutil.rmtree(extended_length_path(former))
+    except OSError as exc:
+        kept = f"앞 처리가 이미지에서 준비한 자료를 다 지우지 못했습니다({exc.strerror or exc}). 직접 지워도 됩니다: {former}"
+        return replace(prepared, warnings=(*prepared.warnings, kept))
+    return prepared
 
 
 def stage_listing(stage: Path, extract_dir: Path, *, checkpoint_name: str) -> frozenset[tuple[str, int, int]]:

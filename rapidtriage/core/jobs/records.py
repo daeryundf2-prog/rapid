@@ -98,6 +98,7 @@ class RunRequest:
     memory_residue: bool | None = None
     media_hash_profile: str | None = None
     allow_output_in_evidence: bool = False
+    read_image_on_demand: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -127,6 +128,7 @@ class RunRequest:
             "memory_residue": self.memory_residue,
             **({} if self.keywords is None else {"keywords": list(self.keywords)}),
             **({"allow_output_in_evidence": True} if self.allow_output_in_evidence else {}),
+            **({"read_image_on_demand": True} if self.read_image_on_demand else {}),
         }
 
     @classmethod
@@ -145,6 +147,7 @@ class RunRequest:
             dry_run=bool(payload.get("dry_run", False)),
             read_only=bool(payload.get("read_only", False)),
             allow_output_in_evidence=bool(payload.get("allow_output_in_evidence", False)),
+            read_image_on_demand=bool(payload.get("read_image_on_demand", False)),
             max_extract_size_bytes=int(payload.get("max_extract_size_bytes") or 0),
             max_file_count=int(payload.get("max_file_count") or 0),
             memory_cap_bytes=int(payload.get("memory_cap_bytes") or 0),

@@ -190,6 +190,24 @@ describe("RunDialog 처리 그룹", () => {
     expect(calls.find((call) => call.url === "/api/runs")?.body).toMatchObject({ memory_residue: true });
   });
 
+  it("asks to leave the files in an image, and has the output folder checked for it", async () => {
+    const { calls } = mockFetch({
+      "GET /api/run-plan/preview": previewRoute,
+      "POST /api/run-output-check": { output_dir: "D:/out", level: "ok", message: "", writable: true },
+      "POST /api/runs": { run_id: "new1", status: "queued" },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<RunDialog onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
+    fireEvent.click(checkbox("이미지의 파일을 꺼내지 않고 처리"));
+    fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "disk.E01" } });
+    fireEvent.click(screen.getByRole("button", { name: "실행" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const sent = (url: string) => calls.filter((call) => call.url === url).at(-1)?.body;
+    expect(sent("/api/runs")).toMatchObject({ read_image_on_demand: true });
+    expect(sent("/api/run-output-check")).toMatchObject({ read_image_on_demand: true });
+  });
+
   it("checks the mode defaults, keeps required groups on, re-applies defaults on a mode change and posts skip_groups", async () => {
     const { calls } = mockFetch({
       "GET /api/run-plan/preview": previewRoute,

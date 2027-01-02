@@ -45,6 +45,7 @@ from .memscan import (
     resolve_memscan_engine,
     segment_scanner,
 )
+from .on_demand_open import hold
 
 RESIDUE_SOURCE_KINDS = {
     "hiberfil.sys": "hiberfil",
@@ -286,7 +287,8 @@ def iter_native_segments(
     if status.kind != "hiberfil":
         # Before opening, like the Python reader: an unreadable source keeps its raw layout.
         status.layout = "raw-pages"
-    with source.open("rb") as handle:
+    # WHY: provenance: opening a file of an on-demand tree can be answered from its stored head; the Rust engine needs its content there.
+    with hold(source), source.open("rb") as handle:
         header: HiberfilHeader | None = None
         if status.kind == "hiberfil":
             header = read_hiberfil_header(handle, status)

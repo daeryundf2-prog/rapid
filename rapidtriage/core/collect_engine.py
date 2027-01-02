@@ -12,7 +12,6 @@ from .native_engines import (
     COLLECT_DEFAULT,
     RUST,
     capture_native_import,
-    collection_index_enabled,
     requested_engine,
     stale_build_problem,
 )
@@ -49,6 +48,6 @@ def load_collect_extension() -> tuple[ModuleType | None, str]:
 
 def selected_module() -> ModuleType | None:
     """Return the backend for a new collection index, or None for pure Python."""
-    if collection_index_enabled() and requested_engine(os.environ.get(ENGINE_ENV), default=COLLECT_DEFAULT) in (AUTO, RUST):
+    if requested_engine(os.environ.get(ENGINE_ENV), default=COLLECT_DEFAULT) in (AUTO, RUST):
         return load_collect_extension()[0]
     return None

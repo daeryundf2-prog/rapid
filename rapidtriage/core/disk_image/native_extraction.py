@@ -149,6 +149,7 @@ def recover_raw_image(
     parts_doubt: str,
     partition_start_sector: int | None,
     on_progress: ExtractProgress | None,
+    converted: bool = False,
 ) -> NativeRawRecovery:
     try:
         result = e01_native.extract_e01_native(
@@ -159,6 +160,7 @@ def recover_raw_image(
             system_dir=stage / "_system",
             on_progress=on_progress,
             raw=True,
+            converted=converted,
         )
     except Exception as exc:
         reason = with_parts_problem(exc, parts_problem or parts_doubt)

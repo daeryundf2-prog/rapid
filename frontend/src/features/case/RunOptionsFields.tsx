@@ -174,6 +174,20 @@ export function RunOptionsFields({
             />{" "}
             파일 추출
           </label>
+          <label htmlFor={id("read-image-on-demand")}>
+            <input
+              id={id("read-image-on-demand")}
+              type="checkbox"
+              checked={form.readImageOnDemand}
+              onChange={(e) => onChange("readImageOnDemand", e.target.checked)}
+              aria-describedby={id("read-image-on-demand-note")}
+            />{" "}
+            이미지의 파일을 꺼내지 않고 처리
+          </label>
+          <p id={id("read-image-on-demand-note")} className="case-reason">
+            NTFS 이미지(E01, raw)에서 디스크를 덜 쓰지만 시간은 조금 더 걸립니다. 처리한 뒤에도 원본 이미지가
+            있어야 파일 내용을 볼 수 있습니다.
+          </p>
           {errors.extract && <p className="error-text">{errors.extract}</p>}
         </fieldset>
       )}

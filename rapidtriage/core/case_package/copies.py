@@ -7,7 +7,13 @@ from __future__ import annotations
 
 import re
 
-from ..e01_lazy import PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME
+from ..e01_lazy import (
+    FILLED_FILE_NAME,
+    PLAN_FILE_NAME,
+    SERVER_LOG_NAME,
+    STATS_FILE_NAME,
+    UNREAD_FILE_NAME,
+)
 from ..extract import DEFAULT_EXTRACT_MANIFEST_NAME
 from ..extraction_failures.deleted_listing import DELETED_FILE_LOG_NAME
 from ..extraction_failures.existing_listing import EXISTING_FILE_LOG_NAME
@@ -50,7 +56,7 @@ _IMAGE_FOLDERS = ("_e01", "_disk_image", "_archive_image", "_virtual_disk", "_vi
 _IMAGE_RECORDS = (
     E01_STAGE_STATUS_NAME, RAW_IMAGE_STAGE_STATUS_NAME, ADS_MAP_NAME, LONG_PATH_MAP_NAME, ZERO_BYTE_LISTING_NAME, EXTRACTION_FAILURES_NAME,
     EXTRACTION_INODE_MAP_NAME, FLS_LISTING_NAME, GAP_RECOVERY_SUMMARY_NAME, FAT_TIMES_NAME, TSK_RECOVER_STDERR_LOG_NAME,
-    PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME, "rapidtriage-lazy-tree.filled", "rapidtriage-lazy-tree-unread.jsonl",
+    PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME, FILLED_FILE_NAME, UNREAD_FILE_NAME,
     *(f"{SYSTEM_DIR_NAME}/{name}" for name in (DELETED_FILE_LOG_NAME, EXISTING_FILE_LOG_NAME, FAT_ENTRY_LOG_NAME)),
 )  # fmt: skip
 _RECORDS = frozenset(one_spelling(name) for name in (

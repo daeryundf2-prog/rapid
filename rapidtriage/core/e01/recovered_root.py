@@ -11,8 +11,8 @@ from itertools import islice
 from pathlib import Path
 
 from ..audit import compute_sha256
-from ..e01_extract_engine import E01_CATALOG_FILE_NAME
-from ..e01_lazy import lazy_requested
+from ..e01_lazy import TreePlan
+from ..on_demand_open import is_tree
 from ..read_ahead import read_ahead
 from .contract import DIRECT_IMAGE_HASH_LIMIT_BYTES
 
@@ -53,23 +53,6 @@ def _files_in_fixed_order(root: Path) -> Iterator[Path]:
             yield Path(top) / name
 
 
-def _catalog_digests(root: Path) -> dict[str, tuple[int, str]]:
-    """``{relative path: (size, sha256)}`` from the catalog pass beside an on-demand tree: the
-    digest of the bytes the tree serves, read once from the image, so the manifest need not read
-    each file back through the Projected File System."""
-    path = root.parent / E01_CATALOG_FILE_NAME
-    digests: dict[str, tuple[int, str]] = {}
-    try:
-        with path.open("rb") as stream:
-            for line in stream:
-                row = json.loads(line)
-                if row.get("error") is None and not row.get("hash_skipped") and row.get("sha256"):
-                    digests[str(row["path"])] = (int(row["size"]), str(row["sha256"]))
-    except (OSError, ValueError):
-        return {}
-    return digests
-
-
 def build_recovered_root_manifest(
     root: Path,
     *,
@@ -77,7 +60,7 @@ def build_recovered_root_manifest(
     max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES,
 ) -> dict[str, object]:
     entries: list[dict[str, object]] = []
-    cataloged = _catalog_digests(root) if lazy_requested() else {}
+    plan = TreePlan(root) if is_tree(root) else None
     total_size = 0
     counts: Counter[str] = Counter()
 
@@ -93,9 +76,9 @@ def build_recovered_root_manifest(
         }
         if stat.st_size > max_hash_bytes:
             return {**row, "hash_status": "skipped-large-file", "hash_limit_bytes": max_hash_bytes}
-        cataloged_digest = cataloged.get(path.relative_to(root).as_posix())
-        if cataloged_digest is not None and cataloged_digest[0] == stat.st_size:
-            return {**row, "sha256": cataloged_digest[1], "hash_status": "computed"}
+        planned = None if plan is None else plan.content(path)
+        if planned is not None and planned.hashes is not None and planned.size == stat.st_size:
+            return {**row, "sha256": planned.hashes[2], "hash_status": "computed"}
         try:
             return {**row, "sha256": compute_sha256(path), "hash_status": "computed"}
         except OSError as exc:
@@ -107,6 +90,8 @@ def build_recovered_root_manifest(
         total_size += int(row.get("size") or 0)  # type: ignore[call-overload]
         entries.append(row)
     truncated = next(files, None) is not None
+    if plan is not None:
+        plan.close()
     return {
         "profile_version": "e01-recovered-root-manifest-v1",
         "root": str(root),

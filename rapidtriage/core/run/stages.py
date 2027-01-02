@@ -23,6 +23,7 @@ from ..docs import (
     run_docs_search,
     write_result,
 )
+from ..e01_lazy import forget_unread_files
 from ..evidence_state import EvidenceState, stable_state
 from ..extract import build_disabled_extract_payload, run_extract
 from ..files import release_evidence_listings, run_files_scan
@@ -110,6 +111,7 @@ def _run_triage_stages(
     run_started_at = dt.datetime.now(dt.timezone.utc)
     scan_input_root = derive_child_input_root(input_root, input_root.root_path)
     if image_result is not None:
+        forget_unread_files(image_result.extract_dir)
         write_result(image_result.to_dict(), image_metadata_output(image_result, paths.output_dir).path)
     proof = prove_run_input(
         input_root,

@@ -287,6 +287,9 @@
           "description": "Run-plan groups skipped before the run started (r4 run plan).",
           "items": {"type": "string"}
         },
+        "read_image_on_demand": {
+          "type": "boolean"
+        },
         "memory_residue": {
           "type": "boolean"
         },

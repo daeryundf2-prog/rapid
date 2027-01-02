@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 E01_REQUIRED_TOOLS = ("ewfmount", "mmls", "tsk_recover")
 E01_SUFFIXES = (".e01", ".ex01")
+RESUME_REFUSED = "이어서 처리할 수 없습니다"
 DIRECT_IMAGE_HASH_LIMIT_BYTES = 128 * 1024 * 1024
 E01_STAGE_CHECKPOINT_NAME = "rapidtriage-e01-stage-status.json"
 E01_STAGE_CHECKPOINT_VERSION = "e01-stage-checkpoint-v2"

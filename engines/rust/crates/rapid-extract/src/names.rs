@@ -7,10 +7,13 @@
 //! directory written for another record (checked before writing). A planning walk has no drive to
 //! ask; the parallel copy checks that no two planned paths meet on the drive.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// On Windows without the system-wide long-path opt-in, `CreateDirectoryW` (`mkdir`) fails from
 /// this length even through a `parents=True` chain: the kernel reserves room for an 8.3-style
@@ -43,6 +46,37 @@ pub fn windows_long_path_blocked(path: &Path, floor: usize) -> bool {
 #[cfg(not(windows))]
 pub fn windows_long_path_blocked(_path: &Path, _floor: usize) -> bool {
     false
+}
+
+/// The path as Windows compares names: each UTF-16 unit on its own, by the system's own table.
+#[cfg(windows)]
+fn folded_units(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    extern "system" {
+        fn RtlUpcaseUnicodeChar(unit: u16) -> u16;
+    }
+    // SAFETY: takes a number and returns one.
+    path.as_os_str()
+        .encode_wide()
+        .map(|unit| unsafe { RtlUpcaseUnicodeChar(unit) })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn folded_units(path: &Path) -> Vec<u16> {
+    path.to_string_lossy()
+        .encode_utf16()
+        .map(|unit| {
+            let mut upper = char::from_u32(unit.into())
+                .into_iter()
+                .flat_map(char::to_uppercase);
+            match (upper.next(), upper.next()) {
+                (Some(one), None) => u16::try_from(one as u32).unwrap_or(unit),
+                _ => unit,
+            }
+        })
+        .collect()
 }
 
 /// The `OSError` Python's `mkdir`/`open` would raise for a path [`windows_long_path_blocked`]
@@ -181,16 +215,52 @@ pub struct UninitializedTail {
 
 /// `_OutputEntry`: one recovered file or directory.
 struct Entry {
-    parent: Option<usize>,
-    base: String,
-    segment: Option<u64>,
+    parent: Option<u32>,
     sequence: Option<u16>,
-    source_name: String,
-    source_path: Option<String>,
+    segment: Option<u64>,
+    base: Box<str>,
+    /// The record's own name, where `base` is not it.
+    source_name: Option<Box<str>>,
+    /// What only a directory, or a file already written, has: a volume holds millions of files.
+    placed: Option<Box<Placed>>,
+}
+
+#[derive(Default)]
+struct Placed {
     path: Option<PathBuf>,
     identity: Option<FileId>,
     /// Entries below this directory, by MFT segment.
-    children: HashMap<u64, usize>,
+    children: HashMap<u64, u32>,
+}
+
+impl Entry {
+    fn new(parent: Option<usize>, base: &str) -> Self {
+        Entry {
+            parent: parent.map(index),
+            sequence: None,
+            segment: None,
+            base: base.into(),
+            source_name: None,
+            placed: None,
+        }
+    }
+
+    fn placed(&mut self) -> &mut Placed {
+        self.placed.get_or_insert_default()
+    }
+
+    fn path(&self) -> Option<&PathBuf> {
+        self.placed.as_ref()?.path.as_ref()
+    }
+
+    fn source_name(&self) -> &str {
+        self.source_name.as_ref().unwrap_or(&self.base)
+    }
+}
+
+/// An index into [`OutputNames::entries`]; an NTFS volume holds fewer records than that.
+fn index(id: usize) -> u32 {
+    u32::try_from(id).expect("fewer than 2^32 recovered records")
 }
 
 /// `_OutputNames`. Counters go to the caller's `renamed` / `unresolved` stats.
@@ -199,7 +269,10 @@ pub struct OutputNames {
     /// No drive: names are only checked against each other (the parallel copy's plan).
     planning: bool,
     root_made: bool,
-    paths: HashMap<PathBuf, usize>,
+    /// The owner of every name handed out, by [`OutputNames::key`]: a volume holds millions of paths.
+    paths: HashMap<[u64; 2], u32>,
+    /// Names that differ in case only are the same name, as on a Windows drive.
+    folds_case: bool,
     live: HashMap<FileId, usize>,
     /// Directories handed out, in walk order (the root first).
     pub dirs: Vec<PathBuf>,
@@ -209,35 +282,50 @@ pub struct OutputNames {
 
 impl OutputNames {
     pub fn new(root: &Path, reserve_deleted_dir: bool, planning: bool) -> Self {
-        let entry = |parent, base: &str, source_path: Option<String>| Entry {
-            parent,
-            base: base.to_string(),
-            segment: None,
-            sequence: None,
-            source_name: base.to_string(),
-            source_path,
-            path: None,
-            identity: None,
-            children: HashMap::new(),
-        };
-        let mut root_entry = entry(None, "", Some(String::new()));
-        root_entry.path = Some(root.to_path_buf());
+        let mut root_entry = Entry::new(None, "");
+        root_entry.placed().path = Some(root.to_path_buf());
         let mut names = OutputNames {
-            entries: vec![root_entry, entry(Some(ROOT), DELETED_SWEEP_DIR, None)],
+            entries: vec![root_entry, Entry::new(Some(ROOT), DELETED_SWEEP_DIR)],
             planning,
             root_made: false,
             paths: HashMap::new(),
+            folds_case: false,
             live: HashMap::new(),
             dirs: Vec::new(),
             report: Vec::new(),
             uninitialized: Vec::new(),
         };
         if reserve_deleted_dir {
-            names
-                .paths
-                .insert(root.join(DELETED_SWEEP_DIR), DELETED_DIR);
+            let key = names.key(&root.join(DELETED_SWEEP_DIR));
+            names.paths.insert(key, index(DELETED_DIR));
         }
         names
+    }
+
+    /// Plan for a drive that opens one file by every spelling of its name: two records whose names
+    /// differ in case only get two names, as [`OutputNames::taken`] finds on the drive itself.
+    pub fn fold_case(&mut self) {
+        let reserved = std::mem::take(&mut self.paths);
+        self.folds_case = true;
+        if !reserved.is_empty() {
+            let root = self.entries[ROOT].path().cloned().unwrap_or_default();
+            let key = self.key(&root.join(DELETED_SWEEP_DIR));
+            self.paths.insert(key, index(DELETED_DIR));
+        }
+    }
+
+    /// 128 bits of hash stand for a path; equal ones of two paths would only tag a name.
+    fn key(&self, path: &Path) -> [u64; 2] {
+        let folded = self.folds_case.then(|| folded_units(path));
+        [0u8, 1].map(|half| {
+            let mut hasher = DefaultHasher::new();
+            half.hash(&mut hasher);
+            match &folded {
+                Some(units) => units.hash(&mut hasher),
+                None => path.hash(&mut hasher),
+            }
+            hasher.finish()
+        })
     }
 
     /// `_OutputEntry.child`: the entry of MFT record `segment` below directory `parent` (one per
@@ -250,34 +338,39 @@ impl OutputNames {
         sequence: u16,
         source_name: &str,
     ) -> usize {
-        if let Some(&found) = self.entries[parent].children.get(&segment) {
-            return found;
-        }
-        let source_path = self.entries[parent].source_path.as_ref().map(|path| {
-            if path.is_empty() {
-                source_name.to_string()
-            } else {
-                format!("{path}/{source_name}")
-            }
-        });
         let id = self.entries.len();
-        self.entries.push(Entry {
-            parent: Some(parent),
-            base,
-            segment: Some(segment),
-            sequence: Some(sequence),
-            source_name: source_name.to_string(),
-            source_path,
-            path: None,
-            identity: None,
-            children: HashMap::new(),
-        });
-        self.entries[parent].children.insert(segment, id);
-        id
+        let known = self.entries[parent].placed().children.entry(segment);
+        let found = *known.or_insert(index(id)) as usize;
+        if found == id {
+            self.entries.push(Entry {
+                segment: Some(segment),
+                sequence: Some(sequence),
+                source_name: (source_name != base).then(|| source_name.into()),
+                ..Entry::new(Some(parent), &base)
+            });
+        }
+        found
     }
 
     pub fn parent(&self, id: usize) -> usize {
-        self.entries[id].parent.unwrap_or(ROOT)
+        self.entries[id]
+            .parent
+            .map_or(ROOT, |parent| parent as usize)
+    }
+
+    /// Volume path of entry `id`'s record (`None` for deleted records, which have no directory).
+    fn source_path(&self, id: usize) -> Option<String> {
+        let mut names = Vec::new();
+        let mut at = id;
+        while at != ROOT {
+            if at == DELETED_DIR {
+                return None;
+            }
+            names.push(self.entries[at].source_name());
+            at = self.parent(at);
+        }
+        names.reverse();
+        Some(names.join("/"))
     }
 
     pub fn base(&self, id: usize) -> &str {
@@ -285,8 +378,13 @@ impl OutputNames {
     }
 
     fn taken(&mut self, path: &Path, id: usize) -> bool {
-        if *self.paths.entry(path.to_path_buf()).or_insert(id) != id {
-            return true;
+        let key = self.key(path);
+        match self.paths.get(&key) {
+            Some(&owner) if owner as usize != id => return true,
+            Some(_) => {}
+            None => {
+                self.paths.insert(key, index(id));
+            }
         }
         if self.planning {
             return false;
@@ -314,8 +412,11 @@ impl OutputNames {
             #[allow(clippy::clone_on_copy)]
             self.live.insert(identity.clone(), id);
         }
-        self.entries[id].path = Some(path.to_path_buf());
-        self.entries[id].identity = identity;
+        if !self.planning || kind == "directory" {
+            let placed = self.entries[id].placed();
+            placed.path = Some(path.to_path_buf());
+            placed.identity = identity;
+        }
         if attempt > 0 {
             *renamed += 1;
             self.record(id, kind, "renamed", Some(path));
@@ -327,7 +428,7 @@ impl OutputNames {
         if self.report.len() >= REPORT_LIMIT {
             return;
         }
-        let root = self.entries[ROOT].path.clone().unwrap_or_default();
+        let root = self.entries[ROOT].path().cloned().unwrap_or_default();
         let output_path = path.map(|path| {
             path.strip_prefix(&root)
                 .unwrap_or(path)
@@ -341,8 +442,8 @@ impl OutputNames {
             status,
             kind,
             output_path,
-            source_name: entry.source_name.clone(),
-            source_path: entry.source_path.clone(),
+            source_name: entry.source_name().to_string(),
+            source_path: self.source_path(id),
             mft_segment: entry.segment,
             mft_sequence: entry.sequence,
         });
@@ -361,8 +462,8 @@ impl OutputNames {
         }
         let entry = &self.entries[id];
         self.uninitialized.push(UninitializedTail {
-            source_name: entry.source_name.clone(),
-            source_path: entry.source_path.clone(),
+            source_name: entry.source_name().to_string(),
+            source_path: self.source_path(id),
             mft_segment: entry.segment,
             mft_sequence: entry.sequence,
             size,
@@ -375,7 +476,7 @@ impl OutputNames {
     /// folder before the run, say) the caller counts.
     pub fn directory(&mut self, id: usize, renamed: &mut i128) -> io::Result<Option<PathBuf>> {
         let Some(parent) = self.entries[id].parent else {
-            let root = self.entries[id].path.clone().unwrap_or_default();
+            let root = self.entries[id].path().cloned().unwrap_or_default();
             if !self.root_made {
                 if windows_long_path_blocked(&root, DIR_PATH_FLOOR) {
                     return Err(long_path_error(&root));
@@ -388,10 +489,10 @@ impl OutputNames {
             }
             return Ok(Some(root));
         };
-        if let Some(path) = &self.entries[id].path {
+        if let Some(path) = self.entries[id].path() {
             return Ok(Some(path.clone()));
         }
-        let Some(parent_path) = self.directory(parent, renamed)? else {
+        let Some(parent_path) = self.directory(parent as usize, renamed)? else {
             return Ok(None);
         };
         for attempt in 0..ATTEMPTS {
@@ -424,7 +525,7 @@ impl OutputNames {
     }
 
     /// The path planned for file entry `id` in `parent` (no drive); `None` when no name is left.
-    pub fn plan_file(&mut self, id: usize, parent: &Path, renamed: &mut i128) -> Option<PathBuf> {
+    pub fn plan_file(&mut self, id: usize, parent: &Path, renamed: &mut i128) -> Option<Arc<Path>> {
         for attempt in 0..ATTEMPTS {
             let path = parent.join(tagged_name(
                 &self.entries[id].base,
@@ -432,7 +533,7 @@ impl OutputNames {
                 attempt,
             ));
             if !self.taken(&path, id) && self.claim(id, &path, None, "file", attempt, renamed) {
-                return Some(path);
+                return Some(path.into());
             }
         }
         None
@@ -456,7 +557,7 @@ impl OutputNames {
             if self.taken(&path, id) {
                 continue;
             }
-            self.entries[id].path = Some(path.clone());
+            self.entries[id].placed().path = Some(path.clone());
             // Not truncated before the check: the path may reach another record's file.
             let file = fs::OpenOptions::new()
                 .write(true)
@@ -475,10 +576,10 @@ impl OutputNames {
     /// `_OutputNames.discard`: remove file entry `id`'s file after a failed copy; its name stays
     /// taken.
     pub fn discard(&mut self, id: usize) {
-        if let Some(identity) = self.entries[id].identity.take() {
+        if let Some(identity) = self.entries[id].placed().identity.take() {
             self.live.remove(&identity);
         }
-        if let Some(path) = &self.entries[id].path {
+        if let Some(path) = self.entries[id].path() {
             let _ = fs::remove_file(path);
         }
     }
@@ -486,7 +587,27 @@ impl OutputNames {
 
 #[cfg(test)]
 mod tests {
-    use super::tagged_name;
+    use super::{tagged_name, OutputNames, ROOT};
+    use std::path::Path;
+
+    #[test]
+    fn a_plan_for_windows_gives_names_that_differ_in_case_only_two_names() {
+        for (folds, second) in [(false, "foo.txt"), (true, "foo~mft8.txt")] {
+            let mut names = OutputNames::new(Path::new(""), true, true);
+            if folds {
+                names.fold_case();
+            }
+            let mut renamed = 0;
+            let mut planned = Vec::new();
+            for (segment, name) in [(7, "Foo.txt"), (8, "foo.txt"), (9, "보고서.txt")] {
+                let id = names.child(ROOT, name.into(), segment, 1, name);
+                planned.push(names.plan_file(id, Path::new(""), &mut renamed).unwrap());
+            }
+            let planned: Vec<_> = planned.iter().map(|path| path.to_str().unwrap()).collect();
+            assert_eq!(planned, ["Foo.txt", second, "보고서.txt"]);
+            assert_eq!(renamed, i128::from(folds));
+        }
+    }
 
     #[test]
     fn tagged_names_match_python() {

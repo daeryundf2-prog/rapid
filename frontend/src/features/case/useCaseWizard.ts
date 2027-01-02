@@ -122,6 +122,7 @@ export function useCaseWizard({
     mode: runForm.mode,
     readOnly: runForm.readOnly,
     overwrite: runForm.overwrite,
+    readImageOnDemand: runForm.readImageOnDemand,
   });
   const submitReason = busy
     ? "처리 중입니다"

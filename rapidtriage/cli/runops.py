@@ -301,7 +301,7 @@ def _load_run_audit(audit_path: Path, parser: argparse.ArgumentParser) -> tuple[
 def _apply_recorded_options(args: argparse.Namespace, parser: argparse.ArgumentParser, options: Mapping[str, object]) -> None:
     args.mode = options.get("mode")
     args.input_kind = options.get("input_kind")
-    for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve"):
+    for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve", "read_image_on_demand"):
         setattr(args, name, bool(options.get(name)))
     args.case_db = bool(options.get("case_db", True))
     # WHY: Older audit receipts omit the profile but used the full digest set.
@@ -763,6 +763,7 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
                 dry_run=args.dry_run,
                 read_only=args.read_only,
                 allow_output_in_evidence=args.allow_output_in_evidence,
+                read_image_on_demand=getattr(args, "read_image_on_demand", False),
                 max_extract_size_bytes=args.max_extract_size_bytes,
                 max_file_count=args.max_file_count,
                 memory_cap_bytes=args.memory_cap_bytes,

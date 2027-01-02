@@ -51,3 +51,9 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 # WHY: the csv module refuses fields over 131,072 characters, and one long message or event payload then ended the
 # whole evidence file. The limit belongs to the process; it still bounds the field that an unclosed quote opens.
 csv.field_size_limit(16 * 1024 * 1024)
+
+if "RAPIDTRIAGE_ON_DEMAND_TREES" in os.environ:
+    # WHY: a collection process reads the evidence of an on-demand E01 tree that its parent serves.
+    from .core.on_demand_open import attach_inherited
+
+    attach_inherited()

@@ -10,8 +10,14 @@ from pathlib import Path
 
 from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
-from .. import collection_index, telemetry
+from .. import collection_index, on_demand_open, telemetry
 from ..approved_inputs import FileIdentity
+from ..e01_lazy import (
+    finish_run_reading,
+    processed_below,
+    reading_images_on_demand,
+    remember_evidence,
+)
 from ..evidence_state import LIVE, OUTPUT_INSIDE, EvidenceState, evidence_state
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
@@ -110,6 +116,7 @@ def run_triage_mode(
     replay_of: Mapping[str, object] | None = None,
     run_id: str | None = None,
     allow_output_in_evidence: bool = False,
+    read_image_on_demand: bool = False,
 ) -> dict[str, object]:
     """Run every triage stage for ``root`` into ``output_dir``.
 
@@ -201,6 +208,12 @@ def run_triage_mode(
     )
     if output_check.level == BLOCK:
         raise OutputFolderRefused(output_check.message)
+    remember_evidence(source_path)
+    if source_path.is_dir() and (tree := processed_below(source_path)) is not None:
+        raise OutputFolderRefused(
+            f"증거 폴더 안에서 다른 처리 작업이 결과를 만들고 있어 처리하지 않았습니다: {tree}. 처리하는 동안 증거가 바뀌기 때문입니다. "
+            "그 작업이 끝난 뒤 다시 하세요."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     with _claimed_output_dir(output_dir):
         # A resumed run reuses stage outputs (manifest/docs/files/timeline/...)
@@ -288,16 +301,17 @@ def run_triage_mode(
             if not evidence_before.digest and not (resume and RunPaths(output_dir).fingerprint.is_file()):
                 set_unproven_copy_aside(output_dir)
             try:
-                input_root, image_result = prepare_run_input_root(
-                    root,
-                    input_kind=input_kind,
-                    run_id=progress.run_id,
-                    output_dir=output_dir,
-                    e01_partition_start_sector=e01_partition_start_sector,
-                    on_extract_progress=extract_reporter,
-                    approved_inputs=approved_inputs,
-                    source_state=evidence_before.digest,
-                )
+                with reading_images_on_demand(read_image_on_demand, replacing=overwrite and not resume):
+                    input_root, image_result = prepare_run_input_root(
+                        root,
+                        input_kind=input_kind,
+                        run_id=progress.run_id,
+                        output_dir=output_dir,
+                        e01_partition_start_sector=e01_partition_start_sector,
+                        on_extract_progress=extract_reporter,
+                        approved_inputs=approved_inputs,
+                        source_state=evidence_before.digest,
+                    )
             finally:
                 # The last throttled-away update: the task ends on the recovered tree's real counts.
                 extract_reporter.flush()
@@ -344,6 +358,7 @@ def run_triage_mode(
                         keywords=keywords,
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
+                        read_image_on_demand=read_image_on_demand,
                         evidence_state=evidence_before,
                         image_partition=getattr(image_result, "partition_start_sector", None),
                         unread_partitions=left_partitions,
@@ -358,6 +373,8 @@ def run_triage_mode(
             control_watcher.stop()
             progress.fail(exc)
             raise
+        finally:
+            finish_run_reading(output_dir)
         control_watcher.stop()
         # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
         progress.finish()
@@ -438,7 +455,8 @@ def _evidence_scope(
         path_is_within(output_dir, input_root.root_path)
         and not inner_dir_pruned_below(input_root.root_path, output_dir)
     )
-    use_index = not live_output and collection_index_enabled()
+    # WHY: provenance: without the index every collector opens its files, and opening one of an on-demand E01 tree reads all of it.
+    use_index = not live_output and (collection_index_enabled() or on_demand_open.serves(input_root.root_path))
     cache_enabled = False
     try:
         with collection_index.private_scratch(input_root.root_path, output_dir.parent, output_dir) as private:

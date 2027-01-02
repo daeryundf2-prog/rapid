@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import json
 import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -12,6 +13,7 @@ from .collector_errors import (
     REASON_PERMISSION,
     classify_collector_error,
 )
+from .e01_lazy import left_without_content
 from .emptied_results import is_row
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
@@ -230,6 +232,8 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
     # and fresh digests from the same open file without resolving the path again.
     unhashed: dict[str, object] = {}
     try:
+        if problem := left_without_content(source_path):
+            raise OSError(errno.EIO, problem)
         with source_path.open("rb") as handle:
             stat_result = os.fstat(handle.fileno())
             hashes = hash_stream(handle)

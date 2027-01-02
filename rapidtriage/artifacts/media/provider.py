@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
+from ...core.on_demand_open import filled_ahead
 from .._coverage import isolated_rows
 from .._walk import sorted_evidence_files
 from .av_sidecars import media_preview_candidates
@@ -52,7 +53,7 @@ class MediaImageProvider:
             for path in paths if path.suffix.lower() in AV_EXTENSIONS
             for candidate in media_preview_candidates(path) if str(candidate) in images
         }
-        with _media_hash_queue(self.media_hash_profile) as queue:
+        with filled_ahead(path for path in paths if str(path) in images), _media_hash_queue(self.media_hash_profile) as queue:
             for path in queue.ordered_paths(paths, posters):
                 yield from isolated_rows(self.name, path, lambda path=path: (self._record(path, queue),), subject_ko="사진·영상 파일을")
 

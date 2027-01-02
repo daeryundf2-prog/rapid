@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -88,6 +89,23 @@ class RowFileTests(unittest.TestCase):
         path = self.root / "repeated.json"
         path.write_text(json.dumps({"command": "artifacts", "kind": "repeated", "artifacts": rows}), encoding="utf-8")
         return path
+
+
+class StoppedReaderTests(unittest.TestCase):
+    def test_the_error_that_stops_a_reader_of_the_timeline_is_the_one_that_is_told(self) -> None:
+        """Windows removes no file that a reader keeps open."""
+        event = {"timestamp": "2024-01-01T00:00:00Z", "source": "a", "path": "b"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "events.sqlite3"
+            with self.assertRaisesRegex(OSError, "full"), EventSpool(path) as spool:
+                for _number in range(3_000):
+                    spool.append(dict(event))
+                events = spool.encoded()
+                next(events)
+                raise OSError("the drive is full")
+            self.assertFalse(path.exists())
+            with self.assertRaises(sqlite3.ProgrammingError):
+                list(events)
 
 
 if __name__ == "__main__":

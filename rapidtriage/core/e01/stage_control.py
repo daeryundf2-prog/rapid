@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .contract import stable_manifest_sha256
+from .contract import RESUME_REFUSED, stable_manifest_sha256
 
 E01_FAILURE_GUIDANCE: dict[str, dict[str, object]] = {
     "missing-tool": {
@@ -65,6 +65,11 @@ E01_FAILURE_GUIDANCE: dict[str, dict[str, object]] = {
             "On macOS/Linux, verify FUSE/libewf permissions; on Windows, a Sleuth Kit build with EWF support can read the image directly, otherwise use WSL2 or a trusted export.",
         ],
     },
+    "resume-refused": {
+        "title": "이어서 처리하지 않았습니다",
+        "analyst_message": "앞 처리의 준비 자료를 그대로 쓸 수 없어 멈췄습니다. 결과가 섞이지 않게 아무것도 새로 읽지 않았습니다.",
+        "next_actions": ["아래 까닭을 없앤 뒤 다시 이어서 처리하거나, 새 결과 폴더에 처음부터 처리하세요."],
+    },
     "external-tool-failure": {
         "title": "External forensic tool failed",
         "analyst_message": "libewf or Sleuth Kit returned an error during mount, partition enumeration, or recovery.",
@@ -78,7 +83,9 @@ E01_FAILURE_GUIDANCE: dict[str, dict[str, object]] = {
 
 def e01_failure_guidance(message: str) -> dict[str, object]:
     lowered = message.lower()
-    if "requires external tools" in lowered or "missing e01 tools" in lowered:
+    if message.startswith(RESUME_REFUSED):
+        category = "resume-refused"
+    elif "requires external tools" in lowered or "missing e01 tools" in lowered:
         category = "missing-tool"
     elif any(token in lowered for token in ("bitlocker", "encrypted", "locked volume", "decrypt")):
         category = "encrypted-volume"

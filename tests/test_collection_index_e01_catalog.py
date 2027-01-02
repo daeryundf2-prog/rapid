@@ -1,16 +1,14 @@
-"""Stage S1: ``collection_index`` reads a prepare-stage E01 catalog instead of opening each
-extracted file, behind ``RAPIDTRIAGE_E01_CATALOG`` (default off).
+"""``collection_index`` takes heads and hashes from the plan of an on-demand E01 tree instead of opening each file.
 
 Builds one synthetic NTFS volume (``tests/ntfs_volume_gen.py``), extracts it with the Rust
-engine into ``<stage>/fs`` and writes ``<stage>/catalog.jsonl`` next to it (the same layout
-``e01.py``'s prepare stage produces), then builds ``CollectionIndex`` over ``stage`` with the
-flag on and off and compares.
+engine into ``<stage>/fs`` and writes the catalog and plan of an on-demand tree next to it, then builds
+``CollectionIndex`` over ``stage`` with an on-demand tree requested and not, and compares.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
-import json
 import os
 import tempfile
 import unittest
@@ -18,7 +16,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core import collection_index as collect
-from rapidtriage.core import e01_extract_engine, e01_native
+from rapidtriage.core import (
+    e01_extract_engine,
+    e01_lazy,
+    e01_native,
+    native_engines,
+)
 from tests.ntfs_volume_gen import PARTITION_SECTOR, SECTOR, build_disk_image
 
 REQUIRE = os.environ.get("RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT") == "1"
@@ -28,6 +31,13 @@ COLLECT_ENGINE_ENV = "RAPIDTRIAGE_COLLECT_ENGINE"
 def _missing() -> str:
     module, problem = e01_extract_engine.load_extract_extension()
     return "" if module is not None else f"rapid_extract_native unavailable: {problem}"
+
+
+def _contents(index: collect.CollectionIndex) -> dict[str, collect.index.Content]:
+    """What the index says of each file; that of an on-demand tree is not kept, only looked up."""
+    found = ((entry.path, index.content.get(entry.path)) for entry in index.glob_entries())
+    return {path: record for path, record in found if record is not None}
+
 
 
 class CatalogBackedIndexTests(unittest.TestCase):
@@ -50,7 +60,7 @@ class CatalogBackedIndexTests(unittest.TestCase):
         cls.stage = Path(cls.temp.name) / "stage"
         cls.extract_dir = cls.stage / "fs"
         cls.extract_dir.mkdir(parents=True)
-        env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
+        env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust", native_engines.E01_MATERIALIZE_ENV: "full"}
         with patch.dict(os.environ, env), patch.object(
             e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
         ):
@@ -59,13 +69,18 @@ class CatalogBackedIndexTests(unittest.TestCase):
             raise unittest.SkipTest("Rust E01 extraction engine did not run on this image")
 
         cls.catalog_path = cls.stage / e01_extract_engine.E01_CATALOG_FILE_NAME
-        with patch.dict(os.environ, {e01_extract_engine.E01_CATALOG_ENV: "1"}):
-            catalog_status = e01_extract_engine.run_e01_catalog(
-                segments=[image], byte_offset=partition_offset, size=partition_size, out_path=cls.catalog_path,
-            )
+        catalog_status = e01_extract_engine.run_e01_catalog(
+            segments=[image], byte_offset=partition_offset, size=partition_size, out_path=cls.catalog_path,
+        )
         if not catalog_status["written"] or catalog_status["files"] == 0:
             raise unittest.SkipTest(f"catalog pass did not produce rows: {catalog_status}")
         cls.catalog_files = catalog_status["files"]
+        cls.write_plan()
+
+    @classmethod
+    def write_plan(cls, change=lambda entry: entry) -> None:
+        entries = e01_lazy.plan_entries([], e01_lazy.catalog_rows(cls.catalog_path))
+        e01_lazy.write_plan(e01_lazy.plan_path_for(cls.extract_dir), filter(None, map(change, entries)), {})
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -78,14 +93,13 @@ class CatalogBackedIndexTests(unittest.TestCase):
                 self.fail(missing)
             self.skipTest(missing)
 
-    def _build_index(self, *, catalog_flag: bool, count_reads: list[str] | None = None) -> collect.CollectionIndex:
+    def _build_index(self, *, on_demand: bool, count_reads: list[str] | None = None) -> collect.CollectionIndex:
         index = collect.CollectionIndex(self.stage)
         self.addCleanup(index.close)
-        env = {e01_extract_engine.E01_CATALOG_ENV: "1"} if catalog_flag else {}
         # WHY: forcing the executor's ``_scan_file`` loop (never the native scan module) means
         # ``count_reads`` sees every byte-read open the index itself performs.
-        env[COLLECT_ENGINE_ENV] = "python"
-        patches = [patch.dict(os.environ, env)]
+        patches = [patch.dict(os.environ, {COLLECT_ENGINE_ENV: "python"})]
+        patches.append(patch.object(collect.index, "is_tree", lambda folder: on_demand and Path(folder) == self.extract_dir))
         if count_reads is not None:
             real_scan_file = collect._scan_file
 
@@ -94,7 +108,9 @@ class CatalogBackedIndexTests(unittest.TestCase):
                 return real_scan_file(job, native_reader)
 
             patches.append(patch.object(collect.index, "_scan_file", counting))
-        with patches[0], (patches[1] if len(patches) > 1 else _noop()):
+        with contextlib.ExitStack() as stack:
+            for item in patches:
+                stack.enter_context(item)
             index.build(
                 lambda _path: False, scan_root=self.stage, known_good_limit=-1, media_hashes=True,
                 files_enabled=True, scratch_dir=Path(self.temp.name),
@@ -103,7 +119,7 @@ class CatalogBackedIndexTests(unittest.TestCase):
 
     def _content_snapshot(self, index: collect.CollectionIndex) -> dict[str, tuple]:
         snapshot = {}
-        for path, record in index.content.items():
+        for path, record in _contents(index).items():
             if not str(Path(path)).startswith(str(self.extract_dir)):
                 continue
             head = index.prefix(record, record.length)
@@ -111,16 +127,17 @@ class CatalogBackedIndexTests(unittest.TestCase):
         return snapshot
 
     def test_catalog_present_matches_catalog_absent(self) -> None:
-        with_catalog = self._build_index(catalog_flag=True)
-        without_catalog = self._build_index(catalog_flag=False)
+        with_catalog = self._build_index(on_demand=True)
+        without_catalog = self._build_index(on_demand=False)
         self.assertEqual(self._content_snapshot(with_catalog), self._content_snapshot(without_catalog))
-        for path, record in without_catalog.content.items():
-            if record.hashes is not None and path in with_catalog.content:
-                self.assertEqual(with_catalog.content[path].hashes, record.hashes)
+        planned = _contents(with_catalog)
+        for path, record in _contents(without_catalog).items():
+            if record.hashes is not None and path in planned:
+                self.assertEqual(planned[path].hashes, record.hashes)
 
     def test_catalog_records_carry_the_file_digests_even_unrequested(self) -> None:
-        index = self._build_index(catalog_flag=True)
-        records = {path: record for path, record in index.content.items() if path.startswith(str(self.extract_dir))}
+        index = self._build_index(on_demand=True)
+        records = {path: record for path, record in _contents(index).items() if path.startswith(str(self.extract_dir))}
         self.assertTrue(records)
         for path, record in records.items():
             data = Path(path).read_bytes()
@@ -134,80 +151,38 @@ class CatalogBackedIndexTests(unittest.TestCase):
                 path,
             )
 
-    def test_a_row_extraction_did_not_write_stays_absent_without_selective(self) -> None:
-        original = self.catalog_path.read_bytes()
-        self.addCleanup(self.catalog_path.write_bytes, original)
-        row = json.loads(original.splitlines()[0])
-        row["path"] = "never-written/too-long.bin"
-        self.catalog_path.write_bytes(original + json.dumps(row).encode() + b"\n")
-        index = self._build_index(catalog_flag=True)
-        self.assertIsNone(index.entry_for(str(self.extract_dir / "never-written" / "too-long.bin")))
-        self.assertEqual(index.catalog_only, {})
-
-    def test_heads_past_the_head_store_limit_come_from_the_catalog(self) -> None:
-        without_catalog = self._content_snapshot(self._build_index(catalog_flag=False))
-        with patch.object(collect.index, "MEMORY_HEAD_LIMIT", 0), patch.object(collect.index, "SCRATCH_HEAD_LIMIT", 0):
-            index = self._build_index(catalog_flag=True)
-            spilled = [
-                record for path, record in index.content.items()
-                if path.startswith(str(self.extract_dir)) and record.length
-            ]
-            self.assertTrue(spilled)
-            self.assertTrue(all(isinstance(record.head, collect.CatalogHead) for record in spilled))
-            self.assertEqual(self._content_snapshot(index), without_catalog)
+    def test_heads_come_from_the_catalog_and_stay_out_of_memory(self) -> None:
+        without_catalog = self._content_snapshot(self._build_index(on_demand=False))
+        index = self._build_index(on_demand=True)
+        spilled = [
+            record for path, record in _contents(index).items() if path.startswith(str(self.extract_dir)) and record.length
+        ]
+        self.assertTrue(spilled)
+        self.assertTrue(all(isinstance(record.head, e01_lazy.StoredHead) for record in spilled))
+        self.assertEqual(self._content_snapshot(index), without_catalog)
 
     def test_catalog_covered_files_are_not_reread(self) -> None:
         reads_without: list[str] = []
-        self._build_index(catalog_flag=False, count_reads=reads_without)
+        self._build_index(on_demand=False, count_reads=reads_without)
         reads_with: list[str] = []
-        self._build_index(catalog_flag=True, count_reads=reads_with)
+        self._build_index(on_demand=True, count_reads=reads_with)
         extract_reads_without = [p for p in reads_without if p.startswith(str(self.extract_dir))]
         extract_reads_with = [p for p in reads_with if p.startswith(str(self.extract_dir))]
         self.assertGreater(len(extract_reads_without), 0)
         self.assertEqual(extract_reads_with, [])
 
-    def test_flag_off_ignores_an_existing_catalog_file(self) -> None:
-        # WHY: the catalog JSONL file is on disk throughout this test class; off by default must
-        # still mean every file is read, proving the flag -- not the JSONL's mere presence -- gates it.
-        reads: list[str] = []
-        self._build_index(catalog_flag=False, count_reads=reads)
-        extract_reads = [p for p in reads if p.startswith(str(self.extract_dir))]
-        self.assertEqual(len(extract_reads), self.catalog_files)
-
-    def test_size_mismatch_and_error_rows_fall_back_to_reading(self) -> None:
-        rows = [json.loads(line) for line in self.catalog_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        self.assertGreaterEqual(len(rows), 2)
-        mismatched_row, error_row = rows[0], rows[1]
-        mutated = dict(mismatched_row)
-        mutated["size"] = mutated["size"] + 1
-        errored = dict(error_row)
-        errored["error"] = "synthetic read error"
-        other_rows = rows[2:]
-        tampered = Path(self.temp.name) / "tampered-catalog.jsonl"
-        tampered.write_text(
-            "\n".join(json.dumps(row) for row in (mutated, errored, *other_rows)) + "\n", encoding="utf-8",
+    def test_a_file_of_another_size_or_outside_the_plan_is_read(self) -> None:
+        entries = [entry for entry in e01_lazy.plan_entries([], e01_lazy.catalog_rows(self.catalog_path)) if not entry.is_dir]
+        resized, unplanned = entries[0].relpath, entries[1].relpath
+        self.addCleanup(self.write_plan)
+        self.write_plan(
+            lambda entry: None if entry.relpath == unplanned
+            else entry._replace(size=entry.size + 1) if entry.relpath == resized else entry
         )
-        original = self.catalog_path.read_bytes()
-        self.catalog_path.write_bytes(tampered.read_bytes())
-        try:
-            reads: list[str] = []
-            self._build_index(catalog_flag=True, count_reads=reads)
-        finally:
-            self.catalog_path.write_bytes(original)
-        extract_reads = {Path(p).relative_to(self.extract_dir).as_posix() for p in reads if p.startswith(str(self.extract_dir))}
-        self.assertIn(mismatched_row["path"], extract_reads)
-        self.assertIn(error_row["path"], extract_reads)
-        # WHY: every untouched catalog JSONL row stayed catalog-covered; only the two tampered
-        # rows triggered a read, pinning that the fallback is row-scoped, not all-or-nothing.
-        self.assertEqual(len(extract_reads), 2)
-
-
-class _noop:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, *exc):
-        return False
+        reads: list[str] = []
+        self._build_index(on_demand=True, count_reads=reads)
+        read = {Path(p).relative_to(self.extract_dir).as_posix() for p in reads if p.startswith(str(self.extract_dir))}
+        self.assertEqual(read, {resized, unplanned})
 
 
 if __name__ == "__main__":

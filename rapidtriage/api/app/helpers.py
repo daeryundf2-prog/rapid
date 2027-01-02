@@ -36,7 +36,7 @@ from ...core.e01 import (
     sleuthkit_direct_e01_probe,
     sleuthkit_direct_fs_probe,
 )
-from ...core.e01_lazy import on_demand_problem
+from ...core.e01_lazy import on_demand_problem, remember_evidence
 from ...core.e01_native.media import later_part_refusal
 from ...core.evidence import identify_evidence
 from ...core.forensic_accuracy import build_accuracy_gate
@@ -51,7 +51,11 @@ from ...core.jobs import (
     job_progress_view,
     run_output_dir,
 )
-from ...core.local_paths import CASE_DB_ROOTS_ENV, configured_root_entries
+from ...core.local_paths import (
+    CASE_DB_ROOTS_ENV,
+    configured_root_entries,
+    lexically_within,
+)
 from ...core.moved_run import evidence_locator, moved_folder_note
 from ...core.report_text import shown_run_messages
 from ...core.review_submission import present_case
@@ -167,6 +171,13 @@ def get_job(store: RunJobStore, run_id: str, *, allow_unconfined_import: bool = 
     if not allow_unconfined_import and is_unconfined_import(job):
         raise HTTPException(status_code=403, detail=UNCONFINED_IMPORT_MESSAGE)
     return job
+
+
+def remember_source(job: RunJob) -> None:
+    """Keep the evidence of a run from being written to. WHY: provenance: a summary can name files that the run took out itself as its source."""
+    source, output_dir = str(job.request.approved_root or job.request.root), job_output_dir(job)
+    if source and (output_dir is None or not lexically_within(source, str(output_dir))):
+        remember_evidence(source)
 
 
 def job_output_dir(job: RunJob) -> Path | None:

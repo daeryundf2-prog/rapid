@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ....core import collection_index
 from ....core.content_signatures import (
     RECYCLE_BIN_NAME,
     WINDOWS_MEMORY_FILE_NAMES,
@@ -171,10 +170,7 @@ def _signature_mismatch_record(
     mismatch_direction: str,
 ) -> ArtifactRecord:
     detected_kind = str(content["kind"])
-    # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare
-    # path.stat() could stat; collection_index.indexed_stat answers it from the catalog row
-    # instead, so a catalog-only mismatch no longer aborts the whole scan.
-    stat_result = collection_index.indexed_stat(path)
+    stat_result = path.stat()
     expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
     # WHY: a deleted file recovered from a cluster that another file uses now starts with the bytes of that file.
     reused = storage_reuse(path) == "start"

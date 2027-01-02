@@ -40,7 +40,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ...core.files.recorded_times import file_modified
-from ...core.link_safe_walk import entry_is_directory_link
+from ...core.link_safe_walk import entry_is_directory_link, lstat_is_link
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import quote_sqlite_identifier
@@ -304,7 +304,7 @@ def _ahnlab_folder_rows(folder: Path, provider: str, budget: RowBudget) -> Itera
     for child in children:
         if budget.exhausted:
             return
-        if child.is_symlink() or _is_dir_link(child):
+        if _is_link(child):
             continue
         if child.is_dir():
             if is_quarantine_name(child.name):
@@ -328,18 +328,11 @@ def _ahnlab_folder_rows(folder: Path, provider: str, budget: RowBudget) -> Itera
         yield _quarantine_record(quarantine, provider, context)
 
 
-def _is_dir_link(path: Path) -> bool:
-    """A junction / reparse-point directory (``Path.is_symlink`` misses junctions before 3.12)."""
-    is_junction = getattr(path, "is_junction", None)
+def _is_link(path: Path) -> bool:
     try:
-        if is_junction is not None and is_junction():
-            return True
-        if os.name == "nt":
-            attributes = int(getattr(path.lstat(), "st_file_attributes", 0) or 0)
-            return bool(attributes & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+        return lstat_is_link(path)
     except OSError:
         return True
-    return False
 
 
 def _product_records(

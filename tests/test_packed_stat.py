@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.core import files
-from rapidtriage.core.files.packed_stat import PackedStat, packed_stat
+from rapidtriage.core.packed_stat import PackedStat, packed_stat
 
 
 class PackedStatTests(unittest.TestCase):

@@ -6,6 +6,7 @@ import contextlib
 import datetime as dt
 import json
 import re
+import shutil
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -117,6 +118,9 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
         raise HTTPException(status_code=400, detail=str(exc))
     except OSError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+    if not manifest["entries"] and (unread := next((entry for entry in manifest["skipped"] if entry["reason"] == "unreadable"), None)):
+        shutil.rmtree(target, ignore_errors=True)
+        raise HTTPException(status_code=404, detail=f"원본 파일을 읽지 못해 추출하지 않았습니다: {unread['detail']}")
     display = EvidenceDisplay.for_run(job.summary or {})
     for name_of_list in ("entries", "skipped"):
         manifest[name_of_list] = [{"evidence_path": display.show(entry["original_path"]), **entry} for entry in manifest[name_of_list]]

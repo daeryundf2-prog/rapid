@@ -181,7 +181,7 @@ class RecordedPathTests(unittest.TestCase):
 
 
 class OnDemandTreeTests(unittest.TestCase):
-    """The plan of an on-demand tree, without the Windows feature that serves it."""
+    """The plan of an on-demand tree, without the process that serves it."""
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -194,29 +194,28 @@ class OnDemandTreeTests(unittest.TestCase):
         self.plan([self.image])
 
     def plan(self, segments: list[Path]) -> None:
-        rows = e01_lazy.plan_rows([("docs/a.txt", False, 5, None, None)], {})
-        meta = {"extract_dir": "D:\\recorded\\_e01\\fs", "segments": [str(item) for item in segments]}
+        rows = [e01_lazy.PlanEntry("docs/a.txt", False, 5, None, None, b"", 0)]
+        meta = {"extract_dir": "D:\\recorded\\_e01\\fs", "segments": [str(item) for item in segments], "image_structure": None}
         e01_lazy.write_plan(e01_lazy.plan_path_for(self.tree), rows, meta)
 
     def test_the_tree_of_a_moved_run_is_served_where_it_is_now(self) -> None:
-        with mock.patch.object(e01_lazy, "ensure_lazy_tree", return_value=True) as serve:
+        with mock.patch.object(e01_lazy, "serve_when_needed", return_value=True) as serve:
             self.assertEqual(e01_lazy.ensure_lazy_trees_below(self.base / "moved"), 1)
         serve.assert_called_once_with(self.tree)
 
     def test_an_unreadable_file_says_which_image_is_missing(self) -> None:
         wanted = self.tree / "docs" / "a.txt"
-        with mock.patch.object(e01_lazy, "projfs_available", return_value=True):
-            self.assertEqual(e01_lazy.on_demand_problem(wanted), "")
-            self.image.unlink()
-            self.assertIn(str(self.image), e01_lazy.on_demand_problem(wanted))
-            self.assertEqual(e01_lazy.on_demand_problem(self.tree / "docs" / "unlisted.txt"), "")
-            wanted.parent.mkdir()
-            wanted.write_bytes(b"already copied")
-            self.assertEqual(e01_lazy.on_demand_problem(wanted), "")
-
-    def test_a_pc_without_the_windows_feature_is_told_so(self) -> None:
-        with mock.patch.object(e01_lazy, "projfs_available", return_value=False):
-            self.assertIn("Projected File System", e01_lazy.on_demand_problem(self.tree / "docs" / "a.txt"))
+        self.assertEqual(e01_lazy.on_demand_problem(wanted), "")
+        served = mock.patch.object(e01_lazy.on_demand_open, "tree_root", return_value=self.tree)
+        served.start()
+        self.addCleanup(served.stop)
+        self.assertNotIn(str(self.image), e01_lazy.on_demand_problem(wanted))
+        self.image.unlink()
+        self.assertIn(str(self.image), e01_lazy.on_demand_problem(wanted))
+        self.assertEqual(e01_lazy.on_demand_problem(self.tree / "docs" / "unlisted.txt"), "")
+        wanted.parent.mkdir()
+        wanted.write_bytes(b"already copied")
+        self.assertEqual(e01_lazy.on_demand_problem(wanted), "")
 
 
 if __name__ == "__main__":

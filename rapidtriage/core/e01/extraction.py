@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
-from ..e01_lazy import ensure_lazy_tree
+from ..e01_lazy import ensure_lazy_tree, plan_path_for
 from ..e01_native import (
     NATIVE_MOUNT_STRATEGY,
     ExtractProgress,
@@ -37,6 +37,7 @@ from .checkpoint import (
     build_tsk_recover_recovery_scope,
     e01_checkpoint_resume_ready,
     e01_extract_dir_layout,
+    e01_on_demand_resume_problem,
     load_e01_stage_checkpoint,
     resolve_e01_extract_dir,
     write_e01_stage_checkpoint,
@@ -45,6 +46,7 @@ from .context import ExtractionContext
 from .contract import (
     E01_REQUIRED_TOOLS,
     E01_STAGE_CHECKPOINT_NAME,
+    RESUME_REFUSED,
     CommandRunner,
     E01ExtractionError,
     ToolResolver,
@@ -78,6 +80,7 @@ from .stage_folder import (
     claim_extraction_folder,
     earlier_output,
     holds_extracted_files,
+    prepared_the_chosen_way,
     refuse_former_default,
     refuse_other_partition,
     stage_listing,
@@ -131,17 +134,33 @@ def extract_e01_to_directory(
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     extract_dir = resolve_e01_extract_dir(stage, checkpoint)
     source_signature = e01_source_signature(source_path, source_state)
+
+    def prepare_again() -> E01ExtractionResult:
+        return extract_e01_to_directory(
+            e01_path, stage_dir, partition_start_sector=partition_start_sector, engine=engine, runner=runner,
+            tool_resolver=tool_resolver, stream_runner=stream_runner, on_progress=on_progress, source_state=source_state,
+        )
+
+    anew = prepared_the_chosen_way(stage, extract_dir, checkpoint, source_signature, partition_start_sector, prepare_again)
+    if anew is not None:
+        return anew
+    on_demand = plan_path_for(extract_dir).is_file()
+    if on_demand:
+        # WHY: evidence: an unfinished run read this image on demand. Copying three million files out instead, without a word, took the
+        # resumed run past the memory of the PC; so it goes on in the same way or says why it cannot.
+        problem = e01_on_demand_resume_problem(
+            checkpoint, source_signature=source_signature, requested_start_sector=partition_start_sector, extract_dir=extract_dir
+        )
+        if problem:
+            raise E01ExtractionError(f"{RESUME_REFUSED}: {problem}. 앞 처리의 자료는 지우지 않았습니다.")
     earlier_request = checkpoint.get("requested_start_sector")
     earlier_selection = dict(checkpoint.get("partition_selection") or {}).get("selected_start_sector")
-    set_aside = claim_extraction_folder(
+    set_aside = () if on_demand else claim_extraction_folder(
         stage, extract_dir, checkpoint, source_signature,
         other_partition=partition_start_sector not in (earlier_request, earlier_selection),
     )
     if set_aside:
-        result = extract_e01_to_directory(
-            e01_path, stage_dir, partition_start_sector=partition_start_sector, engine=engine, runner=runner,
-            tool_resolver=tool_resolver, stream_runner=stream_runner, on_progress=on_progress, source_state=source_state,
-        )
+        result = prepare_again()
         return replace(result, warnings=(*set_aside, *result.warnings))
     stage.mkdir(parents=True, exist_ok=True)
     mount_dir.mkdir(parents=True, exist_ok=True)
@@ -163,7 +182,7 @@ def extract_e01_to_directory(
         missing_tools=missing,
         command_history=[],
     )
-    if e01_checkpoint_resume_ready(
+    if on_demand or e01_checkpoint_resume_ready(
         checkpoint,
         source_signature=source_signature,
         requested_start_sector=partition_start_sector,
@@ -299,7 +318,7 @@ def _resume_completed_extraction(
 ) -> E01ExtractionResult:
     """Reuse the recovered tree of a completed checkpoint, adding only a missing coverage-gap stage."""
     # WHY: a resumed run reads the planned tree's files again, so the image-backed evidence provider must be serving.
-    ensure_lazy_tree(context.extract_dir)
+    ensure_lazy_tree(context.extract_dir, reviewing=False)
     partition_selection = dict(checkpoint.get("partition_selection") or {})
     selected_start_sector = int(partition_selection.get("selected_start_sector") or 0)
     warnings = [
@@ -351,7 +370,7 @@ def _resume_completed_extraction(
         mount_strategy=str(checkpoint.get("mount_strategy") or EWFMOUNT_STRATEGY),
         warnings=tuple(warnings),
         resume_status=build_e01_resume_status(context.checkpoint_path, checkpoint, resumed=True),
-        recovery_scope=build_tsk_recover_recovery_scope(),
+        recovery_scope=dict(mapping_or_empty(checkpoint, "recovery_scope")) or build_tsk_recover_recovery_scope(),
     )
 
 

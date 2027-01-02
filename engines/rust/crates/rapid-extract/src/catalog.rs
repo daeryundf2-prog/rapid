@@ -15,9 +15,9 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::time::Instant;
 
 use crate::extract;
-use crate::extract::{Job, Options};
-use crate::ntfs::{DirectReader, Media, Ntfs};
-use prefetch::read_job;
+use crate::extract::{Job, Options, Plan};
+use crate::ntfs::{DirectReader, Media, Ntfs, Stream};
+use prefetch::{only_run, read_job, Neighbours};
 use row::{finish_row, Hashers, MAX_PE_HEAD};
 
 mod prefetch;
@@ -51,9 +51,9 @@ const QUEUE_PER_WORKER: usize = 8;
 /// truncates what extraction writes, and only reading the whole file finds that length.
 fn skips_hash(job: &Job, hash_limit: Option<i128>, volume_clusters: i128) -> bool {
     hash_limit.is_some_and(|limit| job.size > limit)
-        && job.stream.runlist_runs().is_some_and(|runs| {
+        && job.stream.runs().is_some_and(|runs| {
             runs.iter()
-                .all(|&(lcn, count)| lcn.is_none_or(|lcn| lcn + count <= volume_clusters))
+                .all(|&(lcn, count)| lcn < 0 || lcn as i128 + count as i128 <= volume_clusters)
         })
 }
 
@@ -94,50 +94,29 @@ fn hash_worker(
     }
 }
 
-/// A bounded slice of one cataloged file's bytes, located by the exact relative path a catalog
-/// JSONL row carries (`Row::to_json`'s `path`, forward-slash separated): reuses
-/// [`extract::plan`] for the file set/paths (identical to [`run`]'s and to `extract`'s own), then
-/// [`Stream::read`] for the actual bytes -- the same call [`extract::copy_into`] makes, so a
-/// catalog-only file (selective extraction skipped it) reads back exactly what full extraction
-/// would have written. `options.extract_dir` must be empty (as the `catalog` Python binding's own
-/// `Options` already is), so `plan`'s job keys are already the relative paths catalog rows use.
-/// Returns an error when no job matches `relative_path` (not a file this image's catalog covers).
-pub fn read_one<M: Media>(
-    ntfs: &Ntfs<M>,
-    options: &Options<'_>,
-    relative_path: &str,
-    offset: i128,
-    length: usize,
-) -> Result<Vec<u8>, String> {
-    let (jobs, _dirs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
-    let job = jobs
-        .iter()
-        .find(|job| job.key.0.to_string_lossy().replace('\\', "/") == relative_path)
-        .ok_or_else(|| format!("no cataloged file at relative path {relative_path:?}"))?;
-    read_job_bytes(ntfs, job, offset, length)
+/// The data of MFT record `segment` with its size: the stream and size of its [`Job`].
+pub fn record_data<M: Media>(ntfs: &Ntfs<M>, segment: u64) -> Result<(Stream, i128), String> {
+    let record = ntfs.mft_record(segment)?;
+    Ok((ntfs.data_stream(&record)?, ntfs.data_size(&record)?))
 }
 
-/// The bytes [`Stream::read`] returns for `job`, clamped to its declared size -- shared by
-/// [`read_one`] (which re-plans first) and `CatalogImage::read` (py.rs; looks `job` up in a
-/// plan already computed once by its constructor, no re-plan).
-pub(crate) fn read_job_bytes<M: Media>(
+/// The bytes `extract::copy_into` writes for a file at `offset`, at most `length` of them.
+pub fn read_data<M: Media>(
     ntfs: &Ntfs<M>,
-    job: &Job,
+    (stream, size): &(Stream, i128),
     offset: i128,
     length: usize,
 ) -> Result<Vec<u8>, String> {
-    let requested = clamp_request(job.size, offset, length);
+    let requested = clamp_request(*size, offset, length);
     if requested <= 0 {
         return Ok(Vec::new());
     }
-    job.stream
-        .read(&mut *ntfs.vol.borrow_mut(), offset, requested)
+    stream.read(&mut *ntfs.vol.borrow_mut(), offset, requested)
 }
 
 /// How many bytes a `length`-byte read at `offset` of a `size`-byte file actually gets: 0 at or
 /// past the end, else the lesser of `length` and what is left -- Python's `data[offset:offset +
-/// length]` slicing, which both [`read_one`] and `CatalogImage::read` (py.rs) must match
-/// exactly since they serve the same bytes `extract::copy_into` would have written.
+/// length]` slicing.
 fn clamp_request(size: i128, offset: i128, length: usize) -> i128 {
     (size - offset).clamp(0, length as i128)
 }
@@ -146,19 +125,19 @@ fn clamp_request(size: i128, offset: i128, length: usize) -> i128 {
 /// produce), reads every file once, in physical order on one reader thread (several readers
 /// interleave a hard disk's head and decode shared EWF chunks more than once), hashing on
 /// `threads` workers, and writes
-/// one JSON Lines row per file (`{"path","size","md5","sha1","sha256","head_hex","error"}`) to
-/// `out_path`. `options.extract_dir` need not exist: paths are never created or opened, only
-/// computed, and `options.progress` is ignored (the planning walk is fast; there is nothing to
-/// report mid-walk).
+/// one JSON Lines row per file ([`Row`]) to `out_path`. `options.extract_dir` need not exist: paths
+/// are never created or opened, only computed. `options.progress` is told the files and bytes read
+/// every `options.progress_every` files. The [`Plan`] comes back without its jobs.
 pub fn run<M: Media>(
     ntfs: &Ntfs<M>,
-    options: &Options<'_>,
+    options: &mut Options<'_>,
     out_path: &Path,
     threads: usize,
     hash_limit: Option<i128>,
-) -> Result<Stats, String> {
+) -> Result<(Stats, Plan), String> {
     let started = Instant::now();
-    let (mut jobs, _dirs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
+    let mut plan = extract::plan(ntfs, options)?;
+    let mut jobs = std::mem::take(&mut plan.jobs);
     jobs.sort_by_key(|job| job.stream.first_lcn());
 
     let cluster = ntfs.cluster_size;
@@ -204,36 +183,62 @@ pub fn run<M: Media>(
             size: direct.size,
             refused: None,
         };
-        for (index, job) in jobs.iter().enumerate() {
-            let tx = &senders[index % workers];
-            let read_size = if skips_hash(job, hash_limit, volume_clusters) {
+        let mut reached = extract::Stats::default();
+        let mut stopped = None;
+        let read_size = |job: &Job| {
+            if skips_hash(job, hash_limit, volume_clusters) {
                 job.size.min(MAX_PE_HEAD as i128)
             } else {
                 job.size
-            };
-            let outcome = read_job(&job.stream, read_size, cluster, &mut reader, |chunk| {
-                // A closed worker only happens after the writer failed; its error is reported.
-                let _ = tx.send(Piece::Data(index, chunk.to_vec()));
-            });
+            }
+        };
+        let mut reader = Neighbours::new(&mut reader);
+        for (index, job) in jobs.iter().enumerate() {
+            let tx = &senders[index % workers];
+            if only_run(&job.stream, read_size(job), cluster).is_some() {
+                reader.reach(
+                    jobs[index..]
+                        .iter()
+                        .filter_map(|job| only_run(&job.stream, read_size(job), cluster)),
+                );
+            }
+            let outcome = read_job(
+                &job.stream.unpack(),
+                read_size(job),
+                cluster,
+                &mut reader,
+                |chunk| {
+                    // A closed worker only happens after the writer failed; its error is reported.
+                    let _ = tx.send(Piece::Data(index, chunk.to_vec()));
+                },
+            );
             if tx.send(Piece::End(index, outcome)).is_err() {
                 break;
             }
+            reached.files += 1;
+            reached.bytes += job.size;
+            if (reached.files as u64).is_multiple_of(options.progress_every) {
+                if let Err(message) = (options.progress)(&reached) {
+                    stopped = Some(message);
+                    break;
+                }
+            }
         }
         drop(senders);
-        writer
+        let written = writer
             .join()
-            .unwrap_or_else(|_| Err("catalog writer panicked".into()))
+            .unwrap_or_else(|_| Err("catalog writer panicked".into()));
+        stopped.map_or(written, Err)
     });
 
     let mut stats = written?;
     stats.seconds = started.elapsed().as_secs_f64();
-    Ok(stats)
+    Ok((stats, plan))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ntfs::Stream;
 
     #[test]
     fn clamp_request_matches_python_slice_semantics() {
@@ -254,7 +259,7 @@ mod tests {
         let resident = Stream::resident(vec![1, 2, 3], 3);
         let far = Stream::runlist(vec![(Some(100), 1)], 4096, 4096);
         let near = Stream::runlist(vec![(Some(1), 1)], 4096, 4096);
-        let mut order = [resident.first_lcn(), far.first_lcn(), near.first_lcn()];
+        let mut order = [resident, far, near].map(|stream| stream.pack().first_lcn());
         order.sort();
         // Resident streams (`first_lcn` -1) sort before every physical run, then by LCN.
         assert_eq!(order, [-1, 1, 100]);

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from ..artifacts.email_external import (
@@ -14,6 +15,7 @@ from ..core.artifacts import media_hash_audit_files
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.compare import CompareError, compare_many_paths, compare_paths
 from ..core.docs import build_manifest, run_docs_search, write_result
+from ..core.e01_lazy import left_without_content
 from ..core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
 from ..core.files import FileScanError, build_known_good_index_payload, run_files_scan
 from ..core.input_root import resolve_input_root
@@ -197,6 +199,15 @@ def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
         print(f"Saved extract manifest JSON: {manifest_output}")
         print(f"Saved audit JSON: {audit_output}")
         print(f"Selected: {payload['summary']['selected_count']}  Extracted: {payload['summary']['extracted_count']}")
+        unread = [entry for entry in payload["skipped"] if entry["reason"] == "unreadable"]
+        missing = [entry for entry in payload["skipped"] if entry["reason"] == "missing"]
+        if unread or missing and not payload["entries"]:
+            first = (unread or missing)[0]
+            print(
+                f"꺼내지 못한 파일이 {len(unread or missing):,}개 있습니다. {first['original_path']}: {first.get('detail') or '파일이 없음'}",
+                file=sys.stderr,
+            )
+            return 1
         return 0
 
 
@@ -206,6 +217,8 @@ def handle_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
         if len(compare_paths_input) < 2:
             parser.error("compare requires at least two files")
         output = resolved_path(args.output)
+        if problem := next(filter(None, map(left_without_content, compare_paths_input)), ""):
+            parser.error(problem)
         try:
             if len(compare_paths_input) == 2:
                 payload = compare_paths(

@@ -5,20 +5,18 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..e01_extract_engine import (
     E01_CATALOG_FILE_NAME,
-    SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
     E01ExtractEngineError,
     e01_extract_engine_status,
-    e01_selective_enabled,
     run_e01_catalog,
     run_rust_extraction,
 )
 from ..e01_lazy import (
+    SameNameError,
     lazy_materialization_choice,
-    prepare_catalog_tree,
     project_catalog_tree,
 )
 from ..ewf_chunks import merged_ranges, sector_total
@@ -104,11 +102,6 @@ def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, 
         "time_restore_skips": 0,
         "short_files": 0,
         "uninitialized_tail_files": 0,
-        # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
-        # saves NTFS tree space through the Rust engine); both report these keys so
-        # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
-        "skipped_files": 0,
-        "skipped_bytes": 0,
         "refused_reads": 0,
         "file_limit": native_extract_file_limit(mft_records),
         "file_limit_from_env": int(native_extract_file_limit_override() is not None),
@@ -128,19 +121,15 @@ def _plan_on_demand_tree(
     partition_size: int,
     include_deleted: bool,
     mft_path: Path | None,
+    collisions: list[dict[str, object]],
+    uninitialized: list[dict[str, object]],
+    on_progress: ExtractProgress | None,
 ) -> dict[str, object]:
     """Serve ``extract_dir`` from the image; the materialization record has ``catalog`` only when it is
     served, and otherwise says why the caller must copy every file."""
     # WHY: the image is read once (the Rust catalog pass hashes every file and keeps its head
     # bytes) and the tree lists exactly the files a full extraction writes; a file's evidence
     # bytes are read from the image only when a collector opens it.
-    prepared = prepare_catalog_tree(
-        extract_dir,
-        segments=segments,
-        byte_offset=byte_offset,
-        partition_size=partition_size,
-        include_deleted=include_deleted,
-    )
     catalog_path = extract_dir.parent / E01_CATALOG_FILE_NAME
     catalog = run_e01_catalog(
         segments=segments,
@@ -148,18 +137,30 @@ def _plan_on_demand_tree(
         size=partition_size,
         out_path=catalog_path,
         include_deleted=include_deleted,
+        on_progress=lambda files, read: _notify_progress(on_progress, {**stats, "files": files, "bytes": read}),
+        mft_path=mft_path,
+        priority_paths=PRIORITY_RECOVERY_PATHS,
     )
     if not catalog["written"]:
-        prepared.abandon()
-        return {"mode": "full", "reason": f"catalog unavailable: {catalog['reason']}"}
-    planned = project_catalog_tree(prepared, catalog_path, mft_path=mft_path)
-    stats.update(
-        files=int(planned["files"]),
-        bytes=int(planned["bytes"]),
-        deleted_files=int(planned["deleted_files"]),
-        errors=stats["errors"] + int(catalog["errors"]),
-    )
-    return {**planned, "reason": reason, "catalog": catalog}
+        return {"mode": "full", "reason": f"이미지의 파일 목록을 만들지 못함: {catalog['reason']}"}
+    if catalog["failed_reads"]:
+        # WHY: evidence: a copy of a damaged file keeps what can be read, has zeros for the rest and names the damage.
+        catalog_path.unlink()
+        return {"mode": "full", "reason": "이미지에 읽지 못하는 부분이 있어, 읽은 만큼이라도 남기려고 파일을 꺼냄"}
+    try:
+        planned = project_catalog_tree(
+            extract_dir, catalog_path, catalog,
+            segments=segments, byte_offset=byte_offset, partition_size=partition_size, mft_path=mft_path,
+        )
+    except SameNameError:
+        return {"mode": "full", "reason": "결과 드라이브가 이미지 안의 두 파일을 같은 이름으로 봄"}
+    report: dict[str, Any] = planned.pop("report")  # type: ignore[assignment]
+    stats.update((name, count) for name, count in report["stats"].items() if name != "file_limit")
+    collisions.extend(report["output_name_collisions"])
+    uninitialized.extend(report["uninitialized_tails"])
+    _notify_progress(on_progress, stats)
+    passed = {key: catalog[key] for key in ("written", "files", "bytes", "errors", "failed_reads", "seconds", "metadata_not_gathered")}
+    return {**planned, "reason": reason, "catalog": passed}
 
 
 def _extract_with_python_walk(
@@ -218,14 +219,15 @@ def _run_rust_engine(
     return True
 
 
-def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], guard: ExtractSpaceGuard, *, already_written: bool) -> bool:
-    """Write the ``$MFT`` stream with its record's times to ``mft_path``; an incomplete one counts as an error."""
-    if not already_written and not guard.has_room(volume.mft_size):
+def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], guard: ExtractSpaceGuard, *, written_bytes: int | None) -> bool:
+    """Write the ``$MFT`` stream, unless ``written_bytes`` of it are there, with its record's times to ``mft_path``; an incomplete one counts as
+    an error."""
+    if written_bytes is None and not guard.has_room(volume.mft_size, replacing=mft_path):
         # WHY: evidence: a copy that cannot be whole must not take the last space from the files and the analysis.
         stats["mft_without_room_bytes"] = volume.mft_size
         return False
     try:
-        if not already_written and not volume.dump_mft(mft_path):
+        if not (volume.dump_mft(mft_path) if written_bytes is None else written_bytes == volume.mft_size):
             stats["errors"] += 1
     except Exception:
         stats["errors"] += 1
@@ -363,9 +365,11 @@ def extract_e01_native(
     system_dir: Path | None = None,
     on_progress: ExtractProgress | None = None,
     raw: bool = False,
+    converted: bool = False,
 ) -> dict[str, Any]:
     """Open an EWF segment set (``raw``: a raw image's parts), select a partition, and recover its files.
 
+    ``converted``: the raw image was made from another one and is no evidence of its own, so its files are copied out.
     Returns a result payload with partition table, selection, and extraction
     statistics; the caller is responsible for checkpoint provenance.
     """
@@ -409,7 +413,7 @@ def extract_e01_native(
                 **_read_error_fields(handle, lambda _unread: (stats[UNREADABLE] - stats[UNREAD_LISTS], stats[UNREAD_LISTS])),
                 **_damage_fields(handle, None, byte_offset, partition_size, damaged),
                 "stats": stats,
-                "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
+                "materialization": {"mode": "full", "reason": "FAT, exFAT, UDF 볼륨은 이미지에서 바로 읽지 못함"},
                 "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
                 **extracted,
             }
@@ -430,10 +434,14 @@ def extract_e01_native(
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
         uninitialized: list[dict[str, object]] = []
-        # WHY: evidence bytes of an on-demand tree or a skipped extension are read back later through the
-        # E01 image source; a raw image registers none, so its files are all copied.
-        lazy, lazy_reason = (False, "raw image") if raw else lazy_materialization_choice(extract_dir)
+        if converted:
+            lazy, lazy_reason = False, "다른 형식에서 바꾼 이미지는 바로 읽지 못함"
+        elif raw and len(segments) > 1:
+            lazy, lazy_reason = False, "나뉜 raw 이미지는 바로 읽지 못함"
+        else:
+            lazy, lazy_reason = lazy_materialization_choice(extract_dir)
         materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
+        mft_path = system_dir / "MFT.bin" if system_dir is not None else None
         if lazy:
             materialization = _plan_on_demand_tree(
                 extract_dir,
@@ -443,7 +451,10 @@ def extract_e01_native(
                 byte_offset=byte_offset,
                 partition_size=held_size,
                 include_deleted=include_deleted,
-                mft_path=system_dir / "MFT.bin" if system_dir is not None and guard.has_room(volume.mft_size) else None,
+                mft_path=mft_path if mft_path is not None and guard.has_room(volume.mft_size, replacing=mft_path) else None,
+                collisions=collisions,
+                uninitialized=uninitialized,
+                on_progress=on_progress,
             )
             lazy = "catalog" in materialization
         if not lazy and not (
@@ -464,10 +475,6 @@ def extract_e01_native(
                 free_at_start=guard.free_at_start,
                 min_free_bytes=guard.reserve,
                 free_space_probe=guard._probe,
-                # WHY: only the Rust walk can skip an extension (extract.rs Walker.dump); the
-                # Python fallback below has no such path and always extracts every NTFS file, so
-                # RAPIDTRIAGE_E01_SELECTIVE saves output-tree space only when the Rust engine ran.
-                skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() and not raw else frozenset(),
             )
         ):
             names = _extract_with_python_walk(
@@ -476,12 +483,11 @@ def extract_e01_native(
             collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
         file_logs: dict[str, dict[str, object]] = {"deleted_files": {}}
-        if system_dir is not None:
+        if mft_path is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
             # tooling can compare the native view with ils/fls -rp output.
-            mft_path = system_dir / "MFT.bin"
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
-            if _dump_mft(volume, mft_path, stats, guard, already_written=materialization.get("mft_bytes") is not None):
+            if _dump_mft(volume, mft_path, stats, guard, written_bytes=cast("int | None", materialization.get("mft_bytes"))):
                 system_artifacts["mft"] = str(mft_path)
                 file_logs = _log_files(
                     volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted

@@ -16,6 +16,7 @@ from .. import collection_index
 from ..collection_scope import current_scope
 from ..collector_errors import REASON_LABELS_KO, classify_collector_error
 from ..connected_volume import FAT_ZONE
+from ..e01_lazy import TREE_NAMES, left_without_content, plan_path_for
 from ..extraction_failures import (
     CONTENT_LOST_STATUSES,
     DELETED_SWEEP_DIR,
@@ -110,6 +111,19 @@ INVENTORY_NOTE = (
     "선택되지 않은 범주(기타 포함)의 파일도 경로·크기·시각·범주·속성만 inventory에 기록합니다 "
     "(해시·내용 스캔은 선택 범주만). 케이스 DB file_record와 이벤트·아티팩트 연결에 쓰입니다."
 )
+
+
+def _left_empty(paths: Iterable[str]) -> dict[str, str]:
+    """The listed files that a cut-off reader of an image left with zeros, each with the reason; they stay in the list as they are."""
+    in_tree: dict[str, bool] = {}
+    found = {}
+    for path in paths:
+        folder = os.path.dirname(path)
+        if folder not in in_tree:
+            in_tree[folder] = any(part.name in TREE_NAMES and plan_path_for(part).is_file() for part in Path(path).parents)
+        if in_tree[folder] and (problem := left_without_content(Path(path))):
+            found[path] = problem
+    return found
 
 
 def run_files_scan(
@@ -212,6 +226,7 @@ def run_files_scan(
         )
     refused.update(watch.refused())
     signature_profile = signature_result["profile"]
+    left_empty = _left_empty(candidate.path for candidate in candidates)
 
     duplicates = _find_duplicates(
         visible_candidates,
@@ -288,12 +303,11 @@ def run_files_scan(
         "fuzzy_text_duplicate_groups": duplicates.text_groups,
         "candidates": candidate_payloads,
     }
-    if refused:
+    unread = {**{path: REASON_LABELS_KO[classify_collector_error(exc)] for path, exc in refused.items()}, **left_empty}
+    if unread:
         payload["summary"]["unread_files"] = {
-            "count": len(refused),
-            "listed": [
-                {"path": path, "reason": REASON_LABELS_KO[classify_collector_error(exc)]} for path, exc in list(refused.items())[:UNREAD_FILES_LISTED]
-            ],
+            "count": len(unread),
+            "listed": [{"path": path, "reason": reason} for path, reason in list(unread.items())[:UNREAD_FILES_LISTED]],
         }
     if unopened := unopened_folders(unopened):
         payload["summary"]["unopened_folders"] = unopened

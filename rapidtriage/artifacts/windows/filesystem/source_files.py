@@ -86,7 +86,7 @@ def file_hashes(path: Path | _ImportSnapshot) -> dict[str, str]:
     digest = hashlib.sha256()
     try:
         if collection_index.index_for(path) is not None:
-            cached = collection_index.indexed_hashes(path, collection_index.indexed_stat(path))
+            cached = collection_index.indexed_hashes(path, path.stat())
             if cached is not None:
                 return {"sha256": cached["sha256"]}
         with collection_index.open_content(path) as handle:

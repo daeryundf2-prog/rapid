@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from rapidtriage.core import e01_lazy
 from rapidtriage.core.case_package.copies import is_evidence_copy, unknown_place
 from rapidtriage.core.vsc import extract_vsc_changes
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
@@ -137,6 +138,13 @@ def test_no_copy_of_the_evidence_goes_along_when_the_examiner_leaves_them_out(pc
     (folder / "a-folder-made-later").mkdir()
     (folder / "a-folder-made-later" / "copy.bin").write_bytes(pieces["file"])
 
+    # WHY: format: what a run that reads its image on demand keeps beside the files; the catalog has the first bytes of each of them.
+    stage = folder / "_disk_image"
+    e01_lazy.write_plan(stage / e01_lazy.PLAN_FILE_NAME, [], {"extract_dir": str(stage / "filesystem")})
+    (stage / "catalog.jsonl").write_bytes(b'{"head": "' + base64.b64encode(pieces["file"]) + b'"}\n')
+    for name in (e01_lazy.STATS_FILE_NAME, e01_lazy.FILLED_FILE_NAME, e01_lazy.SERVER_LOG_NAME, e01_lazy.UNREAD_FILE_NAME):
+        (stage / name).write_text("{}\n", encoding="utf-8")
+
     (tmp_path / "usb").mkdir()
     planned = _ok(here.get(f"/api/cases/{case}/file", params={"extracted": False}))
     _ok(here.post(f"/api/cases/{case}/file", json={"path": str(tmp_path / "usb" / "a.rapidcase"), "extracted": False}))
@@ -154,7 +162,7 @@ def test_no_copy_of_the_evidence_goes_along_when_the_examiner_leaves_them_out(pc
 
     told = _ok(there.post("/api/case-files/inspect", json={"path": str(package)}))
     assert (told["extracted_files"], told["copies_left_out"]) == (False, left)
-    names = [entry["name"] for entry in told["left_out"]]
+    names = [entry["name"] for entry in told["left_out"] if "/rapidtriage-lazy-tree" not in entry["name"]]
     assert names[0].endswith("/선택 목록.csv") and names[1:] == ["runs/1/a-folder-made-later", "runs/1/artifacts/evidence"]
     result = _import(there, package)["result"]  # type: ignore[arg-type]
     assert _holders(_tree(Path(result["folder"])), pieces) == {}

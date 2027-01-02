@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
+from .. import on_demand_open
 from ..connected_volume import FAT_ZONE, fat_clock_shift, fat_time
 from ..evidence_text import flagged
 from ..extraction_failures import (
@@ -305,6 +306,9 @@ def build_file_candidate(
         except ValueError:
             candidate.relative_path = ""
     candidate.attributes = file_attribute_names(entry_stat)
+    if {"sparse", "reparse-point"} & {*candidate.attributes} and on_demand_open.serves(path):
+        # WHY: provenance: the run itself gave the file these: a mark while it has no content, and no storage for that time.
+        candidate.attributes = [name for name in candidate.attributes if name not in ("sparse", "reparse-point")]
     candidate.time_origin = time_origin
     if time_origin == TIME_ORIGIN_FILESYSTEM:
         candidate.fs_modified_at = mtime_iso

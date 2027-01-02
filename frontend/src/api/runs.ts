@@ -405,6 +405,7 @@ export interface RunCreateBody {
   keywords?: string[];
   skip_tasks?: string[];
   memory_residue?: boolean;
+  read_image_on_demand?: boolean;
   media_hash_profile?: "evidence" | "full";
 }
 
@@ -427,6 +428,7 @@ export interface RunOutputCheckBody {
   mode: string;
   read_only: boolean;
   overwrite: boolean;
+  read_image_on_demand: boolean;
 }
 
 export function checkRunOutput(body: RunOutputCheckBody): Promise<RunOutputCheck> {

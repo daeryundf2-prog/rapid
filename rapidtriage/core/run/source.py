@@ -21,6 +21,7 @@ from ..e01.damage_warnings import (
     read_error_notes,
     unchecked_damage_notes,
 )
+from ..e01_lazy import unread_files
 from ..input_root import InputRoot
 from ..virtual_disk import (
     VirtualDiskExtractionResult,
@@ -39,7 +40,10 @@ __all__ = [
     "build_run_source_record",
     "extraction_left_out",
     "image_is_whole",
+    "unread_evidence_note",
 ]
+
+_UNREAD_NAMED = 5
 
 
 def _recovered_manifest(image_result: object) -> Mapping[str, object]:
@@ -92,6 +96,26 @@ def _container_damage(image_result: object) -> Mapping[str, object]:
     return (getattr(image_result, "recovered_root_manifest", None) or {}).get("container_damage") or {}
 
 
+def unread_evidence_note(image_result: object) -> str:
+    """Which files a collector could not read from the image after all; empty when every one was read."""
+    folder = getattr(image_result, "extract_dir", None)
+    unread = unread_files(folder) if folder is not None else {}
+    if not unread:
+        return ""
+    named = "; ".join(f"{path} ({reason})" for path, reason in list(unread.items())[:_UNREAD_NAMED])
+    more = f" 외 {len(unread) - _UNREAD_NAMED:,}개" if len(unread) > _UNREAD_NAMED else ""
+    return (
+        f"처리하는 동안 이미지에서 내용을 읽지 못한 파일이 {len(unread):,}개 있습니다: {named}{more}. "
+        "이 파일을 읽는 단계의 결과가 없거나 일부만 있습니다. 원인을 없앤 뒤 같은 증거를 다시 처리하십시오."
+    )
+
+
+def _extraction_notes(image_result: object, extracted: DiskImageExtractionResult | E01ExtractionResult) -> list[object]:
+    notes = list((extracted.recovered_root_manifest or {}).get("extraction_notes_ko") or ())  # type: ignore[call-overload]
+    unread = unread_evidence_note(image_result)
+    return [*notes, unread] if unread else notes
+
+
 def build_run_source_record(
     input_root: InputRoot,
     *,
@@ -128,7 +152,7 @@ def _image_source_record(
             "source_integrity": list(image_result.source_integrity),
             "extraction_left_out": files_left_out(image_result),
             "damage_notes": read_error_notes(_read_errors(image_result)),
-            "extraction_notes": list(image_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
+            "extraction_notes": _extraction_notes(image_result, image_result),
             "extraction_reading_notes": list(image_result.recovered_root_manifest.get("extraction_reading_notes_ko") or ()),
             "vsc_workflow_handoff": build_vsc_image_workflow_handoff(
                 current_root=image_result.extract_dir,
@@ -190,7 +214,7 @@ def _image_source_record(
             "partition_start_sector": image_result.raw_result.partition_start_sector,
             "recovery_mode": image_result.raw_result.recovery_mode,
             "damage_notes": read_error_notes(_read_errors(image_result)),
-            "extraction_notes": list(image_result.raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
+            "extraction_notes": _extraction_notes(image_result, image_result.raw_result),
             "source_integrity": image_result.source_integrity,
             "converted_raw_integrity": image_result.converted_raw_integrity,
             "virtual_disk_workflow_manifest": build_virtual_disk_integrated_workflow_manifest(
@@ -225,7 +249,7 @@ def _image_source_record(
         "damage_notes": [*container_damage_notes(_container_damage(image_result)), *read_error_notes(_read_errors(image_result))],
         "extraction_notes": [
             *unchecked_damage_notes(_container_damage(image_result)),
-            *((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),
+            *_extraction_notes(image_result, image_result),
         ],
         "extraction_reading_notes": list((image_result.recovered_root_manifest or {}).get("extraction_reading_notes_ko") or ()),
         "recovered_root_manifest": image_result.recovered_root_manifest,

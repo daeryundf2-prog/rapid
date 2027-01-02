@@ -1,7 +1,6 @@
 // PyO3 0.22's `#[pyfunction]` expansion converts `PyErr` into itself (clippy::useless_conversion).
 #![allow(clippy::useless_conversion)]
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -76,7 +75,7 @@ fn tails_list<'py>(py: Python<'py>, tails: &[UninitializedTail]) -> PyResult<Bou
 /// negative `free_at_start` or no `free_space` leaves the run unguarded. Raises a `RuntimeError`
 /// starting with `free-space-reserve` when the reserve would be reached.
 #[pyfunction]
-#[pyo3(signature = (handle, base, size, extract_dir, limit, include_deleted, priority_paths, progress=None, progress_every=256, segments=Vec::new(), media_size=0, threads=1, reader="auto", free_at_start=-1, min_free_bytes=0, free_space=None, skip_extensions=Vec::new(), count_refused_reads=false))]
+#[pyo3(signature = (handle, base, size, extract_dir, limit, include_deleted, priority_paths, progress=None, progress_every=256, segments=Vec::new(), media_size=0, threads=1, reader="auto", free_at_start=-1, min_free_bytes=0, free_space=None, count_refused_reads=false))]
 #[allow(clippy::too_many_arguments)]
 fn extract_tree(
     py: Python<'_>,
@@ -96,7 +95,6 @@ fn extract_tree(
     free_at_start: i64,
     min_free_bytes: i64,
     free_space: Option<Py<PyAny>>,
-    skip_extensions: Vec<String>,
     count_refused_reads: bool,
 ) -> PyResult<Py<PyDict>> {
     let segments = paths(segments);
@@ -147,10 +145,6 @@ fn extract_tree(
                     progress_every,
                     threads,
                     space,
-                    skip_extensions: skip_extensions
-                        .into_iter()
-                        .map(|ext| ext.trim_start_matches('.').to_lowercase())
-                        .collect::<HashSet<_>>(),
                     count_refused_reads,
                 },
             )?;
@@ -241,7 +235,6 @@ fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(engine_version, m)?)?;
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
     m.add_function(wrap_pyfunction!(catalog::catalog, m)?)?;
-    m.add_function(wrap_pyfunction!(catalog::read_cataloged, m)?)?;
     m.add_class::<CatalogImage>()?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;
     #[cfg(windows)]

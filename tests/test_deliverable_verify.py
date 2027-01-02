@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.cli import main
-from rapidtriage.core import deliverable_files
+from rapidtriage.core import deliverable_files, e01_lazy
 from rapidtriage.core.audit import write_audit_record
 from rapidtriage.core.bundle import build_submission_bundle
 from rapidtriage.core.deliverable_verify import verify_deliverable
@@ -258,6 +258,22 @@ class RunFolderVerifyTests(_Sandbox):
         self.assertEqual(verify_deliverable(self.run)["verdict"], "passed")
         target.write_text("[2]", encoding="utf-8")
         self.assertEqual(statuses(verify_deliverable(self.run)), {"rapidtriage-files.json": "changed"})
+
+    def test_what_the_reader_of_an_image_writes_after_the_run_is_no_failure_but_a_changed_result_is(self) -> None:
+        stage = self.run / "_e01"
+        tree = stage / "fs"
+        tree.mkdir(parents=True)
+        plan, unread = stage / e01_lazy.PLAN_FILE_NAME, stage / e01_lazy.UNREAD_FILE_NAME
+        e01_lazy.write_plan(plan, [], {"extract_dir": str(tree)})
+        unread.write_text("{}\n", encoding="utf-8")
+        write_audit_record(self.run / "stage.audit.json", command="run", options={"output_dir": str(self.run)}, output_files=[("plan", plan), ("unread", unread)])
+        for name in (e01_lazy.STATS_FILE_NAME, e01_lazy.SERVER_LOG_NAME, e01_lazy.FILLED_FILE_NAME):
+            (stage / name).write_text("later", encoding="utf-8")
+        result = verify_deliverable(self.run)
+        self.assertEqual(result["verdict"], "passed", result)
+        self.assertEqual(sum("실행 기록" in note for note in result["notes"]), 3)
+        unread.write_text("{}\n{}\n", encoding="utf-8")
+        self.assertEqual(statuses(verify_deliverable(self.run)), {"_e01/" + e01_lazy.UNREAD_FILE_NAME: "changed"})
 
     def test_a_recorded_path_outside_the_folder_is_never_opened(self) -> None:
         secret = self.root / "secret.txt"
