@@ -541,9 +541,12 @@ class GuardedRegex:
         self.read_ahead = _read_ahead(data)
         # FTS uses the longest required literal. A second one can rule out a long row before scanning overlapping windows.
         words = sorted(dict.fromkeys(_required_literals(data, flags)), key=len, reverse=True)
-        self.second_literal = None
+        self.second_literal = self.second_ignorecase = None
         if len(words) > 1 and len(words[1]) >= 3:
-            self.second_literal = re.compile(re.escape(words[1]), flags & (re.IGNORECASE | re.ASCII))
+            pattern = re.escape(words[1])
+            self.second_literal = re.compile(pattern)
+            if flags & re.IGNORECASE:
+                self.second_ignorecase = re.compile(pattern, flags & (re.IGNORECASE | re.ASCII))
 
     def _settled(self, match_end: int, window_end: int, length: int) -> bool:
         """A match ending at ``match_end`` read nothing at or past ``window_end``, or that is the row's end."""
@@ -577,8 +580,10 @@ class GuardedRegex:
         match longer than their overlap; wider passes follow, up to the whole text, while the time
         left allows for a pass that takes the square of the growth longer (two repeats that share
         characters are cubic in the window)."""
-        if self.second_literal is not None and SLICE_CHARS < limit <= ROW_MAX_CHARS and self.second_literal.search(text, 0, limit) is None:
-            return None
+        # The exact spelling is cheap even when the case-insensitive search would scan the whole row.
+        if self.second_literal and SLICE_CHARS < limit <= ROW_MAX_CHARS and self.second_literal.search(text, 0, limit) is None:
+            if self.second_ignorecase is None or self.second_ignorecase.search(text, 0, limit) is None:
+                return None
         size = SLICE_CHARS
         while True:
             began = time.monotonic()

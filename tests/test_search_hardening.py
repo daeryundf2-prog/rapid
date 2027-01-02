@@ -208,6 +208,18 @@ class RegexGuardTests(unittest.TestCase):
         self.assertEqual(analyze_regex("anydesk", ignorecase=True).literal, "anyde")
         self.assertEqual(analyze_regex("(?i)급여대장").literal, "급여대장")
 
+    def test_second_required_literal_respects_case_and_row_limits(self) -> None:
+        matcher = GuardedRegex(analyze_regex(r"alpha.*beta", ignorecase=True).compiled)
+        text = "alpha" + "가" * 600
+        with mock.patch.object(matcher, "_first", side_effect=AssertionError("unnecessary scan")):
+            self.assertIsNone(matcher.search(text))
+            with self.assertRaises(RowTruncated):
+                matcher.search("alpha" + "가" * ROW_MAX_CHARS + "beta")
+        for end in ("beta", "BETA"):
+            self.assertEqual(matcher.search(text + end), (0, len(text) + len(end)))
+        optional = GuardedRegex(analyze_regex(r"alpha(?:beta)?").compiled)
+        self.assertEqual(optional.search(text), (0, 5))
+
     def test_guarded_matcher_bounds_a_hostile_row(self) -> None:
         matcher = GuardedRegex(analyze_regex(r".*a.*b=").compiled)
         started = time.monotonic()
