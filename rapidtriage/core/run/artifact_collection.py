@@ -170,6 +170,7 @@ class _ArtifactStage:
                 if progress is not None:
                     progress.provider_reused(
                         kind,
+                        status=artifact_payload_progress_status(reusable, "completed"),
                         artifact_count=artifact_payload_count(reusable),
                         parser_error_count=int(as_mapping(reusable.get("summary")).get("parser_error_count") or 0),
                         output=artifact_output_ref(path),
