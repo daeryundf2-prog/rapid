@@ -87,7 +87,7 @@ def build_messenger_export_framework_manifest(
         "large_data_controls": {
             "max_sqlite_tables": MAX_SQLITE_TABLES,
             "max_chat_db_sample_rows": MAX_CHAT_DB_SAMPLE_ROWS,
-            "table_inventory_capped": len(raw_table_summaries) >= MAX_SQLITE_TABLES,
+            "table_inventory_capped": bool(details.get("tables_skipped")) or len(raw_table_summaries) > MAX_SQLITE_TABLES,
             "text_values_hash_only_by_default": True,
             "raw_values_redacted_by_default": True,
         },

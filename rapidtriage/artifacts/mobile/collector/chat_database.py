@@ -37,6 +37,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
     service = detect_chat_service({}, hint if hint is not None else Path(path.name)) or "Mobile chat app"
     database_copy = DatabaseCopy()
     table_summaries: list[dict[str, object]] = []
+    tables_skipped = 0
     validation: dict[str, object] = {
         "chat_database_candidate": True,
         "opened_readonly": False,
@@ -51,7 +52,14 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
             profile_tables = chat_profile_message_tables(service)
-            for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
+            tables = sqlite_table_names(connection)
+            if len(tables) > MAX_SQLITE_TABLES:
+                tables_skipped = len(tables) - MAX_SQLITE_TABLES
+                tables.sort(key=lambda name: (
+                    name.lower() not in profile_tables,
+                    not chat_table_is_message_candidate(name, (), profile_tables),
+                ))
+            for table_name in tables[:MAX_SQLITE_TABLES]:
                 columns = sqlite_columns(connection, table_name)
                 is_message_candidate = chat_table_is_message_candidate(table_name, columns, profile_tables)
                 if is_message_candidate:
@@ -60,7 +68,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
                     {
                         "table": table_name,
                         "row_count": sqlite_row_count(connection, table_name),
-                        "columns": columns[:50],
+                        "columns": columns,
                         "message_table_candidate": is_message_candidate,
                         "timestamp_column_candidates": [column for column in columns if "time" in column.lower() or "date" in column.lower()][:10],
                         "participant_column_candidates": [
@@ -77,6 +85,18 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
                 )
     except sqlite3.Error as error:
         validation["sqlite_error"] = str(error)[:240]
+    reviews = {
+        **kakaotalk_database_review_payload(service, table_summaries),
+        **whatsapp_database_review_payload(service, table_summaries),
+        **telegram_database_review_payload(service, table_summaries),
+        **signal_database_review_payload(service, table_summaries),
+        **extended_messenger_database_review_payload(service, table_summaries),
+    }
+    if tables_skipped:
+        validation["table_count"] = len(tables)
+        validation["tables_skipped"] = tables_skipped
+        for profile in reviews.values():
+            profile.update(table_count=len(tables), tables_skipped=tables_skipped)
     return build_record(
         path,
         artifact_type="mobile-chat-database",
@@ -92,11 +112,8 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
             "database_name": path.name,
             "sqlite_snapshot_provenance": snapshot_provenance,
             "table_summaries": table_summaries,
-            **kakaotalk_database_review_payload(service, table_summaries),
-            **whatsapp_database_review_payload(service, table_summaries),
-            **telegram_database_review_payload(service, table_summaries),
-            **signal_database_review_payload(service, table_summaries),
-            **extended_messenger_database_review_payload(service, table_summaries),
+            **reviews,
+            **({"tables_skipped": tables_skipped, "coverage_status": "partial"} if tables_skipped else {}),
             "validation_checks": validation,
             "chat_app_gap_ids": chat_app_gap_ids(service),
             "chat_app_report_grade_assessment": chat_app_report_grade_assessment(service),
