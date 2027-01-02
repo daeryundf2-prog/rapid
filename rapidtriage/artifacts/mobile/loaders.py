@@ -66,11 +66,13 @@ def csv_rows(lines: Iterable[str], *, errors: list[str] | None = None, strict: b
     reserved = normalize_key(CSV_EXTRA_FIELDS_KEY)
     used = set(positions)
     duplicates: dict[str, list[str]] = {}
+    padding: list[str] = []
     for key, indices in positions.items():
         if len(indices) == 1 and key != reserved:
             continue
         first = fields[indices[0]]
-        if errors is not None:
+        blank = not any(fields[i].strip() for i in indices)
+        if errors is not None and not blank:
             columns = ", ".join(str(i + 1) for i in indices)
             errors.append(f"csv: duplicate or reserved heading at column(s) {columns}")
         for i in indices:
@@ -79,10 +81,16 @@ def csv_rows(lines: Iterable[str], *, errors: list[str] | None = None, strict: b
                 label += "x"
             used.add(normalize_key(label))
             fields[i] = label
-        if key != reserved:
+        if blank:
+            padding = [fields[i] for i in indices]
+        elif key != reserved:
             duplicates[first] = [fields[i] for i in indices]
     reader.fieldnames = fields
     for row in reader:
+        if padding and errors is not None and any((row[k] or "").strip() for k in padding):
+            columns = ", ".join(str(i + 1) for i in positions[""])
+            errors.append(f"csv: data under unnamed headings at column(s) {columns}")
+            padding = []
         for field, labels in duplicates.items():
             row[field] = next((row[k] for k in labels if (row[k] or "").strip()), row[labels[0]])
         yield row

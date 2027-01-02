@@ -367,6 +367,22 @@ class ExportLoadingTests(_Temp):
         path = self.write("문자.csv", "날짜,내용,전화번호,전화번호\n2026-03-10,한줄,01000000001,\n")
         self.assertEqual(roots.phone_table_roots(self.root, [path], [])[0].path, path)
 
+    def test_empty_spreadsheet_padding_is_not_a_read_error(self) -> None:
+        from rapidtriage.core.artifacts import run_artifact_collection
+
+        text = "날짜,내용,전화번호,,\r\n2026-03-10,한줄,01000000001,,\r\n"
+        for encoding in ("utf-8-sig", "utf-16", "cp949"):
+            with self.subTest(encoding):
+                path = self.write("문자.csv", text.encode(encoding))
+                summary = run_artifact_collection(self.root, kind="mobile-export", use_cache=False)["summary"]
+                self.assertEqual((summary["collection_status"], summary["parser_error_count"]), ("completed", 0))
+        path.write_bytes((text + "2026-03-11,둘,01000000002,앞,뒤\r\n").encode())
+        records = list(collect_mobile_export(path))
+        raw = [r.details["raw"] for r in records if r.artifact_type == "mobile-message"][-1]
+        self.assertEqual((raw["column4"], raw["column5"]), ("앞", "뒤"))
+        source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+        self.assertIn("4, 5", source["source_read_errors"][0])
+
     def test_csv_byte_damage_is_reported_without_losing_other_cells(self) -> None:
         text = "sender,text\n가,하나\n나,둘"
         for encoding in ("utf-8-sig", "utf-16", "cp949"):
