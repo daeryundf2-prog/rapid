@@ -133,15 +133,21 @@ def _tables(connection: sqlite3.Connection) -> dict[str, str]:
     return {name.lower(): name for name in names if re.fullmatch(r"[A-Za-z0-9_]+", name)}
 
 
-def _gloda_texts(connection: sqlite3.Connection, table: str) -> dict[str, dict[str, object]]:
-    """Gloda full-text rows keyed by docid; the body is read up to 4,000 characters (its length is kept)."""
+def _gloda_texts(connection: sqlite3.Connection, table: str, messages: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    """Gloda texts for the selected messages, keyed by docid and limited to 4,000 body characters each."""
     columns = {str(row[1]).lower() for row in connection.execute(f'PRAGMA table_info("{table}")').fetchall()}
     wanted = [name for name in ("c1subject", "c2attachmentnames", "c3author", "c4recipients") if name in columns]
     body = ", substr(c0body, 1, 4000) AS c0body, length(c0body) AS body_length" if "c0body" in columns else ""
     select = ", ".join(["docid", *wanted]) + body
-    cursor = connection.execute(f'SELECT {select} FROM "{table}" LIMIT ?', (MAX_SQLITE_ROWS,))
-    names = [str(item[0]).lower() for item in cursor.description or ()]
-    return {str(row[0]): dict(zip(names, row, strict=False)) for row in cursor.fetchall()}
+    ids = [row["id"] for row in messages if row.get("id") is not None]
+    texts = {}
+    for start in range(0, len(ids), 500):
+        batch = ids[start : start + 500]
+        markers = ", ".join("?" for _ in batch)
+        cursor = connection.execute(f'SELECT {select} FROM "{table}" WHERE docid IN ({markers}) LIMIT ?', (*batch, len(batch)))
+        names = [str(item[0]).lower() for item in cursor.description or ()]
+        texts.update({str(row[0]): dict(zip(names, row, strict=False)) for row in cursor})
+    return texts
 
 
 def _rows(connection: sqlite3.Connection, table: str, limit: int = MAX_SQLITE_ROWS) -> list[dict[str, object]]:

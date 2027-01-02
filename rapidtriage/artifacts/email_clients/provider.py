@@ -405,11 +405,12 @@ class EmailClientsProvider:
             if "folderlocations" in tables:
                 for row in self._table_rows(run, connection, tables["folderlocations"]):
                     folders[str(row.get("id"))] = str(row.get("name") or row.get("folderuri") or "")
-            texts: dict[str, dict[str, object]] = {}
-            if "messagestext_content" in tables:
-                texts = _gloda_texts(connection, tables["messagestext_content"])
             if "messages" in tables:
-                for index, row in enumerate(self._table_rows(run, connection, tables["messages"])):
+                messages = self._table_rows(run, connection, tables["messages"])
+                texts: dict[str, dict[str, object]] = {}
+                if "messagestext_content" in tables:
+                    texts = _gloda_texts(connection, tables["messagestext_content"], messages)
+                for index, row in enumerate(messages):
                     indexed += 1
                     header_id = normalize_message_id(row.get("headermessageid"))
                     if header_id and header_id in run.message_ids:
