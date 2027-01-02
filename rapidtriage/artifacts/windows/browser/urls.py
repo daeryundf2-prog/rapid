@@ -45,7 +45,7 @@ def summarize_internet_usage(history_rows: Sequence[Mapping[str, object]]) -> li
         if not parsed.scheme.startswith("http") or not parsed.netloc:
             continue
         title = str(row.get("title") or "")
-        service = detect_ai_service(url, title)
+        service = detect_ai_service(url)
         numbers, unread = carried_numbers(row, "visit_count")
         usage_rows.append(
             {
@@ -69,7 +69,7 @@ def extract_ai_usage(history_rows: Sequence[Mapping[str, object]]) -> list[dict[
     for index, row in enumerate(history_rows):
         url = str(row.get("url") or "")
         title = str(row.get("title") or "")
-        service = detect_ai_service(url, title)
+        service = detect_ai_service(url)
         if not service:
             continue
         parsed = safe_parse_url(url)
@@ -96,20 +96,28 @@ def extract_ai_usage(history_rows: Sequence[Mapping[str, object]]) -> list[dict[
 
 def detect_ai_service(url: str, title: str = "") -> str:
     parsed = safe_parse_url(url)
+    if parsed.scheme not in ("https", "http"):
+        return ""
     host = normalize_host(parsed.netloc)
-    lowered = f"{url} {title}".lower()
-    if host_matches(host, M365_COPILOT_CHAT_HOST):
-        path = parsed.path.lower().rstrip("/")
-        if path == M365_COPILOT_CHAT_PATH or path.startswith(M365_COPILOT_CHAT_PATH + "/"):
-            return "Microsoft 365 Copilot"
+    folder = parsed.path.lower().strip("/").partition("/")[0]
+    if host_matches(host, M365_COPILOT_CHAT_HOST) and f"/{folder}" == M365_COPILOT_CHAT_PATH:
+        return "Microsoft 365 Copilot"
     for domain, service in AI_SERVICE_DOMAINS:
         if not host_matches(host, domain):
             continue
-        if domain == "bing.com" and not any(token in lowered for token in ("copilot", "bing chat", "chat")):
+        if domain == "bing.com" and folder not in ("chat", "copilot"):
             continue
-        if domain == "notion.so" and "ai" not in lowered:
+        if domain == "notion.so" and folder != "ai":
             continue
         return service
+    return ""
+
+
+def infer_ai_service_from_text(text: str) -> str:
+    """Storage and export labels can name a service without a visit URL."""
+    if service := detect_ai_service(text):
+        return service
+    lowered = text.lower()
     if "chatgpt" in lowered:
         return "ChatGPT"
     if "claude" in lowered:

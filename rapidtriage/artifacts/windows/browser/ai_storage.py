@@ -18,7 +18,7 @@ from .constants import (
     MAX_AI_STORAGE_FILE_BYTES,
     MAX_AI_STORAGE_FILES,
 )
-from .urls import detect_ai_service, infer_ai_service_from_path
+from .urls import infer_ai_service_from_path, infer_ai_service_from_text
 from .values import relative_profile_path
 
 
@@ -39,7 +39,7 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
         text = decode_storage_blob(data)
         if not text:
             continue
-        service = detect_ai_service(text, "")
+        service = infer_ai_service_from_text(text)
         if not service and not likely_ai_storage_text(text):
             continue
         service = service or infer_ai_service_from_path(source)

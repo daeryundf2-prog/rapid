@@ -4,13 +4,28 @@ from __future__ import annotations
 
 import unittest
 
-from rapidtriage.artifacts.windows.browser.urls import summarize_internet_usage
+from rapidtriage.artifacts.windows.browser.urls import extract_ai_usage, summarize_internet_usage
 
 
 class VisitedAddressTests(unittest.TestCase):
     def usage(self, url: str) -> tuple[object, object]:
         (row,) = summarize_internet_usage([{"url": url, "title": "", "visit_count": 1}])
         return row["domain"], row["category"]
+
+    def test_service_mentions_do_not_imply_visits(self) -> None:
+        history = [
+            {"url": "https://news.example/review", "title": "Perplexity 사용법"},
+            {"url": "https://perplexity.ai.example/"},
+            {"url": "https://google.com/search?q=perplexity"},
+            {"url": "https://www.bing.com/search?q=chatbot"},
+            {"url": "https://notion.so/mail"},
+            {"url": "https://www.bing.com/chat?q=weather"},
+            {"url": "https://www.perplexity.ai/search?q=weather"},
+        ]
+        self.assertEqual([row["source_index"] for row in extract_ai_usage(history)], [5, 6])
+        usage = summarize_internet_usage(history)
+        self.assertEqual([row["category"] for row in usage], ["web", "web", "search", "search", "web", "ai", "ai"])
+        self.assertEqual(usage[0]["title"], history[0]["title"])
 
     def test_ipv6_hosts_are_whole(self) -> None:
         self.assertEqual(self.usage("https://user@[2001:db8::1]:8443/a")[0], "2001:db8::1")
