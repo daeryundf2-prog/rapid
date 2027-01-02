@@ -143,7 +143,7 @@ class RapidTriageExtractTests(unittest.TestCase):
 
             exit_code = main(["extract", str(input_json), str(extract_dir)])
 
-            self.assertEqual(exit_code, 0)
+            self.assertEqual(exit_code, 1)
             manifest = json.loads((extract_dir / "rapidtriage-extract-manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["summary"]["selected_count"], 1)
             self.assertEqual(manifest["summary"]["extracted_count"], 0)

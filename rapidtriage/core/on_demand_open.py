@@ -33,6 +33,10 @@ _starters: dict[str, Callable[[], object]] = {}
 """Per tree root, what starts its server at the first file that is opened."""
 _cut_off: dict[str, Path] = {}
 """Per tree root without a server, the file that is there when the last server was cut off with content in the tree."""
+_finder: Callable[[str], bool] | None = None
+"""Attaches the tree that a path lies in when it is one of an earlier run; whether it did."""
+refused: dict[str, str] = {}
+"""While trees are found as they are opened: the files that could not be given, each with its first reason in Korean."""
 _local = threading.local()
 _held: dict[int, list[tuple[str, Handle]]] = {}
 """Per thread, the files it named last, as (tree root, handle)."""
@@ -74,6 +78,15 @@ def attach_when_needed(root: Path, start: Callable[[], object], *, cut_off: Path
     _install()
 
 
+def find_trees(finder: Callable[[str], bool] | None) -> None:
+    """Have ``finder`` look at every file that is opened from now on, and note in :data:`refused` what could not be read."""
+    global _finder
+    _finder = finder
+    refused.clear()
+    if finder is not None:
+        _install()
+
+
 def detach(root: Path) -> None:
     _starters.pop(os.fspath(root), None)
     _cut_off.pop(os.fspath(root), None)
@@ -110,7 +123,7 @@ def attach_inherited() -> None:
 
 
 def _before_open(event: str, arguments: tuple[Any, ...]) -> None:
-    if not _trees:
+    if not _trees and _finder is None:
         return
     # WHY: provenance: shutil.copy2 has Windows copy the file, which opens it without Python.
     if event in ("open", "_winapi.CopyFile2"):
@@ -147,12 +160,15 @@ def _located(path: str) -> tuple[tuple[str, str, str], str] | None:
         path = path[4:]
     absolute = os.path.abspath(path)
     folded = os.path.normcase(absolute)
-    for prefix, tree in _trees.items():
-        if folded.startswith(prefix):
-            # WHY: format: a name after ":" is another stream of the file, which a placeholder does not have; the file itself
-            # is filled, and the open then says what it says of a full copy.
-            return tree, absolute[len(prefix):].split(":")[0].replace(os.sep, "/")
-    return None
+    while True:
+        # WHY: provenance: another thread may attach a tree meanwhile.
+        for prefix, tree in list(_trees.items()):
+            if folded.startswith(prefix):
+                # WHY: format: a name after ":" is another stream of the file, which a placeholder does not have; the file itself
+                # is filled, and the open then says what it says of a full copy.
+                return tree, absolute[len(prefix):].split(":")[0].replace(os.sep, "/")
+        if _finder is None or not _finder(absolute):
+            return None
 
 
 def _hold_paths(paths: Iterable[str | os.PathLike[str]]) -> None:
@@ -172,6 +188,15 @@ def _hold_paths(paths: Iterable[str | os.PathLike[str]]) -> None:
 
 
 def _filled(path: str, tree: tuple[str, str, str], inner: str) -> Handle | None:
+    try:
+        return _with_content(path, tree, inner)
+    except OSError as exc:
+        if _finder is not None:
+            refused.setdefault(path, exc.strerror or str(exc))
+        raise
+
+
+def _with_content(path: str, tree: tuple[str, str, str], inner: str) -> Handle | None:
     """A handle on the file with its content in place; None for a folder, or a name that is not there."""
     path = path[:2] + path[2:].split(":")[0] if not path.startswith("\\\\?\\") else path
     if not tree[1] and tree[0] in _cut_off and _cut_off[tree[0]].exists():
@@ -261,7 +286,7 @@ def _connection(tree: tuple[str, str, str]) -> Connection:
 @contextmanager
 def filled_ahead(paths: Iterable[str | os.PathLike[str]]) -> Iterator[None]:
     """Have the evidence files that a loop is about to read, in the order it reads them, filled before their turn."""
-    found = [located for path in paths if (located := _located(os.fspath(path))) is not None] if _trees else []
+    found = [located for path in paths if (located := _located(os.fspath(path))) is not None] if _trees or _finder else []
     pipe = found[0][0] if found else None
     if pipe is None or not pipe[1]:
         yield
@@ -277,7 +302,7 @@ def hold(*paths: Path) -> Iterator[None]:
     """Keep evidence files filled while native code opens them by path."""
     handles = []
     try:
-        for path in paths if _trees else ():
+        for path in paths if _trees or _finder else ():
             found = _located(os.fspath(path))
             if found is not None and (handle := _filled(os.fspath(path), *found)) is not None:
                 handles.append(handle)

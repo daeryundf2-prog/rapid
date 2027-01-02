@@ -52,6 +52,8 @@ from .ewf_chunks import EwfDamageError, structure_digest
 from .extraction_failures.stage_files import (
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
+    E01_STAGE_STATUS_NAME,
+    RAW_IMAGE_STAGE_STATUS_NAME,
 )
 from .native_engines import E01_MATERIALIZE_ENV, PYTHON
 from .source_paths import recorded_path
@@ -114,17 +116,33 @@ def plan_path_for(extract_dir: Path) -> Path:
     return extract_dir.parent / PLAN_FILE_NAME
 
 
+_NOT_CHOSEN = "이미지에서 바로 읽기를 고르지 않음"
+_replacing: contextvars.ContextVar[bool] = contextvars.ContextVar("rapidtriage_replaces_image_files", default=False)
 _asked: contextvars.ContextVar[bool] = contextvars.ContextVar("rapidtriage_read_image_on_demand", default=False)
 
 
 @contextlib.contextmanager
-def reading_images_on_demand(asked: bool) -> Iterator[None]:
-    """Leave the files of the images that are prepared or checked meanwhile where they are, when the examiner asked for it."""
-    token = _asked.set(asked)
+def reading_images_on_demand(asked: bool, *, replacing: bool = False) -> Iterator[None]:
+    """Leave the files of the images that are prepared or checked meanwhile where they are, when the examiner asked for it.
+
+    ``replacing``: the run takes the place of an earlier one, whose files are prepared anew when it had them the other way."""
+    token, replaced = _asked.set(asked), _replacing.set(replacing)
     try:
         yield
     finally:
         _asked.reset(token)
+        _replacing.reset(replaced)
+
+
+def prepared_the_other_way(extract_dir: Path, materialization: Mapping[str, object]) -> bool:
+    """Whether a run that replaces an earlier one has to prepare the image anew, because the examiner chose the other way now.
+
+    WHY: evidence: an examiner who believes that the files were copied may give the image away, and could not see them any more."""
+    if not _replacing.get():
+        return False
+    if plan_path_for(extract_dir).is_file():
+        return not on_demand_asked()
+    return materialization.get("reason") == _NOT_CHOSEN and lazy_materialization_choice(extract_dir.parent / "rapidtriage-way-check")[0]
 
 
 def on_demand_asked() -> bool:
@@ -140,7 +158,7 @@ def lazy_materialization_choice(extract_dir: Path) -> tuple[bool, str]:
     """``(lazy, reason)``: every file is copied unless the examiner asked for the other way, and also then when the output drive keeps no
     placeholders, the Rust extension is missing or the output folder is not empty."""
     if not on_demand_asked():
-        return False, "이미지에서 바로 읽기를 고르지 않음"
+        return False, _NOT_CHOSEN
     if problem := _cannot_serve():
         return False, problem
     if extract_dir.exists() and any(extract_dir.iterdir()):
@@ -514,14 +532,35 @@ class OnDemandTree:
     def _empty_all(self) -> None:
         # WHY: provenance: a file filled before a crash or power cut may hold zeros where its data never reached the disk,
         # and nothing on it says so. After an unclean end every filled file of the plan is emptied.
+        busy = []
         for folder, _folders, names in os.walk(self._root):
             for name in names:
                 path = os.path.join(folder, name)
                 if os.lstat(path).st_reparse_tag == placeholder_files.PLACEHOLDER_TAG:
                     continue
                 entry = _planned_entry(self._plan, os.path.relpath(path, self._root).replace(os.sep, "/"))
-                if entry is not None:
-                    self._empty(entry, self._opened(placeholder_files.open_alone, entry))
+                if entry is None:
+                    continue
+                try:
+                    self._empty(entry)
+                except PermissionError:
+                    busy.append(entry)
+        for entry in busy:
+            # WHY: provenance: when the last server alone ended, a collector may still read the file, and waiting for it held up every other
+            # file; what it reads is what the image holds then.
+            if self._as_in_image(entry):
+                self._filled[entry.relpath] = _Filled(entry, there=True, used=time.monotonic())
+                self._filled_bytes += entry.size
+            else:
+                self._empty(entry, self._opened(placeholder_files.open_alone, entry))
+
+    def _as_in_image(self, entry: PlanEntry) -> bool:
+        try:
+            with open(self._path(entry), "rb") as stream:
+                return all(stream.read(len(chunk)) == chunk for chunk in self._content(entry))
+        except Exception:
+            _LOG.warning("%s was not compared with the image", entry.relpath, exc_info=True)
+            return False
 
     def _opened(self, opener: Callable[[str], placeholder_files.Handle], entry: PlanEntry) -> placeholder_files.Handle:
         """``opener`` on the file, tried again while a virus scanner or a backup refuses to share it."""
@@ -949,6 +988,47 @@ def on_demand_problem(path: Path) -> str:
                 return ""
         missing = missing_segment(read_plan_meta(plan))
         return _IMAGE_MOVED.format(image=missing) if missing else exc.strerror or str(exc)
+
+
+def tree_of(path: Path) -> Path | None:
+    """The on-demand tree of an earlier run that ``path`` is, or lies in.
+
+    WHY: security: only the outermost extraction counts; what lies in it is evidence, also a plan that a Rapid on the examined PC wrote."""
+    for folder in reversed((path, *path.parents)):
+        if folder.name in TREE_NAMES:
+            if plan_path_for(folder).is_file():
+                return folder
+            if any((folder.parent / name).is_file() for name in (E01_STAGE_STATUS_NAME, RAW_IMAGE_STAGE_STATUS_NAME)):
+                return None
+    return None
+
+
+@contextlib.contextmanager
+def serving_opened_trees() -> Iterator[None]:
+    """Serve the tree of every evidence file that this process opens meanwhile, in whatever way a command came to its path."""
+    known: dict[str, bool] = {}
+
+    def find(path: str) -> bool:
+        folder = os.path.dirname(path)
+        if folder not in known:
+            tree = tree_of(Path(folder))
+            known[folder] = tree is not None and serve_when_needed(tree)
+            return known[folder]
+        # WHY: provenance: its tree is attached already, under another spelling than that of this path.
+        return False
+
+    on_demand_open.find_trees(find)
+    try:
+        yield
+    finally:
+        on_demand_open.find_trees(None)
+
+
+def serve_now(path: Path) -> None:
+    """Serve the tree that a command names itself, for the processes that it starts too; ``OSError`` with the reason in Korean."""
+    tree = tree_of(path)
+    if tree is not None and serve_when_needed(tree):
+        ensure_lazy_tree(tree, reviewing=True)
 
 
 def plans_below(output_dir: Path) -> list[Path]:

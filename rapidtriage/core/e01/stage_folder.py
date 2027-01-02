@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from ..e01_lazy import (
     PLAN_FILE_NAME,
     SERVER_LOG_NAME,
     STATS_FILE_NAME,
+    prepared_the_other_way,
     stop_lazy_tree,
 )
 from ..extraction_failures import (
@@ -34,7 +36,7 @@ from ..extraction_failures.stage_files import (
 from ..extraction_failures.stored_times import FAT_TIMES_NAME
 from ..json_stream import read_member
 from .checkpoint import BUILT_IN_READER, SLEUTH_KIT, TOOL_UNKNOWN, recorded_tool
-from .contract import E01ExtractionError
+from .contract import E01ExtractionError, mapping_or_empty
 from .partitions import default_mmls_partition
 
 _BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME, FILLED_FILE_NAME)
@@ -138,6 +140,28 @@ def claim_extraction_folder(
             f"{reason} 이전 결과를 옮기려 했지만 옮기지 못해 추출하지 않았습니다({exc}). 다른 출력 폴더를 지정하세요: {extract_dir}"
         ) from exc
     return [f"{reason} 처음부터 다시 추출했습니다. 이전 결과는 {aside}에 있습니다."]
+
+
+def clear_for_the_other_way(stage: Path, extract_dir: Path, checkpoint: Mapping[str, object], source_signature: Mapping[str, object], sector: int | None) -> bool:
+    """Remove what an earlier run prepared from the same partition, when the run that replaces it was asked to read the image the other way."""
+    if (
+        not checkpoint.get("completed") or checkpoint.get("source_signature") != dict(source_signature)
+        or checkpoint.get("requested_start_sector") != sector
+        or not prepared_the_other_way(extract_dir, mapping_or_empty(mapping_or_empty(checkpoint, "recovered_root_manifest"), "e01_materialization"))
+    ):
+        return False
+    stop_lazy_tree(extract_dir)
+    former = next(path for number in itertools.count(1) if not (path := stage.with_name(f"{stage.name}-replaced-{number}")).exists())
+    try:
+        # WHY: evidence: Windows moves no folder with an open file, so the earlier result stays whole when another program reads it.
+        stage.rename(former)
+        shutil.rmtree(extended_length_path(former))
+    except OSError as exc:
+        raise E01ExtractionError(
+            f"이미지의 파일을 읽는 방식이 앞 처리와 달라 앞 처리의 준비 자료를 지우려 했지만 지우지 못했습니다({exc.strerror or exc}): "
+            f"{former if former.exists() else stage}. 이 결과를 보고 있는 다른 Rapid이나 프로그램을 닫고 다시 하세요."
+        ) from exc
+    return True
 
 
 def stage_listing(stage: Path, extract_dir: Path, *, checkpoint_name: str) -> frozenset[tuple[str, int, int]]:

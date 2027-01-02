@@ -52,6 +52,7 @@ from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
 from ..e01.stage_folder import (
     claim_extraction_folder,
+    clear_for_the_other_way,
     earlier_output,
     holds_extracted_files,
     refuse_former_default,
@@ -422,6 +423,13 @@ def extract_raw_image_to_directory(
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
     signed = tuple(signed_paths or image_paths)
+    try:
+        clear_for_the_other_way(
+            stage, stage / "filesystem", load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_STATUS_NAME),
+            raw_image_source_signature(signed, source_state), partition_start_sector,
+        )
+    except E01ExtractionError as exc:
+        raise DiskImageExtractionError(str(exc)) from exc
     on_demand = plan_path_for(stage / "filesystem").is_file()
     if on_demand:
         # WHY: evidence: as for an E01 image, a run that read this image on demand goes on in the same way or says why it cannot.

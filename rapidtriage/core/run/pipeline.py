@@ -290,7 +290,7 @@ def run_triage_mode(
             if not evidence_before.digest and not (resume and RunPaths(output_dir).fingerprint.is_file()):
                 set_unproven_copy_aside(output_dir)
             try:
-                with reading_images_on_demand(read_image_on_demand):
+                with reading_images_on_demand(read_image_on_demand, replacing=overwrite and not resume):
                     input_root, image_result = prepare_run_input_root(
                         root,
                         input_kind=input_kind,

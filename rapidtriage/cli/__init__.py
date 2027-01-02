@@ -9,6 +9,8 @@ import traceback
 
 from ..artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV
 from ..core import app_log as _app_log
+from ..core import e01_lazy as _e01_lazy
+from ..core import on_demand_open as _on_demand_open
 from ..core import telemetry as _telemetry
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.failures import explain_failure as _explain_failure
@@ -87,9 +89,50 @@ def main(argv=None) -> int:
 
     handler = HANDLERS.get(args.command)
     if handler is not None:
-        return handler(args, parser, rule_set)
+        return _with_evidence_of_images(handler, args, parser, rule_set)
     parser.error(f"unknown command: {args.command}")
     return 2
+
+
+def _with_evidence_of_images(handler, args, parser, rule_set) -> int:
+    """Run a command whose evidence may be files that an earlier run left in the image; one that cannot be read makes it fail.
+
+    WHY: evidence: after a power cut such a file can hold zeros, which every command would take for its content."""
+    try:
+        for value in vars(args).values():
+            for item in value if isinstance(value, (list, tuple)) else (value,):
+                if isinstance(item, (str, os.PathLike)) and item:
+                    _serve_named(item)
+        if args.command == "run":
+            return handler(args, parser, rule_set)
+        with _e01_lazy.serving_opened_trees():
+            code = handler(args, parser, rule_set)
+            unread = dict(_on_demand_open.refused)
+    except _EvidenceUnread as exc:
+        print(f"증거 파일을 읽을 수 없어 실행하지 않았습니다. {exc}", file=sys.stderr)
+        return 1
+    if unread and not code:
+        path, reason = next(iter(unread.items()))
+        print(f"읽지 못한 증거 파일이 {len(unread):,}개 있어 결과가 완전하지 않습니다. {path}: {reason}", file=sys.stderr)
+        return 1
+    return code
+
+
+class _EvidenceUnread(Exception):
+    """The reason in Korean."""
+
+
+def _serve_named(item) -> None:
+    try:
+        path = resolved_path(os.fspath(item))
+        tree = _e01_lazy.tree_of(path)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return
+    if tree is not None:
+        try:
+            _e01_lazy.serve_now(tree)
+        except OSError as exc:
+            raise _EvidenceUnread(exc.strerror or str(exc)) from exc
 
 
 def app_main(argv=None) -> int:
