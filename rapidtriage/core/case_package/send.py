@@ -262,7 +262,9 @@ class _Package:
 def _open(source: Path) -> tuple[BinaryIO, os.stat_result, bytes]:
     stream = source.open("rb")
     try:
-        return stream, os.fstat(stream.fileno()), stream.read(CHUNK)
+        initial = os.fstat(stream.fileno())
+        # Ask for one byte past a small file's end so its first read also checks EOF.
+        return stream, initial, stream.read(min(CHUNK, initial.st_size + 1))
     except BaseException:
         stream.close()
         raise
@@ -280,6 +282,8 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
             while piece:
                 size += len(piece)
                 yield piece
+                if size >= initial.st_size:
+                    break
                 piece = stream.read(CHUNK)
             final = os.fstat(stream.fileno())
         except OSError as exc:

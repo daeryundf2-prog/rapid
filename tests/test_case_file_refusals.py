@@ -94,6 +94,28 @@ def _write(plan: send.ExportPlan, target: Path) -> dict[str, object]:
     return write_package(plan, target, actor="", created_at="", progress=lambda *_a: None, cancelled=threading.Event())
 
 
+def test_export_preserves_files_on_both_sides_of_the_read_limit(tmp_path: Path) -> None:
+    files = {f"a-{n}.bin": b"x" * n for n in (0, 1, send.CHUNK - 1, send.CHUNK, send.CHUNK + 1)}
+    target = _usb(tmp_path) / "a.rapidcase"
+    _write(_plan(tmp_path, files), target)
+    with zipfile.ZipFile(target) as archive:
+        for name, data in files.items():
+            assert archive.read(f"runs/1/{name}") == data
+
+
+def test_a_small_file_growing_after_its_first_read_is_refused(tmp_path: Path) -> None:
+    plan = _plan(tmp_path, {"a.bin": b"a"})
+    usb = _usb(tmp_path)
+
+    def grow(_phase: str, done: int, _total: int) -> None:
+        if done == 1:
+            (tmp_path / "run" / "a.bin").write_bytes(b"ab")
+
+    with pytest.raises(PackageError, match="a.bin"):
+        write_package(plan, usb / "a.rapidcase", actor="", created_at="", progress=grow, cancelled=threading.Event())
+    assert list(usb.iterdir()) == []
+
+
 def test_a_same_size_rewrite_during_export_does_not_mix_versions(tmp_path: Path) -> None:
     source, usb = tmp_path / "run" / "a.bin", _usb(tmp_path)
     plan = _plan(tmp_path, {"a.bin": b"A" * (2 * send.CHUNK)})
