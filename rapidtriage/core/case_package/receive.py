@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ..evidence_text import json_text, plain_text
+from ..image_parts import ewf_segment_number, is_numbered
 from ..run_summary_file import RECEIVED_FILES_NAME, RECEIVED_NAME, RUN_SUMMARY_NAME
 from .contents import (
     CASE_NAME,
@@ -50,6 +51,18 @@ _DAMAGED = "옮기는 동안 손상되었을 수 있습니다"
 def _said(value: object, most: int) -> str:
     """A text that the package says of itself, in a form that can be stored and shown."""
     return plain_text(str(value if value is not None else ""))[:most]
+
+
+def _parts_in_order(parts: list[str]) -> bool:
+    """Numbered RAW and EWF parts must be hashed in the order in which the reader opens them."""
+    previous = -1
+    for name in parts:
+        path = Path(name)
+        number = int(path.suffix[1:]) if is_numbered(path) else ewf_segment_number(path)
+        if number is None or number <= previous:
+            return False
+        previous = number
+    return True
 
 
 class Package:
@@ -122,6 +135,8 @@ class Package:
                 raise PackageError(error)
             if set(parts) != actual or ("parts" in image and parts[0] != first):
                 raise PackageError(error)
+            if "parts" in image and len(parts) > 1 and not _parts_in_order(parts):
+                raise PackageError(error)
             for part in parts:
                 order[f"{folder}/{part}"] = len(order)
         if folders:
@@ -165,6 +180,8 @@ class Package:
         if not isinstance(evidence, list):
             raise PackageError("사건의 증거 목록이 올바르지 않습니다")
         citations = {item.get("citation_id") for item in evidence if isinstance(item, Mapping) and isinstance(item.get("citation_id"), str)}
+        if len(citations) != len(evidence) or "" in citations:
+            raise PackageError("증거 목록에 번호가 없거나 겹치는 증거가 있습니다")
         if any(image["evidence"] not in citations for image in self.manifest.get("images", [])):
             raise PackageError("증거 목록에 없는 원본 이미지가 있습니다")
         return found
@@ -317,12 +334,14 @@ def received_runs(package: Package, folder: Path, digest: str) -> list[ReceivedR
         own = {name.removeprefix(place + "/"): entry[1] for name, entry in package.entries.items() if name.startswith(place + "/") and name not in package.not_taken}
         (here / RECEIVED_FILES_NAME).write_text(json_text({"files": own}), encoding="utf-8")
         listed = run.get("earlier", [])
-        if not isinstance(listed, list) or any(not isinstance(item, Mapping) or not item.get("run_id") for item in listed):
+        if not isinstance(listed, list):
             raise PackageError("이전 처리 작업의 목록이 올바르지 않습니다")
-        earlier = [
-            {key: _said(item.get(key), 64) for key in ("run_id", "status", "started_at", "completed_at")}
-            for item in listed
-        ]
+        earlier = []
+        for item in listed:
+            run_id = item.get("run_id") if isinstance(item, Mapping) else None
+            if not isinstance(run_id, str) or not run_id.strip() or _said(run_id, 64) != run_id:
+                raise PackageError("이전 처리 작업의 목록이 올바르지 않습니다")
+            earlier.append({key: _said(item.get(key), 64) for key in ("run_id", "status", "started_at", "completed_at")})
         found.append(ReceivedRun(here, _said(run.get("run_id"), 64), str(run.get("evidence") or ""), earlier))
     unnamed = {"/".join(name.split("/", 2)[:2]) for name in package.entries if name.startswith("runs/")} - {
         f"runs/{run.folder.name}" for run in found

@@ -371,10 +371,22 @@ def test_image_list_must_account_for_each_part_once(given: Path, tmp_path: Path)
         lambda head: head["images"].append(head["images"][0]),
         lambda head: head["images"][0]["parts"].pop(),
         lambda head: head["images"][0].update(path="images/1/disk.002"),
+        lambda head: head["images"][0].update(path="images/1/disk.002", parts=["disk.002", "disk.001"]),
         lambda head: head["images"][0].update(evidence="unknown"),
     ):
         with pytest.raises(PackageError):
             checked(change)
+
+
+@pytest.mark.parametrize("extra", [None, {}, {"citation_id": ""}])
+def test_inspection_does_not_count_an_unnamed_or_repeated_evidence_row(given: Path, tmp_path: Path, extra: dict | None) -> None:
+    def change(files: dict[str, bytes]) -> None:
+        rows = json.loads(files["case.json"])
+        rows["evidence"].append(rows["evidence"][0] if extra is None else extra)
+        files["case.json"] = json.dumps(rows).encode()
+
+    with pytest.raises(PackageError):
+        inspect_package(_changed(given, tmp_path / "bad.rapidcase", change))
 
 
 def test_the_original_image_goes_along_when_asked(pc: Pc, tmp_path: Path) -> None:
