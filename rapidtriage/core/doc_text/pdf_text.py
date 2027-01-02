@@ -18,7 +18,13 @@ from .decoding import (
 from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge
 from .ole import read_document_bytes
 from .pdf_document import _PDF_NOT_TEXT_RE, _PDF_PAGE_RE, _PdfDocument
-from .pdf_fonts import _UNKNOWN_FONT, _pdf_font_map, _pdf_global_font_map, _PdfFont
+from .pdf_fonts import (
+    _UNKNOWN_FONT,
+    _pdf_font_map,
+    _pdf_global_font_map,
+    _PdfFont,
+    _UnknownFont,
+)
 from .pdf_syntax import (
     _PDF_REF_RE,
     _pdf_dict_value,
@@ -34,6 +40,8 @@ _PDF_TOKEN_RE = re.compile(
     rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()%]+|[-+]?\d*\.?\d+|[A-Za-z'\"*]+|%[^\r\n]*|\(",
     re.DOTALL,
 )
+_PDF_DRAWING_RE = re.compile(rb"%[^\r\n]*|/[^\s/<>\[\]()%]+|[qQ]")
+_PDF_END_RE = re.compile(rb"(?:\s|%[^\r\n]*)*\Z")
 # WHY: ISO 32000-1 Annex C allows 32,767 bytes in a content stream string (four escape bytes each at most); parentheses
 # that never close are looked up this far and this often in one stream, then skipped, so damaged data stays linear.
 _PDF_LITERAL_MAX_BYTES = 4 * 32_767
@@ -99,15 +107,23 @@ class _TextLayout:
 def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
     """Tokens of the streams one page or form is divided into; None stands for a stream that cannot be read.
 
-    A stream without text operators (long vector drawings) is not tokenized unless a text object
-    or font of an earlier stream reaches into it."""
+    A stream of vector drawings can still save or restore the font for later text."""
     in_text = False
     for content in contents:
         if content is None:
             in_text = True
             continue
         if not in_text and b"BT" not in content and b"Tf" not in content and b"Do" not in content:
-            continue
+            if b"q" not in content and b"Q" not in content and b"/" not in content:
+                continue
+            if b"(" not in content:
+                # WHY: skip drawing coordinates but keep graphics state and a possible
+                # operand of Do in the next stream. Literal strings need the balanced parser below.
+                for match in _PDF_DRAWING_RE.finditer(content):
+                    token = match[0]
+                    if token in (b"q", b"Q") or (token.startswith(b"/") and _PDF_END_RE.match(content, match.end())):
+                        yield token
+                continue
         position = unclosed = 0
         while match := _PDF_TOKEN_RE.search(content, position):
             token = match.group(0)
@@ -131,7 +147,8 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
 def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont,
                       draw: Callable[[bytes], str] | None = None) -> str:
     layout = _TextLayout()
-    font: object = default_font
+    font: _PdfFont | _UnknownFont = default_font
+    saved_fonts: list[tuple[_PdfFont | _UnknownFont, float]] = []
     operands: list[bytes] = []
     for token in _pdf_content_tokens(contents):
         first = token[:1]
@@ -142,7 +159,11 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
             continue
         operator = token
         numbers = [_pdf_number(item) for item in operands]
-        if operator == b"BT":
+        if operator == b"q":
+            saved_fonts.append((font, layout.font_size))
+        elif operator == b"Q" and saved_fonts:
+            font, layout.font_size = saved_fonts.pop()
+        elif operator == b"BT":
             layout.begin_text()
         elif operator == b"Do" and draw and operands:
             form = draw(_pdf_name(operands[-1].lstrip(b"/")))
@@ -166,12 +187,12 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
                 layout.newline()
             strings = [item for item in operands if item[:1] in (b"(", b"<")]
             if strings:
-                layout.show(font.decode(_pdf_string_bytes(strings[-1])))  # type: ignore[attr-defined]
+                layout.show(font.decode(_pdf_string_bytes(strings[-1])))
         elif operator == b"TJ":
             parts: list[str] = []
             for item in operands:
                 if item[:1] in (b"(", b"<"):
-                    parts.append(font.decode(_pdf_string_bytes(item)))  # type: ignore[attr-defined]
+                    parts.append(font.decode(_pdf_string_bytes(item)))
                 else:
                     value = _pdf_number(item)
                     if value is not None and value < -200:
@@ -300,7 +321,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
             encrypted=True,
             empty_reason=f"암호화된 PDF(/Encrypt): {doc.security_reason or '본문 복호화 미지원'}",
         )
-    if displaced and not doc.pages():
+    pages, first_unlisted = doc.pages()
+    if displaced and not pages:
         return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 앞에 다른 바이트가 있고 페이지 객체가 없음")
     if doc.encrypted():
         # Owner-password-only (permissions) PDF: opened with the empty user password.
@@ -308,14 +330,12 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     default_font = _PdfFont(doc, b"")
     global_fonts = _pdf_global_font_map(doc)
     texts: list[str] = []
-    pages = doc.pages()
-    removed_pages = {id(page) for page in doc.removed_pages()}
     removed_with_text = 0
     image_only_pages = 0
     unread_streams: set[int] = set()
     missing: set[int] = set()
     forms = _Forms()
-    for page in pages:
+    for index, page in enumerate(pages):
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
         refs = _pdf_content_refs(doc, page.dictionary)
@@ -324,7 +344,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         text = _draw_content(doc, streams, resources, fonts, default_font, unread_streams, forms)
         if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(refs) and missing.isdisjoint(refs):
             image_only_pages += 1
-        if text.strip() and id(page) in removed_pages:
+        if text.strip() and index >= first_unlisted:
             removed_with_text += 1
         texts.append(text)
     if not pages:

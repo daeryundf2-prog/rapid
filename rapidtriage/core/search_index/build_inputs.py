@@ -28,10 +28,11 @@ from ..docs import (
     OFFICE_SEARCH_TEXT_KINDS,
     OFFICE_SEARCH_TEXT_VERSION,
 )
+from ..docs.formats import DOCUMENT_TEXT_MAX_CHARS, SAME_FORMAT_KINDS
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
 from ..textnorm import normalize_nfc
-from .row_values import DOCUMENT_TEXT_MAX_CHARS, MAX_TIMES_PER_ROW, DocTime, doc_time
+from .row_values import MAX_TIMES_PER_ROW, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
 
@@ -240,9 +241,17 @@ class DocumentBodies:
             self._connection.close()
 
 
-def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
+def _legacy_empty_office_source(path: str, kind: str, row: Mapping[str, object], summary: Mapping[str, object]) -> bool:
     # WHY: evidence: a scanned PDF has no text either; reading each again for every index would find nothing new.
-    if kind not in {"cell", "docx", "xlsx"} or status != "no-text" or not path:
+    kind = SAME_FORMAT_KINDS.get(kind, kind)
+    status, reason = row.get("text_status"), str(row.get("text_reason") or "")
+    # Older readers rejected every sheet or slide on one XML error, or all HWPX sections on a locked picture.
+    # Do not retry unrelated read failures, in particular a file changed during collection.
+    if not path or not (
+        (status == "no-text" and kind in {"cell", "docx", "xlsx", "pptx", "show", "odp", "ods", "odt"})
+        or (status == "error" and kind in {"cell", "xlsx", "pptx", "show"} and reason.startswith(("ParseError:", "LookupError:")))
+        or (status == "encrypted" and kind == "hwpx" and reason == "암호화된 HWPX(manifest encryption-data)")
+    ):
         return False
     source = summary.get("source")
     analysis_root = source.get("analysis_root") if isinstance(source, Mapping) else None
@@ -290,7 +299,7 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
 
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
-        text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
+        text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES, preserve_cells=True)
         return text[:DOCUMENT_TEXT_MAX_CHARS], len(text) > DOCUMENT_TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None

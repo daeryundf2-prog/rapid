@@ -12,6 +12,7 @@ from .. import collection_index
 from ..client_waiting import raise_if_client_gone
 from ..docs.cell_formats import read_cell_formats
 from ..docs.formats import TextExtractionTooLarge
+from ..docs.office_text import part_of, shared_string_index, worksheet_entries
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .sheet import (
     MAX_COLUMNS,
@@ -23,7 +24,6 @@ from .sheet import (
     column_place,
     general,
     in_time,
-    part_of,
 )
 
 _CHUNK = 65_536
@@ -133,6 +133,8 @@ class _Strings(_Target):
             self._at += 1
             if self._at > self._last:
                 raise _Enough
+            if self._at in self._wanted:
+                self.found[self._at] = ""
         self._phonetic = self._phonetic or name == "rPh"
         self._reading = name == "t" and not self._phonetic and self._at in self._wanted
 
@@ -153,8 +155,8 @@ def xlsx_sheet(path: Path, *, rows: int, columns: int, wanted: int | None = None
         reader = _Rows(sheet, rows=rows, columns=columns)
         deadline = time.monotonic() + MAX_SECONDS
         _feed(archive, part, reader, deadline)
-        wanted = {int(cell["v"]) for _row, _column, cell in reader.cells if cell["t"] == "s" and cell.get("v", "").isascii() and cell.get("v", "").isdigit()}
-        strings = _Strings(wanted) if wanted else None
+        refs = {ref for _, _, cell in reader.cells if cell["t"] == "s" and (ref := shared_string_index(cell.get("v", ""))) is not None}
+        strings = _Strings(refs) if refs else None
         if strings is not None and _STRINGS in members:
             _feed(archive, _STRINGS, strings, deadline)
         formats = read_cell_formats(archive, members)
@@ -162,8 +164,9 @@ def xlsx_sheet(path: Path, *, rows: int, columns: int, wanted: int | None = None
     for row, column, cell in reader.cells:
         value = cell.get("v", "")
         match cell["t"]:
-            case "s":
-                value = strings.found.get(int(value), "") if strings is not None and value.isascii() and value.isdigit() else ""
+            case "s" if value.strip():
+                ref = shared_string_index(value)
+                value = strings.found.get(ref, "…") if strings is not None and ref is not None else "…"
             case "b":
                 value = {"1": "TRUE", "0": "FALSE"}.get(value, value)
             case "n":
@@ -174,7 +177,7 @@ def xlsx_sheet(path: Path, *, rows: int, columns: int, wanted: int | None = None
     return sheet
 
 
-def _feed(archive: zipfile.ZipFile, part: str, target: _Target, deadline: float) -> None:
+def _feed(archive: zipfile.ZipFile, part: str | zipfile.ZipInfo, target: _Target, deadline: float) -> None:
     parser = ET.XMLParser(target=target)
     read = 0
     with archive.open(part) as stream:
@@ -184,14 +187,14 @@ def _feed(archive: zipfile.ZipFile, part: str, target: _Target, deadline: float)
                 # WHY: evidence: a small file can hold gigabytes of spaces, and a string at the end of a long list can take minutes.
                 in_time(deadline)
                 if read > MAX_READ_BYTES:
-                    raise TextExtractionTooLarge(part)
+                    raise TextExtractionTooLarge(part if isinstance(part, str) else part.filename)
                 raise_if_client_gone()
                 parser.feed(chunk)
         except _Enough:
             return
 
 
-def _chosen(archive: zipfile.ZipFile, members: set[str], wanted: int | None) -> tuple[Sheet, str]:
+def _chosen(archive: zipfile.ZipFile, members: set[str], wanted: int | None) -> tuple[Sheet, zipfile.ZipInfo]:
     """The sheet at ``wanted`` or the first that is not hidden, and its part."""
     targets = {}
     for relation in _index(archive, _RELATIONS).iterfind("{*}Relationship"):
@@ -201,11 +204,17 @@ def _chosen(archive: zipfile.ZipFile, members: set[str], wanted: int | None) -> 
     for entry in _index(archive, _WORKBOOK).iterfind("./{*}sheets/{*}sheet"):
         part = targets.get(next((value for key, value in entry.attrib.items() if key.endswith("}id")), ""), "")
         listed.append((entry.get("name") or "", part, entry.get("state") in ("hidden", "veryHidden")))
-    drawn = [(name, part, state) for name, part, state in listed if part in members]
+    entries = worksheet_entries(archive, (part for _, part, _ in listed))
+    drawn = []
+    for name, part, state in listed:
+        count = len(entries.get(part, ()))
+        for number, info in enumerate(entries.pop(part, []), 1):
+            label = name if count == 1 else f"{name} (중복 {number}/{count})"
+            drawn.append((label, info, state))
     sheet = chosen_sheet([(name, state) for name, _part, state in drawn], wanted)
     sheet.hidden_sheets = sum(state for _name, _part, state in listed)
     sheet.first_is_hidden = wanted is None and listed[0][2]
-    sheet.others = len(listed) - len(drawn)
+    sheet.others = sum(part not in members for _, part, _ in listed)
     return sheet, drawn[sheet.at][1]
 
 

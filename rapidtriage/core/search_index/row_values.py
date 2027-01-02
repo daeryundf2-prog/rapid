@@ -15,7 +15,6 @@ from ..filetime import is_date_only, is_undetermined_time
 from .textutil import normalize_hash, parse_ts_ms
 
 TEXT_MAX_CHARS = 64 * 1024
-DOCUMENT_TEXT_MAX_CHARS = 20_000_000
 ARTIFACT_TEXT_MAX_CHARS = 8 * 1024
 EVENTLOG_TEXT_MAX_CHARS = 64 * 1024
 VALUE_MAX_CHARS = 1024

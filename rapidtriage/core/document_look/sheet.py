@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import posixpath
 import time
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -132,8 +131,3 @@ def general(value: str) -> str:
         return f"{number:.0f}" if number == number.to_integral_value() and abs(number) < 10**21 else f"{float(number):.15g}"
     except (ArithmeticError, ValueError):
         return value
-
-
-def part_of(folder: str, target: str) -> str:
-    """The part of an Office file that a relationship of a part in ``folder`` names."""
-    return posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))

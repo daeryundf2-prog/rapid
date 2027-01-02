@@ -12,11 +12,13 @@ from xml.etree import ElementTree as ET
 from ..doc_text.hwp import (
     HWPTAG_BEGIN,
     HWPTAG_PARA_TEXT,
+    HwpxSections,
     hwp_para_text,
     iter_hwp_records,
 )
 from ..doc_text.inflate import _inflate
 from ..doc_text.ole import OleError, open_ole
+from ..docs.formats import MAX_EXTRACT_TEXT_BYTES
 from .layout import (
     ASIDE,
     COMMENT,
@@ -42,14 +44,17 @@ def _by_number(names: list[str]) -> list[str]:
 
 
 def draw_hwpx(archive: zipfile.ZipFile, layout: Layout) -> None:
-    names = archive.namelist()
-    sections = _by_number([name for name in names if re.fullmatch(r"(?i)contents/section\d+\.xml", name)])
-    if not sections:
+    sections = HwpxSections(archive, MAX_EXTRACT_TEXT_BYTES)
+    if not sections.parts:
         raise KeyError("no section")
-    header = next((name for name in names if name.lower() == "contents/header.xml"), None)
-    reader = _Hwpx(layout, None if header is None else read_part(archive, header, MAX_STYLE_BYTES))
-    for name in sections:
-        reader.blocks(read_part(archive, name), layout.blocks)
+    header = next((name for name in archive.namelist() if name.lower() == "contents/header.xml"), None)
+    reader = _Hwpx(layout, None if header is None or header.lower() in sections.locked else read_part(archive, header, MAX_STYLE_BYTES))
+    try:
+        for root in sections.read(archive, MAX_EXTRACT_TEXT_BYTES):
+            reader.blocks(root, layout.blocks)
+    finally:
+        if sections.note:
+            layout.notes[sections.note] = None
 
 
 class _Hwpx:
