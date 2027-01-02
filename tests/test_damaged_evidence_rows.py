@@ -233,6 +233,26 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
                 details = message_details({"type": kind, "text": "t"}, result=result, source_sha256="")
                 self.assertEqual((details["message_type"], details["deleted_state"]), expected)
 
+    def test_damaged_url_chains_leave_the_download_and_report_the_missing_addresses(self) -> None:
+        chrome_history(
+            self.root,
+            "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT, start_time INTEGER)",
+            "INSERT INTO downloads VALUES(4, '보고서.zip', 13344473600000000)",
+            "CREATE TABLE downloads_url_chains(id INTEGER, chain_index INTEGER, url TEXT)",
+            "INSERT INTO downloads_url_chains VALUES(4, 0, 'https://example.test/file')",
+        )
+        damage_root_page(self.root / CHROME, "downloads_url_chains")
+        rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
+        summary, = [r.details for r in rows if r.artifact_type == "browser-history-downloads"]
+        download, = [r.details for r in rows if r.artifact_type == "browser-download"]
+        error, = [r.details for r in rows if r.artifact_type == "browser-parse-error"]
+        self.assertEqual((summary["history_count"], summary["download_count"]), (20, 1))
+        self.assertEqual(summary["downloads"][0]["target_path"], "보고서.zip")
+        self.assertEqual((download["source_url"], download["target_path"], download["timestamp"]),
+                         ("", "보고서.zip", "2023-11-14T22:13:20+00:00"))
+        self.assertIn("downloads_url_chains", error["reason"])
+        self.assertEqual(error["reason_code"], "corrupt")
+
     def test_unreadable_downloads_cost_no_visit(self) -> None:
         downloads = "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path, total_bytes, state, start_time, received_bytes)"
         chrome_history(self.root, downloads, "INSERT INTO downloads VALUES(1, 'C:\\a.zip', 5, 1, 13300000000000000, 5)")
