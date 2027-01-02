@@ -266,6 +266,8 @@ class UnreadImageTests(unittest.TestCase):
             self.extract(range(200_000, 10**9), range(10**9))
         self.assertIn("드라이브의 연결", str(raised.exception))
 
+    # Only the built-in reader sees the injected read error.
+    @patch("rapidtriage.core.disk_image.extraction.missing_raw_image_tools", new=lambda _: ["mmls", "tsk_recover"])
     def test_the_run_is_partial_and_says_what_is_missing(self) -> None:
         at = self.fat_image() + 6000
         with patch.object(RawMediaHandle, "_open", lambda _self, part, buffering=-1: _Failing(part, range(at, at + 100), buffering)), patch.object(segments, "compute_sha256", side_effect=OSError(5, "cannot be read")):

@@ -362,7 +362,9 @@ class TimelineTimeTests(EvidenceTimeCase):
         kinds: dict[str, set[str]] = {}
         for event in payload["events"]:
             if event["source"] == "files":
-                kinds.setdefault(event["timestamp_kind"], set()).add(event["timestamp"])
+                # Creation and modification can share one instant and one row.
+                for kind in event.get("labels") or [event["timestamp_kind"]]:
+                    kinds.setdefault(kind, set()).add(event["timestamp"])
         return kinds, payload["summary"]
 
     def test_files_copied_onto_a_stick_keep_the_day_they_were_copied(self) -> None:
