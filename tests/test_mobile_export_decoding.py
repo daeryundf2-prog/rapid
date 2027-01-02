@@ -381,6 +381,17 @@ class ExportLoadingTests(_Temp):
         source = next(r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-export-source")
         self.assertNotIn("source_read_errors", source)
 
+    def test_run_counts_partial_sources_even_when_they_yield_rows(self) -> None:
+        from rapidtriage.core.artifacts import run_artifact_collection
+
+        self.write("문자.csv", '전화번호,날짜,내용\n01000000001,2026-03-10,앞\n01000000002,2026-03-11,"뒤\n')
+        self.write("cut.ab", ab(tar_bytes([("shared/0/note", b"one")]), compressed=True)[:-4])
+        result = run_artifact_collection(self.root, kind="mobile-export", use_cache=False)
+        summary = result["summary"]
+        self.assertEqual((summary["collection_status"], summary["parser_error_count"]), ("unreadable-partial", 2))
+        types = [r["artifact_type"] for r in result["artifacts"]]
+        self.assertEqual((types.count("mobile-message"), types.count("android-backup-member")), (1, 1))
+
     def test_broken_first_message_still_identifies_a_damaged_phone_table(self) -> None:
         from rapidtriage.core.artifacts import run_artifact_collection
 

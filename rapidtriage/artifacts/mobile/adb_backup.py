@@ -267,6 +267,13 @@ def _base(path: Path, artifact_type: str, fields: dict[str, object], *, timestam
         "timestamp_timezone": "UTC" if timestamp else "",
         **fields,
     }
+    if artifact_type == "android-backup" and fields.get("status") in {"partial", "unreadable"}:
+        details.update(
+            parser_error=True,
+            collection_status="unreadable-partial",
+            reason=fields["status_reason"],
+            reason_ko="Android 백업을 끝까지 읽지 못했습니다. 누락된 항목이 있는지 원본을 확인하세요.",
+        )
     return ArtifactRecord(provider="mobile-export-artifacts", artifact_type=artifact_type, path=str(path), supported=True, details=details)
 
 
