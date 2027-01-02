@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,24 @@ from rapidtriage.core.extract import ExtractError, run_extract
 
 
 class RapidTriageExtractContractTests(unittest.TestCase):
+    def test_staging_a_short_name_in_the_last_legal_windows_folder(self) -> None:
+        from rapidtriage.core.extraction_failures.stage_files import windows_path_length
+
+        copy = shutil.copy2
+
+        def limited(source, target):
+            self.assertLess(windows_path_length(str(target)), 260)
+            return copy(source, target)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "ok").write_bytes(b"ok")
+            out = root / ("a" * (246 - windows_path_length(str(root))))
+            payload = {"command": "files", "root": str(root), "candidates": [{"path": "ok"}]}
+            with patch("rapidtriage.core.extract.shutil.copy2", limited):
+                run_extract(root / "files.json", out, payload=payload)
+            self.assertEqual((out / "ok").read_bytes(), b"ok")
+
     def test_extract_preserves_relative_paths_for_duplicate_basenames(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

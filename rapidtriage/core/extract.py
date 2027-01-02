@@ -253,7 +253,8 @@ def _copy_entry(
     """Copy and hash privately so a failed export cannot replace a file or look complete on retry."""
     if destination_path.exists() and destination_path.samefile(source_path):
         raise ExtractError(f"원본과 추출 위치가 같은 파일입니다. {source_path}")
-    descriptor, name = tempfile.mkstemp(dir=destination_path.parent, prefix=".", suffix=".part")
+    # A 247-unit Windows folder leaves eleven units for the name, including the random part.
+    descriptor, name = tempfile.mkstemp(dir=destination_path.parent, prefix=".rt")
     os.close(descriptor)
     staged = Path(name)
     try:
