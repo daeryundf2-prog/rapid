@@ -194,6 +194,18 @@ class HashLookupTests(IndexedRowsCase):
 
 
 class IncrementalTests(IndexedRowsCase):
+    def test_ocr_text_keeps_its_searchable_tail_after_refresh(self) -> None:
+        self.build([{"details": {"message": "첨부"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        text = "가" * 31000 + "통지완료"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"artifact_type": "ocr-batch-row", "path": "통지.png", "details": {"text": text, "text_length": len(text)}},
+        ])
+        for mode in ("full", "incremental"):
+            build_search_index(self.run_dir, self.summary, mode=mode, analysis_ids=[analysis_id])
+            self.assertEqual(self.found("통지완료"), [0])
+            self.assertTrue(self.query("통지완료")["page"]["total_exact"])
+
     def test_indexing_an_analysis_again_does_not_count_its_cuts_twice(self) -> None:
         self.build([{"details": {"message": "가" * 2000}}])
         analysis_id = "20251018T000000-ffffffff"

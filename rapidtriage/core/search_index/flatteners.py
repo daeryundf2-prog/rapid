@@ -434,6 +434,8 @@ def flatten_analysis_row(ctx: BuildContext, analysis_id: str, analysis_kind: str
     parts: list[str] = []
     text = details.get("text")
     if isinstance(text, str) and text.strip():
+        if analysis_kind == "ocr-batch":
+            doc.text_cap = TEXT_MAX_CHARS
         if len(text) > TEXT_MAX_CHARS // 2:
             doc.cuts["text-truncated:text"] += 1
         parts.append(text[: TEXT_MAX_CHARS // 2])
