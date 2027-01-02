@@ -48,6 +48,26 @@ class LinkFlagTests(unittest.TestCase):
 
 
 class StringDataTests(unittest.TestCase):
+    def test_truncated_path_is_a_fragment_not_the_target(self) -> None:
+        for flags, encoding in ((0x08, "ascii"), (0x88, "utf-16le")):
+            with self.subTest(encoding=encoding):
+                path = r"..\Docs\plan.txt"
+                header = struct.pack("<I16sI", 0x4C, bytes.fromhex("0114020000000000c000000000000046"), flags).ljust(0x4C, b"\0")
+                raw = header + struct.pack("<H", len(path + ".bak")) + path.encode(encoding)
+                details = parse_lnk_metadata_from_bytes(raw)
+                self.assertEqual(details["relative_path"], path)
+                self.assertEqual(details["string_data_truncated_fields"], ["relative_path"])
+                self.assertEqual((details["target_path"], details["target_path_source"]), ("", ""))
+
+    def test_invalid_path_units_do_not_become_a_target(self) -> None:
+        for unit in (b"\x00\x00", b"\x00\xd8"):
+            raw = "..\\a".encode("utf-16le") + unit + "b.txt".encode("utf-16le")
+            with self.subTest(unit=unit):
+                details = link(0x88, strings=struct.pack("<H", len(raw) // 2) + raw)
+                self.assertTrue(details["relative_path"].endswith("b.txt"))
+                self.assertFalse(details["validation_checks"]["has_target_path"])
+                self.assertTrue(details["lnk_incomplete"])
+
     def test_white_space_around_the_arguments_is_kept(self) -> None:
         """Padding hides arguments in the Windows dialog (ZDI-CAN-25373); the stored string is the evidence."""
         arguments = " \t\r\n" * 60 + "/c calc.exe "

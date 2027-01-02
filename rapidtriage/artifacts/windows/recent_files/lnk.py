@@ -76,7 +76,7 @@ def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> di
 
 def resolve_lnk_target_path(
     link_info: Mapping[str, object],
-    string_data: Mapping[str, str],
+    relative_path: str,
     id_list_path: str,
     environment_target: str,
     link_flag_names: Sequence[str],
@@ -84,7 +84,7 @@ def resolve_lnk_target_path(
     """The link's target path and the structure it was read from (``""`` when none names one)."""
     # WHY: format: an ID list that starts at a drive is the absolute path; RELATIVE_PATH only means something from the link's
     # own folder and stays in ``relative_path``.
-    target_path = first_non_empty(link_info.get("full_path"), id_list_path, string_data.get("relative_path"))
+    target_path = first_non_empty(link_info.get("full_path"), id_list_path, relative_path)
     # WHY: The MS-SHLLINK specification (§§2.1.1, 2.5.4) identifies the stored target.
     # A path scan can pick the working directory, and expanding variables would use the analyst's host.
     if (
@@ -98,7 +98,7 @@ def resolve_lnk_target_path(
         return target_path, f"link-info:{link_info.get('full_path_source', '')}"
     if id_list_path:
         return target_path, "link-target-id-list"
-    if string_data.get("relative_path"):
+    if relative_path:
         return target_path, "string-data:relative-path"
     return "", ""
 
@@ -118,7 +118,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
     link_flag_names = flag_names(link_flags, LNK_FLAG_NAMES)
     file_attributes = read_u32(data, 0x18)
     shell_item_metadata = parse_lnk_shell_item_metadata(data, link_flags)
-    string_data, string_offset, truncated_strings = parse_lnk_string_data(data, link_flags)
+    string_data, string_offset, truncated_strings, invalid_strings = parse_lnk_string_data(data, link_flags)
     link_info = parse_lnk_link_info(data, link_flags)
     extra_data_blocks, tracker_data = parse_lnk_extra_data(data, string_offset)
     property_store_blocks = [
@@ -130,8 +130,11 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
     environment_target = next(
         (str(block["environment_target"]) for block in extra_data_blocks if block.get("environment_target")), ""
     )
+    relative_path = string_data.get("relative_path", "")
+    if "relative_path" in truncated_strings or "relative_path" in invalid_strings:
+        relative_path = ""
     target_path, target_path_source = resolve_lnk_target_path(
-        link_info, string_data, id_list_path, environment_target, link_flag_names
+        link_info, relative_path, id_list_path, environment_target, link_flag_names
     )
     paths = sorted({item for item in [target_path, *embedded_paths] if item})
     created_filetime = read_u64(data, 0x1C)
@@ -210,6 +213,8 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         "string_data_offset": string_offset,
         # WHY: evidence completeness: a string cut by the file end is not the stored path or argument list.
         "string_data_truncated_fields": truncated_strings,
+        **({"string_data_invalid_fields": invalid_strings} if invalid_strings else {}),
+        **({"lnk_incomplete": True} if invalid_strings or truncated_strings else {}),
         "validation_checks": validation_checks,
         "core_accuracy_gates": lnk_core_accuracy_gates(
             {
@@ -392,7 +397,7 @@ def lnk_structural_length(data: bytes) -> int | None:
     the buffer or never terminates."""
     if len(data) < LNK_HEADER_SIZE:
         return None
-    _strings, offset, _truncated = parse_lnk_string_data(data, read_u32(data, 0x14))
+    _strings, offset, _truncated, _invalid = parse_lnk_string_data(data, read_u32(data, 0x14))
     for _ in range(MAX_LNK_EXTRA_DATA_BLOCKS + 1):
         if offset + 4 > len(data):
             return None
@@ -470,8 +475,8 @@ def shell_item_type_hint(value: int) -> str:
     return f"unknown-0x{value:02X}"
 
 
-def parse_lnk_string_data(data: bytes, link_flags: int) -> tuple[dict[str, str], int, list[str]]:
-    """``(strings by field, offset after them, fields whose string runs past the data)``."""
+def parse_lnk_string_data(data: bytes, link_flags: int) -> tuple[dict[str, str], int, list[str], list[str]]:
+    """``(strings by field, offset after them, truncated fields, malformed fields)``."""
     offset = LNK_HEADER_SIZE
     if link_flags & 0x00000001:
         id_list_size = read_u16(data, offset)
@@ -481,24 +486,23 @@ def parse_lnk_string_data(data: bytes, link_flags: int) -> tuple[dict[str, str],
         offset += link_info_size
     strings: dict[str, str] = {}
     truncated: list[str] = []
+    invalid: list[str] = []
     is_unicode = bool(link_flags & 0x00000080)
     for flag, name in STRING_DATA_FIELDS:
         if not (link_flags & flag):
             continue
-        if offset + 2 + read_u16(data, offset) * (2 if is_unicode else 1) > len(data):
+        start = offset + 2
+        end = start + read_u16(data, offset) * (2 if is_unicode else 1)
+        if end > len(data):
             truncated.append(name)
-        value, offset = read_lnk_counted_string(data, offset, is_unicode)
-        strings[name] = value
-    return strings, offset, truncated
-
-
-def read_lnk_counted_string(data: bytes, offset: int, is_unicode: bool) -> tuple[str, int]:
-    if offset + 2 > len(data):
-        return "", len(data)
-    char_count = read_u16(data, offset)
-    offset += 2
-    byte_count = char_count * 2 if is_unicode else char_count
-    raw = data[offset : offset + byte_count]
-    # WHY: evidence of padding: arguments pushed out of view with leading white space keep that white space.
-    text = raw.decode("utf-16le", errors="replace") if is_unicode else decode_lnk_ansi_exact(raw)
-    return text.rstrip("\x00"), min(len(data), offset + byte_count)
+        raw = data[start:end]
+        offset = min(len(data), end)
+        try:
+            value = raw.decode("utf-16le") if is_unicode else decode_lnk_ansi_exact(raw)
+        except UnicodeDecodeError:
+            value = raw.decode("utf-16le", errors="replace")
+            invalid.append(name)
+        strings[name] = value.rstrip("\0")
+        if "\0" in strings[name] and name not in invalid:
+            invalid.append(name)
+    return strings, offset, truncated, invalid
