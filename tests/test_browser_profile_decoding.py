@@ -445,6 +445,17 @@ class WebDataTests(unittest.TestCase):
         self.assertEqual([item["field_name"] for item in row["address_fields"]], ["company_name", "street_address", "city", "zipcode", "country_code"])
         self.assertEqual((row["guid"], row["source_table"]), ("g-1", "autofill_profiles"))
 
+    def test_current_address_table_does_not_hide_legacy_profile_rows(self) -> None:
+        rows = self.rows(
+            """CREATE TABLE addresses(guid, date_modified);
+               CREATE TABLE autofill_profiles(guid, date_modified);
+               INSERT INTO addresses VALUES ('new', 1700000001);
+               INSERT INTO autofill_profiles VALUES ('old', 1700000000);""",
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertEqual([(r["source_table"], r["guid"]) for r in rows], [("addresses", "new"), ("autofill_profiles", "old")])
+        self.assertEqual(rows[1]["timestamp"], INSTANT)
+
     def test_address_tokens_stay_with_their_own_guid(self) -> None:
         """field_types.h: 3 NAME_FIRST, 9 EMAIL_ADDRESS, 33 CITY, 35 ZIP. Empty tokens carry no value."""
         rows = self.rows(

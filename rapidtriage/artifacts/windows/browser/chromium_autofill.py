@@ -332,7 +332,7 @@ def chromium_address_rows(context: BrowserRowContext, connection: sqlite3.Connec
                     },
                 )
             )
-    elif sqlite_table_exists(connection, "autofill_profiles"):
+    if sqlite_table_exists(connection, "autofill_profiles"):
         wanted = ("guid", "company_name", "street_address", "dependent_locality", "city", "state", "zipcode", "country_code", "date_modified", "use_count", "use_date")
         select = select_columns(connection, "autofill_profiles", wanted)
         for row in _web_rows(context, connection, source, records, "autofill_profiles", f"rowid AS source_rowid, {select}", "rowid"):
