@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..audit import try_lock_file
+from ..audit import lock_unsupported, try_lock_file
 from ..json_stream import open_json, read_member
 from ..run_summary_file import RUN_SUMMARY_NAME
 from ..stream_digest import update_digests
@@ -251,6 +251,11 @@ def claimed_output_dir(output_dir: Path) -> Iterator[None]:
     try:
         descriptor = _lock(path)
     except OSError as exc:
+        if lock_unsupported(exc):
+            raise OutputFolderBusy(
+                f"출력 폴더의 파일 잠금 미지원으로 처리를 시작하지 않았습니다: {output_dir}. "
+                "파일 잠금을 지원하는 로컬 드라이브의 폴더를 지정하세요."
+            ) from exc
         raise OutputFolderBusy(
             f"출력 폴더를 잠글 수 없어 처리를 시작하지 않았습니다: {output_dir} ({exc.strerror or exc}). "
             "쓰기 권한을 확인한 뒤 다시 시도하거나 다른 출력 폴더를 지정하세요."

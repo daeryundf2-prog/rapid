@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sqlite3
@@ -229,6 +230,18 @@ class SecondEvidenceTests(OutputFolderCase):
 
 
 class OneRunAtATimeTests(OutputFolderCase):
+    def test_a_share_without_locks_names_the_missing_support(self) -> None:
+        from rapidtriage.cli.instance import ServerAlreadyRunning, _lock_run_list
+        from rapidtriage.core.run.output_claim import OutputFolderBusy
+
+        problem = OSError(errno.ENOTSUP, "unsupported")
+        with mock.patch("rapidtriage.core.run.output_claim.try_lock_file", side_effect=problem):
+            with self.assertRaisesRegex(OutputFolderBusy, "잠금 미지원"), claimed_output_dir(self.output):
+                self.fail("shared folder was opened without a lock")
+        with mock.patch("rapidtriage.cli.instance.try_lock_file", side_effect=problem):
+            with self.assertRaisesRegex(ServerAlreadyRunning, "잠금 미지원"):
+                _lock_run_list(self.output / "web.lock")
+
     def test_a_sharing_error_cannot_let_a_second_run_write_into_the_folder(self) -> None:
         busy = PermissionError(13, "공유 위반")
         busy.winerror = 32

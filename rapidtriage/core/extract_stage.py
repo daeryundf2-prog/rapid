@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import os
 import stat
 import tempfile
@@ -10,7 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from .audit import try_lock_file
+from .audit import lock_unsupported, try_lock_file
 from .extraction_failures.stage_files import extended_length_path
 from .link_safe_walk import info_is_link
 
@@ -67,7 +66,7 @@ def copy_stage(output_dir: Path) -> Iterator[Path]:
         try:
             lock = try_lock_file(owner)
         except OSError as exc:
-            if exc.errno not in {errno.ENOTSUP, errno.ENOSYS} and getattr(exc, "winerror", None) != 50:
+            if not lock_unsupported(exc):
                 raise
             # WHY: Without a lock, cleanup cannot distinguish a live evidence copy from an interrupted one.
             owner.unlink(missing_ok=True)

@@ -401,6 +401,10 @@ def _remove_stale_stages(parent: Path) -> None:
             shutil.rmtree(stage, ignore_errors=True)
 
 
+def lock_unsupported(exc: OSError) -> bool:
+    return exc.errno in {errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP), errno.ENOSYS} or getattr(exc, "winerror", None) == 50
+
+
 def try_lock_file(path: Path, *, mode: int = 0o600, create: bool = True) -> int | None:
     """A descriptor holding the lock on ``path`` until closed (or this process ends); ``None`` when it is held."""
     if create:

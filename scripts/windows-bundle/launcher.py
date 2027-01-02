@@ -166,6 +166,8 @@ def serve(args: argparse.Namespace, lock: int) -> int:
             os.lseek(lock, 0, os.SEEK_SET)
             running = os.read(lock, 16).decode("ascii", errors="replace")
     except OSError as exc:
+        if exc.errno in {errno.ENOTSUP, errno.ENOSYS} or getattr(exc, "winerror", None) == 50:
+            return fail("콘솔 폴더의 파일 잠금 미지원으로 시작하지 않았습니다.", "파일 잠금을 지원하는 로컬 드라이브를 사용하세요.")
         return fail(f"콘솔 잠금 파일을 확인할 수 없습니다 ({exc}).", "드라이브 연결과 폴더 권한을 확인한 뒤 다시 실행하세요.")
     if not acquired:
         if not running.isdecimal() or not 1 <= int(running) <= 65535:

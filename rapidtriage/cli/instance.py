@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..core.audit import try_lock_file
+from ..core.audit import lock_unsupported, try_lock_file
 from ..core.jobs import default_state_path
 
 HEALTH_PATH = "/api/health"
@@ -106,6 +106,13 @@ def _lock_run_list(path: Path) -> int:
         except PermissionError:
             if time.monotonic() >= deadline:
                 raise
+        except OSError as exc:
+            if lock_unsupported(exc):
+                raise ServerAlreadyRunning(
+                    f"처리 작업 목록 폴더의 파일 잠금 미지원으로 시작하지 않았습니다: {path.parent}. "
+                    "RAPIDTRIAGE_STATE_PATH에 로컬 드라이브의 목록 파일을 지정하세요."
+                ) from exc
+            raise
         else:
             if descriptor is not None:
                 return descriptor

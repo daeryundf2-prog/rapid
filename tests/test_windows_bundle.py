@@ -220,8 +220,10 @@ class BundleLauncherTests(TemporaryFolderTestCase):
     def test_a_lock_device_error_or_missing_port_does_not_advertise_a_console(self) -> None:
         failure = OSError(5, "장치 I/O 오류")
         failure.winerror = 1117
+        unsupported = OSError("unsupported")
+        unsupported.winerror = 50
         with patch.object(os, "O_BINARY", getattr(os, "O_BINARY", 0), create=True), patch.object(launcher, "msvcrt") as crt:
-            for problem, detail in ((failure, "장치 I/O 오류"), (PermissionError(13, "busy"), "포트 번호")):
+            for problem, detail in ((failure, "장치 I/O 오류"), (PermissionError(13, "busy"), "포트 번호"), (unsupported, "잠금 미지원")):
                 crt.locking.side_effect = problem
                 code, errors = self.run_launcher("start", "--no-browser")
                 self.assertEqual(code, 1)
