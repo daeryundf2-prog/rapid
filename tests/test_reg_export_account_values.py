@@ -91,6 +91,20 @@ class TimestampTests(unittest.TestCase):
 class ExportEncodingTests(unittest.TestCase):
     """regedit writes UTF-16LE with a BOM (version 5.00) or ANSI text (REGEDIT4)."""
 
+    def test_single_system_branch_is_collected_for_each_control_set(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for control_set in (r"SYSTEM\CurrentControlSet", r"SYSTEM\ControlSet001", r"SYSTEM\controlset002", r"Offline\ControlSet001"):
+                for key, name, field, expected in (
+                    (r"Control\ComputerName\ComputerName", "ComputerName", "computer_names", ["Lab"]),
+                    (r"Control\TimeZoneInformation", "TimeZoneKeyName", "time_zones", ["Lab"]),
+                    (r"Services\Sample", "DisplayName", "service_count", 1),
+                ):
+                    with self.subTest(control_set=control_set, key=key):
+                        text = f'[HKEY_LOCAL_MACHINE\\{control_set}\\{key}]\r\n"{name}"="Lab"\r\n'
+                        Path(tmp, "system.REG").write_text(text, encoding="utf-16")
+                        rows = list(collect_registry_export_hints(Path(tmp)))
+                        self.assertEqual([r.details[field] for r in rows if r.artifact_type == "windows-os-account-summary"], [expected])
+
     def test_text_without_a_bom_is_not_read_as_utf16(self) -> None:
         text = "REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\X]\r\n"
         self.assertEqual(len(text) % 2, 0)

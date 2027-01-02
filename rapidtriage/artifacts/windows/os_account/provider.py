@@ -17,6 +17,7 @@ from .constants import (
     ACCOUNT_HINT_KEYS,
     PARSER_VERSION,
     PROVIDER_NAME,
+    SYSTEM_ACCOUNT_KEY,
     USER_PROFILE_ROOT,
 )
 from .keys import account_type_hint
@@ -100,7 +101,8 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
             continue
         raw, source_hashes = source.read(), source.hashes
         text = decode_export_bytes(raw)
-        if not any(hint.lower() in text.lower() for hint in ACCOUNT_HINT_KEYS):
+        lowered = text.lower()
+        if not SYSTEM_ACCOUNT_KEY.search(lowered) and not any(hint.lower() in lowered for hint in ACCOUNT_HINT_KEYS):
             continue
         hints = parse_registry_hints(text)
         if not any(hints.values()):
