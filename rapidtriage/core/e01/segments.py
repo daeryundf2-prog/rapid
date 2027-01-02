@@ -107,7 +107,7 @@ def build_e01_intake_profile(
             "size_bytes": stat_result.st_size,
             "mtime_ns": stat_result.st_mtime_ns,
         }
-    integrity = dict(source_integrity or (describe_source_integrity(resolved) if exists else {}))
+    integrity = dict(source_integrity or (describe_source_integrity(resolved, max_hash_bytes=max_hash_bytes) if exists else {}))
     segment_profile = dict(
         segment_set_profile
         or (
@@ -125,6 +125,10 @@ def build_e01_intake_profile(
         )
     )
     source_size = int(stat_payload.get("size_bytes") or integrity.get("size") or 0)
+    hash_status = integrity.get("hash_status", "not-run")
+    single = segment_profile.get("segment_count") == 1 and segment_profile.get("validation_status") == "sequence-contiguous"
+    if hash_status == "computed" and not single:
+        hash_status = "selected-segment-only"
     profile: dict[str, object] = {
         "profile_version": "e01-intake-profile-v1",
         "checklist_item": 1,
@@ -148,15 +152,17 @@ def build_e01_intake_profile(
         "segment_set_profile": segment_profile,
         "hash_feasibility": {
             "preflight_hash_algorithm": integrity.get("hash_algorithm", "sha256"),
-            "preflight_hash_status": integrity.get("hash_status", "not-run"),
+            "preflight_hash_status": hash_status,
             "preflight_sha256": integrity.get("sha256"),
             "max_preflight_hash_bytes": max_hash_bytes,
             "source_size_bytes": source_size,
-            "full_hash_feasible_in_preflight": bool(exists and source_size <= max_hash_bytes),
+            "full_hash_feasible_in_preflight": bool(single and exists and source_size <= max_hash_bytes),
             "full_image_hash_required_before_report": True,
             "acquisition_hash_warning": (
                 "Full source hash was computed in preflight."
-                if integrity.get("hash_status") == "computed"
+                if hash_status == "computed"
+                else "Only the selected segment was hashed. Attach an acquisition/full-image hash before report-grade use."
+                if hash_status == "selected-segment-only"
                 else "Attach an acquisition/full-image hash before report-grade use."
             ),
         },
