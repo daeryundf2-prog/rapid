@@ -105,7 +105,7 @@ def detect_ai_service(url: str, title: str = "") -> str:
     for domain, service in AI_SERVICE_DOMAINS:
         if not host_matches(host, domain):
             continue
-        if domain == "bing.com" and folder not in ("chat", "copilot"):
+        if domain == "bing.com" and host not in ("chat.bing.com", "copilot.bing.com") and folder not in ("chat", "copilot"):
             continue
         if domain == "notion.so" and folder != "ai":
             continue
@@ -148,6 +148,8 @@ def classify_url(parsed, title: str, ai_service: str) -> str:
 
 
 def extract_query_hint(url: str) -> str:
+    if not isinstance(url, str) or "?" not in url:
+        return ""
     query = _query_fields(safe_parse_url(url).query)
     for key in QUERY_HINT_KEYS:
         values = query.get(key)
@@ -164,12 +166,21 @@ def _query_fields(text: str) -> dict[str, list[str]]:
         return parse_qs(text, errors="strict")
     except UnicodeDecodeError:
         stated = parse_qs(text, encoding="latin-1")
-        for key in ("ie", "ei"):
-            # WHY: format: Google's "ei" is an identifier, so a value that names no encoding says nothing.
-            with contextlib.suppress(LookupError, ValueError):
-                return parse_qs(text, encoding=stated.get(key, [""])[-1] or "utf-8", errors="strict")
-        # WHY: encoding: older Korean result pages have the words in EUC-KR, which is no valid UTF-8.
-        return parse_qs(text, encoding="cp949", errors="replace")
+    # A non-UTF-8 tracking field must not change the decoding of a valid search term.
+    encodings = ("utf-8", stated.get("ie", [""])[-1], stated.get("ei", [""])[-1])
+    fields: dict[str, list[str]] = {}
+    for field in text.split("&"):
+        for encoding in encodings:
+            # Google's "ei" can be an identifier instead of an encoding.
+            if encoding:
+                with contextlib.suppress(LookupError, ValueError):
+                    decoded = parse_qs(field, encoding=encoding, errors="strict")
+                    break
+        else:
+            decoded = parse_qs(field, encoding="cp949", errors="replace")
+        for key, values in decoded.items():
+            fields.setdefault(key, []).extend(values)
+    return fields
 
 
 def _search_query_field(parts) -> str:

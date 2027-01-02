@@ -7,6 +7,7 @@ import unittest
 from rapidtriage.artifacts.windows.browser.urls import (
     extract_ai_usage,
     extract_query_hint,
+    search_term,
     summarize_internet_usage,
 )
 
@@ -35,6 +36,18 @@ class VisitedAddressTests(unittest.TestCase):
         for query, term in (("q=C%2B%2B", "C++"), ("q=100%2525", "100%25"), ("ie=euc-kr&q=%C7%D1%B1%DB", "한글")):
             with self.subTest(query=query):
                 self.assertEqual(extract_query_hint(f"https://google.com/search?{query}"), term)
+
+    def test_dedicated_bing_hosts_count_without_a_chat_path(self) -> None:
+        urls = ("chat.bing.com", "copilot.bing.com", "news.bing.com", "chat.bing.com.example", "notchat.bing.com")
+        history = [{"url": f"https://{host}/"} for host in urls]
+        self.assertEqual([row["source_index"] for row in extract_ai_usage(history)], [0, 1])
+        self.assertEqual([row["category"] for row in summarize_internet_usage(history)], ["ai", "ai", "web", "web", "web"])
+
+    def test_unrelated_bytes_do_not_change_the_search_terms_encoding(self) -> None:
+        url = "https://google.com/search?q=%ED%95%9C%EA%B8%80%2B&extra=%FF"
+        self.assertEqual(extract_query_hint(url), "한글+")
+        self.assertEqual(search_term(url), "한글+")
+        self.assertEqual(search_term("https://google.com/search?q=caf%E9&ie=ISO-8859-1&extra=%FF"), "café")
 
     def test_ipv6_hosts_are_whole(self) -> None:
         self.assertEqual(self.usage("https://user@[2001:db8::1]:8443/a")[0], "2001:db8::1")

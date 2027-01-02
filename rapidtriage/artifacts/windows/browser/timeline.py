@@ -311,7 +311,7 @@ def build_unified_browser_timeline(
                 "transition": "" if row.get("transition") is None else row.get("transition"),
                 "transition_core": str(row.get("transition_core") or ""),
                 "visit_duration_micros": numbers["visit_duration_micros"],
-                "ai_service": ai_row.get("ai_service") or detect_ai_service(url, str(row.get("title") or "")),
+                "ai_service": ai_row.get("ai_service") or detect_ai_service(url),
                 "query_hint": row.get("query_hint") or extract_query_hint(url),
                 "source_path": resolve_path(history_path),
                 "source_sha256": str(source_hashes.get("sha256") or ""),
