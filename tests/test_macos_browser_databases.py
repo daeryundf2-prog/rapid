@@ -166,6 +166,25 @@ class BrowserEpochTests(_Temp):
         self.assertEqual(row.artifact_type, "macos-browser-storage-inventory")
         self.assertEqual((row.details["browser"], row.details["profile"], row.details["user"]), ("edge", "Profile 3", "sample"))
 
+    def test_profile_without_history_keeps_local_and_account_logins(self) -> None:
+        paths = [
+            self.sqlite(
+                f"{SUPPORT}/Microsoft Edge/Profile 3/{name}",
+                f"""CREATE TABLE logins(id INTEGER PRIMARY KEY, origin_url TEXT, date_created INTEGER, password_value BLOB);
+                    INSERT INTO logins VALUES(7, 'https://example.invalid/', {WEBKIT_US}, zeroblob(5));""",
+            )
+            for name in ("Login Data", "Login Data For Account")
+        ]
+        rows = list(macos.collect_macos_browsers(self.home))
+        self.assertEqual([r.artifact_type for r in rows], ["macos-browser-storage-inventory", "browser-login", "browser-login"])
+        for row, path in zip(rows[1:], paths, strict=True):
+            fields = row.details
+            self.assertEqual((row.provider, Path(row.path)), ("macos-system-artifacts", path.resolve()))
+            self.assertEqual((fields["browser"], fields["profile"], fields["user"]), ("edge", "Profile 3", "sample"))
+            self.assertEqual((fields["source_row_id"], fields["timestamp"], fields["password_stored"]), (7, INSTANT, True))
+            self.assertTrue(fields["source_snapshot_id"])
+            self.assertNotIn("password_value", fields)
+
 
 class FirefoxDownloadTests(_Temp):
     """DownloadHistory.sys.mjs keeps the target of a download and its state as annotations of the page in places.sqlite."""

@@ -43,6 +43,7 @@ from .windows.browser import (
     extract_firefox_history_and_downloads,
     sqlite_table_exists,
 )
+from .windows.browser.chromium_autofill import chromium_login_reader
 from .windows.browser.chromium_history import chromium_history_row_reader
 from .windows.browser.firefox import firefox_places_reader
 from .windows.browser.row_records import (
@@ -55,7 +56,7 @@ from .windows.browser.row_records import (
 from .windows.browser.urls import normalize_host, safe_parse_url
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v7"
+PARSER_VERSION = "macos-system-v8"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -268,8 +269,12 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                 user_root, browser_name, profile_dir.name, history_path, database_copy, history_rows, download_rows
             )
             if has_history:
-                yield from history_rows_of(user_root, browser_name, profile_dir.name, history_path, chromium_history_row_reader, errors)
+                yield from browser_rows_of(user_root, browser_name, profile_dir.name, history_path, chromium_history_row_reader, errors)
             yield from unreadable_history_records(user_root, browser_name, profile_dir.name, history_path, errors)
+            for name in ("Login Data", "Login Data For Account"):
+                login_path = profile_dir / name
+                if login_path.is_file():
+                    yield from browser_rows_of(user_root, browser_name, profile_dir.name, login_path, chromium_login_reader)
 
     firefox_root = user_root.joinpath(*FIREFOX_PROFILE_ROOT)
     if firefox_root.is_dir():
@@ -285,7 +290,7 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             yield from browser_records(
                 user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, download_rows
             )
-            yield from history_rows_of(user_root, "firefox", profile_dir.name, places_path, firefox_places_reader, errors)
+            yield from browser_rows_of(user_root, "firefox", profile_dir.name, places_path, firefox_places_reader, errors)
             yield from unreadable_history_records(user_root, "firefox", profile_dir.name, places_path, errors)
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
@@ -298,12 +303,14 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             yield from browser_records(
                 user_root, "safari", "Default", safari_path, database_copy, history_rows, download_rows
             )
-        yield from history_rows_of(user_root, "safari", "Default", safari_path, safari_visit_reader, errors)
+        yield from browser_rows_of(user_root, "safari", "Default", safari_path, safari_visit_reader, errors)
         yield from unreadable_history_records(user_root, "safari", "Default", safari_path, errors)
 
 
-def history_rows_of(user_root: Path, browser: str, profile: str, path: Path, reader, told: list[Exception]) -> Iterable[ArtifactRecord]:
-    """One row per visit and download, as of a Windows browser; ``told`` holds the errors of this file that get a row elsewhere."""
+def browser_rows_of(
+    user_root: Path, browser: str, profile: str, path: Path, reader, told: Iterable[Exception] = ()
+) -> Iterable[ArtifactRecord]:
+    """Read profile rows, skipping errors already reported by the summary of this file."""
     context = BrowserRowContext(provider=MacOsSystemArtifactsProvider.name, user=user_root.name, browser=browser, profile=profile)
     errors: list[ArtifactRecord] = []
     reported = {(type(exc).__name__, str(exc)) for exc in told}
@@ -312,7 +319,7 @@ def history_rows_of(user_root: Path, browser: str, profile: str, path: Path, rea
             record.details.get("error_type"), record.details.get("error_message")
         ) not in reported:
             yield record
-    if not told:
+    if not reported:
         yield from errors
 
 
