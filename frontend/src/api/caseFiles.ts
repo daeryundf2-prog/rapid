@@ -14,6 +14,7 @@ export interface CaseFilePlan {
   runs: number;
   images: number;
   extracted_bytes: number;
+  extracted_count: number;
   left_out: CaseFileLeftOut[];
   left_out_count: number;
   folder_evidence: number;
@@ -29,6 +30,7 @@ export interface CaseFileContents {
   actor: string;
   version: string;
   extracted_files: boolean;
+  copies_left_out: { files: number; size: number };
   runs: number;
   evidence: number;
   images: number;

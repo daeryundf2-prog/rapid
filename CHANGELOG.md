@@ -23,6 +23,10 @@
 
 ### Fixed
 
+- A case file that is made without 증거에서 꺼낸 파일 has none of them. Only the main folder of the files of an image was left out: alternate data
+  streams, files with a very long path, files that were extracted or recovered, and the small pictures of the photo list went along. The dialogs say how
+  many files stay behind. Text that was read from documents and mail, photos in a report and the small pictures inside some photo records are part of
+  the results and still go along.
 - `rapidtriage verify` passes the unchanged folder of a case that came from another PC. It failed on the mark that the import puts there.
 - A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
 - A `$MFT` bitmap that cannot be read whole is told: 처리 문제 says that missing files could not be looked for. Nothing was said.

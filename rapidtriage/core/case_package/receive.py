@@ -153,6 +153,7 @@ def inspect_package(path: Path) -> dict[str, object]:
         runs, images, stayed = manifest.get("runs"), manifest.get("images"), manifest.get("left_out")
         left_out = [item for item in stayed if isinstance(item, Mapping)][:MAX_LEFT_OUT] if isinstance(stayed, list) else []
         count = manifest.get("left_out_count")
+        copies = copies if isinstance(copies := manifest.get("copies_left_out"), Mapping) else {}
         return {
             "case_number": _said(case.get("case_number"), 200),
             "name": _said(case.get("name"), 200),
@@ -161,6 +162,7 @@ def inspect_package(path: Path) -> dict[str, object]:
             "left_out_count": max(count if isinstance(count, int) else 0, len(left_out)),
             "file_bytes": package.length,
             "extracted_files": manifest.get("extracted_files") is True,
+            "copies_left_out": {name: value if isinstance(value := copies.get(name), int) and value > 0 else 0 for name in ("files", "size")},
             "evidence": evidence if isinstance(evidence := manifest.get("evidence"), int) else 0,
             "runs": len(runs) if isinstance(runs, list) else 0,
             "images": len(images) if isinstance(images, list) else 0,

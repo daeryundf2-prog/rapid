@@ -268,10 +268,17 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
               />{" "}
               증거에서 꺼낸 파일
             </label>
+            <p className="case-help">
+              이미지에서 꺼낸 파일, 추출하거나 복구한 파일, 사진 목록용 작은 그림입니다.
+              {plan.data?.extracted_count
+                ? ` ${plan.data.extracted_count.toLocaleString()}개, ${formatBytes(plan.data.extracted_bytes)}`
+                : ""}
+            </p>
             {!extracted && (
               <p className="case-output-check" data-level="warn">
                 빼면 받는 PC에서 원본 보기와 미리보기가 열리지 않습니다. 목록과 검색은 됩니다. 파일 내용을
-                보려면 그 PC에서 원본 이미지로 다시 처리해야 합니다.
+                보려면 그 PC에서 원본 이미지로 다시 처리해야 합니다. 문서와 메일에서 읽은 글, 보고서에 넣은
+                사진, 일부 사진 기록에 든 작은 그림은 결과라서 그대로 담깁니다.
               </p>
             )}
             <label className="case-check">
@@ -446,8 +453,12 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
               <LeftOut label="보낸 PC에서 담지 못한 것" items={found.left_out} count={found.left_out_count} />
               {!found.extracted_files && (
                 <p className="case-output-check" data-level="warn">
-                  꺼낸 파일이 들어 있지 않아 원본 보기와 미리보기가 열리지 않습니다. 파일 내용을 보려면 원본
-                  이미지로 다시 처리하세요.
+                  보낸 사람이 증거에서 꺼낸 파일
+                  {found.copies_left_out.files
+                    ? ` ${found.copies_left_out.files.toLocaleString()}개(${formatBytes(found.copies_left_out.size)})`
+                    : ""}
+                  를 뺐습니다. 추출하거나 복구한 파일도 없어 원본 보기, 미리보기, 추출한 파일 받기가 되지
+                  않습니다. 파일 내용을 보려면 원본 이미지로 다시 처리하세요.
                 </p>
               )}
               {found.same_number && (

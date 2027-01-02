@@ -19,7 +19,8 @@ const plan = {
   file_count: 3,
   runs: 1,
   images: 0,
-  extracted_bytes: 0,
+  extracted_bytes: 2048,
+  extracted_count: 1200,
   left_out: [],
   left_out_count: 0,
   folder_evidence: 1,
@@ -34,6 +35,7 @@ const contents = {
   actor: "김검사",
   version: "0.2.2",
   extracted_files: false,
+  copies_left_out: { files: 1200, size: 2048 },
   runs: 1,
   evidence: 1,
   images: 0,
@@ -73,6 +75,7 @@ test("the notice about personal data stands before the start, and the end shows 
   fireEvent.click(screen.getByRole("checkbox", { name: /증거에서 꺼낸 파일/ }));
   expect(screen.getByText(/원본 보기와 미리보기가 열리지 않습니다/)).toBeTruthy();
   await screen.findByText(/\(폴더, 추출 파일\) 1개의 원본은 담지 않습니다/);
+  expect(screen.getByText(/사진 목록용 작은 그림입니다/).textContent).toContain("1,200개, 2");
   expect(screen.getByText(/표시한 항목이 2개 있습니다/).textContent).toContain("이 PC에서 먼저 만드세요");
   fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
   expect(await screen.findByText("ab".repeat(32))).toBeTruthy();

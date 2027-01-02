@@ -273,7 +273,7 @@ class CaseMoves:
         number = str(rows["case"]["case_number"])  # type: ignore[index]
         return {
             "size_bytes": plan.size, "file_count": len(plan.members) + len(plan.databases) + 2, "runs": len(plan.runs), "images": len(plan.images),
-            "extracted_bytes": plan.extracted_bytes, "left_out": plan.left_out[:200], "left_out_count": len(plan.left_out),
+            "extracted_bytes": plan.extracted_bytes, "extracted_count": plan.extracted_count, "left_out": plan.left_out[:200], "left_out_count": len(plan.left_out),
             "folder_evidence": sum(kind not in _IMAGES for kind in kinds), "notes": len(rows["notes"]),  # type: ignore[arg-type]
             "folder_report_items": self._folder_report_items(rows, plan),
             "suggested_path": str(default_output_parent(Path("/")) / f"{evidence_slug(number)}{SUFFIX}"),
