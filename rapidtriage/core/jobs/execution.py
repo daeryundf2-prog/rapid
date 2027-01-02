@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..local_paths import one_spelling
@@ -23,6 +23,8 @@ def progress_belongs_to_job(progress: Mapping[str, object] | None, job: RunJob) 
     """``True`` when the progress file was started by ``job`` (not an earlier run in the same folder)."""
     if not isinstance(progress, Mapping):
         return False
+    if progress.get("run_id"):
+        return progress["run_id"] == job.run_id
     started = parse_utc(progress.get("started_at"))
     created = parse_utc(job.created_at)
     return started is None or created is None or started >= created
@@ -46,9 +48,14 @@ def job_progress_view(job: RunJob) -> dict[str, object] | None:
             "stale": False,
             "plan": None,
         }
+    if job.retry_of_run_id and job.request.resume and not job.started_at:
+        return None
     output_dir = job.output_dir()
     progress = load_run_progress_view(output_dir) if output_dir is not None else None
-    if job.status in ACTIVE_JOB_STATUSES and not progress_belongs_to_job(progress, job):
+    # A failed start can leave the previous writer's progress in place. Imports
+    # have their own catalog ID, independent of the writer named in the file.
+    check_owner = job.status in ACTIVE_JOB_STATUSES or (job.origin == "web" and progress and progress.get("run_id"))
+    if check_owner and not progress_belongs_to_job(progress, job):
         return None
     return progress
 
@@ -67,6 +74,7 @@ def execute_run_request(
     run_id: str | None = None,
     actor: str = "web",
     control_since: str | None = None,
+    on_output_claimed: Callable[[Path], None] | None = None,
 ) -> dict[str, object]:
     root = Path(request.approved_root) if request.approved_root else Path(request.root).expanduser().resolve()
     output_dir = (
@@ -107,6 +115,7 @@ def execute_run_request(
         memory_residue=request.memory_residue,
         actor=actor,
         control_since=control_since,
+        on_output_claimed=on_output_claimed,
         run_id=run_id,
     )
 

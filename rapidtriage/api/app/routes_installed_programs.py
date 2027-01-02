@@ -11,9 +11,8 @@ both providers, and a run streams provider rows with use_cache=False, so nothing
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 
 from ...core.installed_programs import (
     InstalledProgramRow,
@@ -25,7 +24,13 @@ from ...core.jobs import RunJobStore
 from ...core.triage_rules.antiforensics import INSTALL_TYPES, TRACE_TYPES
 from .analyses import run_scope
 from .helpers import get_output_path
-from .unread_outputs import mark_unread_node, recorded_rows, unread_list
+from .unread_outputs import (
+    ArtifactSignature,
+    artifact_signature,
+    mark_unread_node,
+    recorded_rows,
+    unread_list,
+)
 
 REGISTRY_KIND = "windows-registry"
 EXECUTION_KIND = "windows-execution"
@@ -33,26 +38,15 @@ _TRACE_INPUTS = {EXECUTION_KIND: TRACE_TYPES, "windows-prefetch": {"prefetch-fil
 
 # WHY: one scan of a large run's registry/execution evidence took tens of seconds, and /tree asks
 # on every load (same cache shape as routes_user_activity.py's _ACTIVITY_CACHE).
-_INSTALLED_PROGRAMS_CACHE: dict[str, tuple[tuple[tuple[str, int, int], ...], list[InstalledProgramRow]]] = {}
+_INSTALLED_PROGRAMS_CACHE: dict[str, tuple[ArtifactSignature, list[InstalledProgramRow]]] = {}
 _INSTALLED_PROGRAMS_CACHE_LOCK = threading.Lock()
 _INSTALLED_PROGRAMS_CACHE_MAX = 4
-
-
-def _output_signature(store: RunJobStore, run_id: str) -> tuple[tuple[str, int, int], ...]:
-    signature: list[tuple[str, int, int]] = []
-    for kind in (REGISTRY_KIND, *_TRACE_INPUTS):
-        try:
-            stat = Path(get_output_path(store, run_id, f"artifacts_{kind}")).stat()
-        except (HTTPException, OSError, TypeError):
-            continue
-        signature.append((kind, stat.st_mtime_ns, stat.st_size))
-    return tuple(signature)
 
 
 def _installed_program_rows(store: RunJobStore, run_id: str) -> tuple[list[InstalledProgramRow], dict[str, str]]:
     """Every registry-install / execution-trace row of the run, joined (cached by output signature), and
     why a kind could not be read (``{kind: reason}``)."""
-    signature = _output_signature(store, run_id)
+    signature = artifact_signature((REGISTRY_KIND, *_TRACE_INPUTS), lambda kind: get_output_path(store, run_id, f"artifacts_{kind}"))
     with _INSTALLED_PROGRAMS_CACHE_LOCK:
         cached = _INSTALLED_PROGRAMS_CACHE.get(run_id)
         if cached is not None and cached[0] == signature:
@@ -60,7 +54,6 @@ def _installed_program_rows(store: RunJobStore, run_id: str) -> tuple[list[Insta
     unread: dict[str, str] = {}
     rows = _scan_installed_program_rows(store, run_id, unread)
     if unread:
-        # WHY: a rows file that comes back does not change the signature, so evidence read in part is never cached.
         return rows, unread
     with _INSTALLED_PROGRAMS_CACHE_LOCK:
         _INSTALLED_PROGRAMS_CACHE.pop(run_id, None)

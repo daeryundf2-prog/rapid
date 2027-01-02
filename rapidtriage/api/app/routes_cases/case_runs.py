@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from ....core.jobs import (
     RunRequest,
     default_output_parent,
 )
+from ....core.run.output_claim import holds_run_results
 from ....core.run.profiles import RUN_PROFILES
 from ..case_access import refuse_folder_of_another_case, request_case_access
 from ..case_workspace import (
@@ -36,7 +38,6 @@ from ..case_workspace import (
     evidence_slug,
     infer_source_type,
     run_brief,
-    same_output_path,
 )
 from ..helpers import (
     get_job,
@@ -57,15 +58,20 @@ from .lookup import (
 )
 
 
-def _same_output_dir_job(store: RunJobStore, output_dir: str) -> str | None:
-    """Run id of a queued/running job that already writes into ``output_dir`` (None when free)."""
-    for other in store.list():
-        if other.status not in ("queued", "running"):
-            continue
-        other_dir = job_output_dir(other)
-        if other_dir is not None and same_output_path(str(other_dir), output_dir):
-            return other.run_id
-    return None
+def _save_snapshot(folder: Path, snapshot: dict[str, object]) -> Path:
+    target = folder / SNAPSHOT_FILE_NAME
+    write_text_atomic(target, json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True))
+    return target
+
+
+def snapshot_writer(snapshot: dict[str, object]) -> Callable[[Path], None]:
+    """Publish the case only after the worker takes over the output folder."""
+    content = {key: value for key, value in snapshot.items() if key != "file"}
+
+    def publish(folder: Path) -> None:
+        _save_snapshot(folder, content)
+
+    return publish
 
 
 def _write_snapshot_file(output_dir: Path | None, snapshot: dict[str, object]) -> tuple[str | None, str | None]:
@@ -73,9 +79,7 @@ def _write_snapshot_file(output_dir: Path | None, snapshot: dict[str, object]) -
         return None, "출력 폴더를 알 수 없습니다"
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
-        target = output_dir / SNAPSHOT_FILE_NAME
-        write_text_atomic(target, json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True))
-        return str(target), None
+        return str(_save_snapshot(output_dir, snapshot)), None
     except OSError as exc:
         return None, f"스냅숏 파일을 쓰지 못했습니다: {exc}"
 
@@ -108,31 +112,26 @@ def queue_case_run(store: RunJobStore, workspace: CaseWorkspace, submit_lock: th
         validate_run_evidence_source(processed_root, run_request.approved_inputs)
     except HTTPException as exc:
         raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
+    snapshot = build_processing_snapshot(run_request=run_request, case=case, evidence=evidence, origin="case-run")
+
     with submit_lock:
+        reuse = False
         if explicit_output and output_dir:
-            # Two concurrent runs in one folder overwrite each other's summary, case DB and snapshot.
-            busy = _same_output_dir_job(store, output_dir)
-            if busy:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"같은 출력 폴더를 쓰는 처리 작업({busy})이 대기·실행 중입니다. 출력 폴더를 비우거나 다른 폴더를 지정하세요",
-                )
             refuse_folder_of_another_case(store, workspace, output_dir, processed_root, case_id)
+            folder = Path(output_dir)
+            reuse = holds_run_results(folder) or (folder / SNAPSHOT_FILE_NAME).exists()
         try:
-            job = store.submit(run_request, owner=server_actor())
+            job = store.submit(run_request, owner=server_actor(), prepare_output=snapshot_writer(snapshot) if reuse else None)
         except RunOutputDirBusy as exc:
             raise HTTPException(status_code=409, detail=str(exc))
     telemetry.link_run_case(job.run_id, case_id)
-    snapshot = build_processing_snapshot(run_request=run_request, case=case, evidence=evidence, origin="case-run")
-    # Written into the run's own output folder right after the run is queued, before its first
-    # step, so the file is part of the run output from the start; the path is also recorded in
-    # the case audit (run.created params).
-    file_path, file_error = _write_snapshot_file(job_output_dir(job), snapshot)
-    snapshot["file"] = file_path
+    # A reused folder still identifies the previous case until the worker claims it.
+    snapshot_dir = workspace.linked_snapshot_dir(job.run_id) if reuse else job_output_dir(job)
+    file_path, file_error = _write_snapshot_file(snapshot_dir, snapshot)
     try:
         saved = workspace.intake.save_snapshot(
             run_id=job.run_id, case_id=case_id, evidence_citation_id=str(evidence["citation_id"]),
-            snapshot=snapshot, actor=_actor(request.actor, str(case["examiner"])),
+            snapshot={**snapshot, "file": file_path}, actor=_actor(request.actor, str(case["examiner"])),
             audit_params={"snapshot_file": file_path, "snapshot_file_error": file_error},
         )
     except (CaseDatabaseError, sqlite3.Error) as exc:

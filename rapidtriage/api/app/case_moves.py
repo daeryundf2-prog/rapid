@@ -231,8 +231,14 @@ class CaseMoves:
         for jobs in sharing.values():
             # WHY: evidence: a run that goes on from another one writes into the folder of that one, and both share one database of
             # verdicts. Sent twice, a verdict that is given on one of them would be missing on the other.
-            ids = {job.run_id for job, _evidence in jobs}
-            last, evidence = max(jobs, key=lambda item: (item[0].superseded_by not in ids, item[0].created_at))
+            current = [item for item in jobs if not item[0].superseded_by]
+            if not current:
+                missing += [
+                    left_out(f"처리 작업 {job.run_id}", f"다른 처리 작업 {job.superseded_by}이 결과 폴더를 이어받아 담지 않음")
+                    for job, _ in jobs
+                ]
+                continue
+            last, evidence = max(current, key=lambda item: item[0].created_at)
             earlier = [job for job, _evidence in jobs if job is not last]
             folder = last.output_dir()
             assert folder is not None

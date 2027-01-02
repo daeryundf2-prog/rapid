@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run.plan import build_run_plan
 from rapidtriage.core.run.progress import RunProgress
@@ -44,6 +46,183 @@ class JobProgressOwnershipTests(unittest.TestCase):
     def test_a_finished_job_still_serves_the_folder_progress(self) -> None:
         self.add_job("done", "cancelled", "2999-01-01T00:00:00+00:00")
         self.assertIsNotNone(self.store.progress_view("done"))
+
+
+def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from rapidtriage.api.app import create_app
+    from rapidtriage.core.run.persist import CASE_DB_FILE_NAME
+    from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
+    from tests import crash_log_sandbox  # noqa: F401
+
+    root, out = tmp_path / "증거", tmp_path / "결과"
+    root.mkdir()
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+
+    def run(name):
+        (root / name).write_text("invoice", encoding="utf-8")
+        request = RunRequest(str(root), "fraud", str(out), case_db=False, overwrite=True)
+        job = store.submit(request)
+        store.completion_future(job.run_id).result(timeout=60)
+        return job.run_id
+
+    first = run("가.txt")
+    imported = store.import_completed_run(out).run_id
+    second = run("나.txt")
+    store._executor.shutdown()
+    (out / "rapidtriage-lazy-tree-stats.json").write_text('{"files_read":27}', encoding="utf-8")
+    (out / CASE_DB_FILE_NAME).touch()
+    (out / INDEX_FILE_NAME).touch()
+    client = TestClient(create_app(RunJobStore(state_path=state), require_auth=False))
+    path = "/api/runs/{}/outputs/docs/file"
+    current = client.get(path.format(second))
+    assert current.status_code == 200
+    assert "나.txt" in str(current.json())
+    rows = {row["run_id"]: row for row in client.get("/api/runs").json()["runs"]}
+    assert rows[second]["direct_read"]["files_read"] == 27
+    assert rows[second]["cross_case_eligible"] and rows[second]["search_index_available"]
+    for earlier in (first, imported):
+        assert client.get(path.format(earlier)).status_code == 409
+        assert client.get(f"/api/runs/{earlier}/docs").status_code == 409
+        assert client.get(f"/api/runs/{earlier}/plan").json()["superseded_by"] == second
+        for row in (rows[earlier], client.get(f"/api/runs/{earlier}").json()):
+            assert "direct_read" not in row
+            assert not row["case_db_available"] and not row["cross_case_eligible"]
+            assert not row["search_index_available"]
+
+
+def test_claim_matches_folder_aliases_and_leaves_other_folders_alone(tmp_path):
+    store = RunJobStore()
+    out = tmp_path / "결과"
+    out.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(out, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory links are unavailable")
+    for name, path in (("same", alias), ("other", tmp_path), ("missing", tmp_path / "gone")):
+        request = RunRequest(str(tmp_path), "fraud", str(path))
+        store._jobs[name] = RunJob(name, request, status="interrupted")
+    store._claim_outputs("new", out)
+    assert store.get("same").superseded_by == "new"
+    assert store.get("other").superseded_by is None
+    assert store.get("missing").superseded_by is None
+
+
+def test_busy_folder_follows_the_filesystems_spelling_rules(tmp_path):
+    import unicodedata
+
+    from rapidtriage.core.jobs import RunOutputDirBusy
+
+    out = tmp_path / "처리Report"
+    out.mkdir()
+    (out / "rapidtriage-run-summary.json").write_text('{"mode":"fraud","outputs":{}}', encoding="utf-8")
+    store = RunJobStore()
+    store._jobs["writer"] = RunJob("writer", RunRequest(str(tmp_path), "fraud", str(out)), status="running")
+    for name in (out.name, out.name.lower(), unicodedata.normalize("NFD", out.name)):
+        folder = tmp_path / name
+        if folder.exists() and folder.samefile(out):
+            assert store.busy_output_dir_job(folder) == "writer"
+            with pytest.raises(RunOutputDirBusy):
+                store.import_completed_run(folder)
+        else:
+            assert store.busy_output_dir_job(folder) is None
+    other = tmp_path / "다른 곳" / out.name
+    other.mkdir(parents=True)
+    assert store.busy_output_dir_job(other) is None
+
+
+def test_a_queued_folder_matches_before_and_after_it_is_created(tmp_path):
+    store = RunJobStore()
+    out = tmp_path / "결과"
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path / "missing" / ".." / out.name))
+    store._jobs["writer"] = RunJob("writer", request, status="queued")
+    assert store.busy_output_dir_job(out) == "writer"
+    out.mkdir()
+    assert store.busy_output_dir_job(out) == "writer"
+    assert store.busy_output_dir_job(tmp_path / "elsewhere") is None
+
+
+def test_failed_preparation_does_not_transfer_the_previous_run(tmp_path):
+    from rapidtriage.api.app.routes_runs.lifecycle import _folder_fields
+
+    out = tmp_path / "결과"
+    out.mkdir()
+    (out / "rapidtriage-lazy-tree-stats.json").write_text('{"files_read":1}', encoding="utf-8")
+    request = RunRequest(str(tmp_path), "fraud", str(out), rules=str(tmp_path / "missing.json"))
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+    store._jobs["old"] = RunJob("old", request, status="cancelled", started_at="2026-01-01T00:00:00Z")
+    progress = RunProgress(out, run_id="old", heartbeat_interval=0)
+    progress.start(stage="files")
+    progress.set_plan(build_run_plan(mode="fraud"))
+    progress.task_finished("files", status="completed")
+    progress.finish(status="cancelled")
+    job = store.retry("old", resume=True)
+    store._executor.shutdown()
+    assert job.status == "failed"
+    reopened = RunJobStore(state_path=state)
+    assert reopened.get("old").superseded_by is None
+    assert "files" in reopened.provisional_outputs("old")
+    assert not reopened.provisional_outputs(job.run_id)
+    assert reopened.progress_view(job.run_id) is None
+    assert _folder_fields(reopened.get("old"))["direct_read"]["files_read"] == 1
+    assert "direct_read" not in _folder_fields(reopened.get(job.run_id))
+
+
+@pytest.mark.parametrize("stop", ["cancel", "shutdown", "restart"])
+def test_a_resume_stopped_before_execution_keeps_the_earlier_results(tmp_path, stop):
+    from threading import Event
+    from unittest.mock import patch
+
+    out, state = tmp_path / "결과", tmp_path / "runs.json"
+    out.mkdir()
+    docs = out / "rapidtriage-docs.json"
+    docs.write_text('{"documents":[{"path":"기록.txt"}]}', encoding="utf-8")
+    request = RunRequest(str(tmp_path / "자료"), "fraud", str(out))
+    store = RunJobStore(state_path=state)
+    store._jobs["old"] = RunJob(
+        "old", request, status="cancelled", summary={"output_dir": str(out), "outputs": {"docs": str(docs)}}
+    )
+    progress = RunProgress(out, run_id="old", heartbeat_interval=0)
+    progress.start(stage="files")
+    progress.set_plan(build_run_plan(mode="fraud"))
+    progress.task_finished("files", status="completed")
+    progress.finish(status="cancelled")
+    picked_up, release = Event(), Event()
+    execute = store._execute
+
+    def wait_for_cancel(run_id):
+        picked_up.set()
+        assert release.wait(15)
+        return execute(run_id)
+
+    with patch.object(store, "_execute", wait_for_cancel):
+        job = store.retry("old", resume=True)
+        try:
+            assert picked_up.wait(15)
+            if stop == "cancel":
+                store.cancel(job.run_id)
+            elif stop == "shutdown":
+                store.interrupt_queued()
+            before = state.read_bytes()
+            if stop == "restart":
+                store.interrupt_queued()
+        finally:
+            release.set()
+            store._executor.shutdown()
+    if stop == "restart":
+        state.write_bytes(before)
+    else:
+        assert state.read_bytes() == before
+    reopened = RunJobStore(state_path=state)
+    assert reopened.read_output("old", "docs")["documents"][0]["path"] == "기록.txt"
+    assert reopened.get("old").retried_by == job.run_id
+    assert reopened.get(job.run_id).status == ("cancelled" if stop == "cancel" else "interrupted")
+    assert reopened.get("old").superseded_by is None
+    assert reopened.progress_view(job.run_id) is None
 
 
 if __name__ == "__main__":
