@@ -183,11 +183,13 @@ def is_named_part(message: EmailMessage, part: EmailMessage) -> bool:
     return part is not message and bool(part.get_filename())
 
 
-def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) -> Iterator[EmailMessage]:
+def iter_attachment_parts(
+    message: EmailMessage, parts: Iterable[EmailMessage], *, body_parts: set[EmailMessage] | None = None
+) -> Iterator[EmailMessage]:
     """The files and enclosed messages among ``parts``, a top-down walk of ``message``.
 
     RFC 2183 2: Content-Disposition is optional, so a part without ``attachment`` counts when it has a file
-    name or is no text. Not listed: unnamed alternatives of the body (RFC 2046 5.1.4) and unnamed text.
+    name or is no text. When the reader supplies its body selection, also list any text outside it.
     A message that is itself one file (not multipart, no text) is that file.
     """
     alternatives: set[int] = set()
@@ -202,7 +204,7 @@ def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) 
         elif part.is_multipart() or maintype == "multipart":
             continue
         elif maintype == "text":
-            if is_named_part(message, part):
+            if is_named_part(message, part) or (body_parts is not None and part not in body_parts and part.get_payload()):
                 yield part
         elif id(part) not in alternatives or part.get_filename():
             yield part

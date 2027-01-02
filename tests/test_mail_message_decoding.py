@@ -28,13 +28,17 @@ from rapidtriage.artifacts.cloud.mail import (
 )
 from rapidtriage.artifacts.email import attachment_summaries, sources
 from rapidtriage.artifacts.email.message_parts import (
+    attachment_parts,
     email_date_to_utc,
+    message_body_parts,
     message_body_summary,
+    own_message_parts,
     unknown_body_charsets,
 )
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
 from rapidtriage.artifacts.email_external import external_email_body_preview
 from rapidtriage.artifacts.email_pst import normalize_readpst_tree, pffexport_message
+from rapidtriage.artifacts.email_pst.readpst import mbox_message
 from rapidtriage.core.docs import (
     extract_document_text,
     extract_text,
@@ -135,8 +139,9 @@ class BodyTests(unittest.TestCase):
         )
         self.assertEqual(extract_email_text_body(parse(raw)).strip(), "한글")
 
-    def test_named_text_files_do_not_supply_the_senders_body_or_links(self) -> None:
-        for header in (b"Content-Type: text/plain; name=a.txt", b"Content-Type: text/html\nContent-Disposition: inline; filename=b.html"):
+    def test_explicit_text_attachments_do_not_supply_the_senders_body_or_links(self) -> None:
+        for header in (b"Content-Type: text/plain; name=a.txt\nContent-Disposition: attachment",
+                       b"Content-Type: text/html\nContent-Disposition: attachment; filename=b.html"):
             with self.subTest(header=header), tempfile.TemporaryDirectory() as folder:
                 path = Path(folder) / "a.eml"
                 raw = (b"Content-Type: multipart/mixed; boundary=M\n\n--M\n" + header +
@@ -149,6 +154,35 @@ class BodyTests(unittest.TestCase):
                 self.assertEqual(extract_email_text_body(source.message).strip(), "outer")
                 records, _ = normalize_readpst_tree(path.parent, base={"source_path": "x.pst"})
                 self.assertEqual(records[0].details["body_preview"], "outer")
+
+    def test_every_text_leaf_is_body_or_attachment_across_mime_shapes(self) -> None:
+        smil = b"Content-Type: application/smil; name=0.smil\nContent-ID: <0.smil>\n\n<smil/>"
+        image = b"Content-Type: image/png\nContent-ID: <logo>\n\nimage"
+        html = b"Content-Type: text/html\nContent-ID: <body@x>\n\n<p>meeting</p>"
+        plain = b"Content-Type: text/plain\n\nhello"
+        named = b'Content-Type: text/plain\nContent-Disposition: inline; filename="body.txt"\n\nhello'
+        attached = b"Content-Type: text/plain\nContent-Disposition: attachment\n\nprivate"
+        for kind, children, expected in (
+            (b'related; type="application/smil"; start="<0.smil>"', [smil, plain, image], "hello"),
+            (b"related", [image, html], "meeting"),
+            (b"related", [smil, named, plain], "hello hello"),
+            (b"related", [b"Content-Type: text/html\n\n<p> </p>", named], "hello"),
+            (b'related; start="body@x"', [plain, html, attached], "meeting"),
+            (b"related", [plain, html, b"Content-Type: text/css\n\np{}"], "hello"),
+            (b"mixed", [named, attached], "hello"),
+            (b"mixed", [html.replace(b"text/html", b"text/html; name=mail.html"), image], "meeting"),
+        ):
+            with self.subTest(kind=kind, children=children):
+                raw = b"Content-Type: multipart/" + kind + b"; boundary=B\n\n--B\n" + b"\n--B\n".join(children) + b"\n--B--\n"
+                message = parse(raw)
+                bodies, files = set(message_body_parts(message)), set(attachment_parts(message))
+                text = {part for part in own_message_parts(message) if part.get_content_maintype() == "text"}
+                self.assertFalse(text - bodies - files)
+                if named in children:
+                    self.assertTrue(bodies & files)
+                self.assertEqual(message_body_summary(message)[0], expected)
+                self.assertEqual(" ".join(extract_email_text_body(message).split()), expected)
+                self.assertEqual(mbox_message(message, folder="", deleted="")["body_preview"], expected)
 
     def test_cloud_mail_with_an_explicit_text_attachment_only_has_no_body(self) -> None:
         raw = b"Content-Type: text/plain\nContent-Disposition: attachment; filename=a.txt\n\nattached"

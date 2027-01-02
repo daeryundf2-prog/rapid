@@ -11,10 +11,8 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from ...core.mail_decoding import (
-    is_named_part,
     parse_mail_date,
     part_text,
-    unknown_charset,
 )
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
@@ -73,27 +71,24 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
         attachment_limit_fields,
         incomplete_fields,
         message_body_parts,
+        unknown_body_charsets,
     )
+    from ..email.values import strip_html
 
-    body, charset, html = "", "", False
-    try:
-        body_part = message.get_body(preferencelist=("plain", "html"))
-        if body_part is not None and is_named_part(message, body_part):
-            bodies = list(message_body_parts(message))
-            # get_body honours the start Content-ID of multipart/related. Keep that selection when it is a body.
-            if body_part not in bodies:
-                body_part = min(bodies, key=lambda part: part.get_content_type() != "text/plain", default=None)
-        if body_part is not None:
-            body = part_text(body_part)
-            if message.is_multipart() and body_part.get_content_type() == "text/plain" and not str(body).strip():
-                alternate = message.get_body(preferencelist=("html",))
-                if alternate is not None and alternate in message_body_parts(message):
-                    body_part = alternate
-                    body = part_text(body_part)
-            charset = unknown_charset(body_part)
-            html = body_part.get_content_type() == "text/html"
-    except (LookupError, ValueError, AttributeError):
-        body = ""
+    bodies = []
+    for part in message_body_parts(message):
+        try:
+            text = part_text(part)
+        except (LookupError, ValueError, AttributeError):
+            continue
+        if isinstance(text, str) and text.strip():
+            bodies.append((text, part.get_content_type() == "text/html"))
+    # Keep the original hash basis for a single rendition. Separate sections may mix HTML and plain text.
+    if len(bodies) == 1:
+        body, html = bodies[0]
+    else:
+        body = "\n".join(strip_html(text) if markup else text for text, markup in bodies)
+        html = False
     attachments = mime_attachments(message, raw=raw, truncated=truncated)
     date_text = header_text(message, "Date")
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
@@ -124,8 +119,8 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
         **incomplete_fields(message, attachments, raw),
         **(INCOMPLETE_MESSAGE if truncated else {}),
         "deleted_state": deleted,
-        **body_fields(str(body), html=html),
-        **({"body_unknown_charsets": [charset]} if charset else {}),
+        **body_fields(body, html=html),
+        **unknown_body_charsets(message),
     }
 
 

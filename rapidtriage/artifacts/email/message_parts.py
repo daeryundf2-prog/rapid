@@ -45,29 +45,39 @@ def own_message_parts(message: EmailMessage) -> Iterable[EmailMessage]:
             yield from own_message_parts(child)
 
 
+def _has_body_text(part: EmailMessage) -> bool:
+    try:
+        value = part_text(part)
+    except (LookupError, ValueError, AttributeError):
+        return False
+    if not isinstance(value, str):
+        return False
+    return bool((strip_html(value) if part.get_content_type() == "text/html" else value).strip())
+
+
 def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
-    """Body text, including named renditions and the root document of multipart/related."""
-    def visit(part: EmailMessage, named_body: bool) -> Iterable[EmailMessage]:
+    """A filename also identifies a file, but only an explicit attachment excludes a body rendition."""
+    def visit(part: EmailMessage) -> Iterable[EmailMessage]:
         if part.get_content_disposition() == "attachment":
             return
         kind = part.get_content_type()
-        if kind in {"text/plain", "text/html"}:
-            if named_body or not part.get_filename():
-                yield part
+        if kind in {"text/plain", "text/html"} or (part is message and part.get_content_maintype() == "text"):
+            yield part
         elif kind.startswith("multipart/") and part.is_multipart():
-            if kind == "multipart/related":
-                # Only the root is the body. A related resource can be unnamed text containing its own links.
-                start = part.get_param("start")
-                root = next(part.iter_parts(), None)
-                if start:
-                    root = next((child for child in part.iter_parts() if child.get("Content-ID") == start), root)
-                if root is not None:
-                    yield from visit(root, True)
-                return
-            for child in part.iter_parts():
-                yield from visit(child, kind == "multipart/alternative")
+            children = list(part.iter_parts())
+            if kind == "multipart/related" and children:
+                start = str(part.get_param("start") or "").strip().strip("<>")
+                root = next((child for child in children if start and header_value(child, "Content-ID").strip("<>") == start), children[0])
+                # A presentation (SMIL), image, or empty document may precede the actual message.
+                selected = list(visit(root))
+                if any(map(_has_body_text, selected)):
+                    yield from selected
+                    return
+                children.remove(root)
+            for child in children:
+                yield from visit(child)
 
-    yield from visit(message, True)
+    yield from visit(message)
 
 
 def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
@@ -129,7 +139,8 @@ def incomplete_fields(message: EmailMessage, attachments: Iterable[Mapping[str, 
 
 def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     """Attachments of ``message``'s own MIME tree: an enclosed message counts once, its own attachments belong to it."""
-    return iter_attachment_parts(message, own_message_parts(message))
+    # Related resources and other non-body text must remain accessible even without a filename.
+    return iter_attachment_parts(message, own_message_parts(message), body_parts=set(message_body_parts(message)))
 
 
 def attachment_limit_fields(

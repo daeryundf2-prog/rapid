@@ -655,12 +655,8 @@ def _export_sample(
 
 
 def external_email_body_preview(message: email.message.EmailMessage) -> str:
-    # Standalone text exports can also be Markdown, enriched text or a calendar invitation.
-    bodies = message_body_parts(message)
-    if message.get_content_maintype() == "text" and message.get_content_disposition() != "attachment":
-        bodies = (message,)
     parts: list[str] = []
-    for part in bodies:
+    for part in message_body_parts(message):
         try:
             value = part_text(part)
         except (LookupError, UnicodeDecodeError, AttributeError):
