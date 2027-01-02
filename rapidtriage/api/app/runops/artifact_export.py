@@ -154,6 +154,7 @@ def _build(
         MissingRecordsError,
         iter_artifact_output_row_views,
         iter_artifact_output_rows,
+        payload_record_count,
         read_artifact_output_head,
         resolve_records_path,
     )
@@ -207,6 +208,9 @@ def _build(
                 fields.update(row)
                 if row_count % 5000 == 0:
                     progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
+            recorded = payload_record_count(head)
+            if row_count < recorded:
+                raise MissingRecordsError(path, row_count, recorded)
         except MissingRecordsError as exc:
             unread.append(f"{kind}: 기록된 {exc.recorded:,}행 중 {exc.given:,}행만 읽음")
         except (JsonStreamError, UnicodeDecodeError, OSError) as exc:
