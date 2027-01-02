@@ -302,6 +302,8 @@ def _run_query(
     if request.aggregates and request.facets and facets is None:
         facets = {"exact": False, **EMPTY_FACETS}
     index.warn_undecided_times(ctx)
+    if truncated_reason is None and not materialized and (partial_text or partial_times or rows_not_read(meta)):
+        truncated_reason = "색인에 빠진 내용이 있어 전체 검색 건수를 확인할 수 없습니다"
     if capped:
         warnings.append(f"결과가 {TOTAL_CAP:,}건을 넘어 건수·집계는 처음 {TOTAL_CAP:,}건 기준입니다")
     if ctx.text_terms and total == 0:

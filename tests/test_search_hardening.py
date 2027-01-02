@@ -565,6 +565,13 @@ class PayloadFieldTests(unittest.TestCase):
         flagged = self.run_q("eventid:4104 Junk")
         self.assertTrue(all(row["truncated"] for row in flagged["rows"]))
 
+    def test_fast_last_page_discloses_incomplete_text_before_count_arrives(self) -> None:
+        for term, incomplete in (("TAILMARKER", True), ("in:files TAILMARKER", False)):
+            result = engine.run_query(self.index, self.meta, QueryRequest(q=term, aggregates=False), budget=Budget(15))
+            self.assertIsNone(result["page"]["next_cursor"])
+            self.assertEqual(result["truncated"], incomplete)
+            self.assertEqual(bool(result["truncated_reason"]), incomplete)
+
     def test_text_caps_affect_search_and_count_even_without_hits(self) -> None:
         terms = ["TAILMARKER", "eventid:4104 NOT TAILMARKER", "eventid:4104", "in:files TAILMARKER"]
         counts = engine.run_count(self.index, self.meta, [{"q": q} for q in terms], SearchOptions(), offset=0, budget=Budget(15))
