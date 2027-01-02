@@ -19,7 +19,12 @@ from ..helpers import (
     _mobile_vendor_export_validation_command,
     looks_like_ios_backup_path,
 )
-from ..validation_plans import report_slot_ids, seal_manifest
+from ..validation_plans import (
+    VALIDATION_OUTPUT_ROOT,
+    VALIDATION_OUTPUT_STEP,
+    report_slot_ids,
+    seal_manifest,
+)
 
 
 def build_ios_keychain_table_profile(table_name: str, columns: Sequence[str]) -> dict[str, object]:
@@ -251,7 +256,7 @@ def build_ios_keychain_report_grade_validation_plan(
     deep_inventory_manifest: Mapping[str, object],
 ) -> dict[str, object]:
     backup_root = source_path.parent
-    output_root = backup_root / "ios-keychain-rapidtriage-validation"
+    output_root = VALIDATION_OUTPUT_ROOT
     table_count = int(scope_profile.get("table_count") or len(table_summaries))
     protected_value_column_count = int(scope_profile.get("protected_value_column_count") or 0)
     secret_reveal_performed = bool(validation.get("secrets_extracted"))
@@ -261,7 +266,7 @@ def build_ios_keychain_report_grade_validation_plan(
             ["rapidtriage", "manifest", str(backup_root), "--output", str(output_root / "source-keychain-manifest.json")],
             purpose="Hash the authorized backup root and keychain database source without reading protected values.",
             expected_output=str(output_root / "source-keychain-manifest.json"),
-            status="ready",
+            status="work-directory-required",
         ),
         _mobile_vendor_export_validation_command(
             "ios-keychain-inventory-import",
@@ -276,7 +281,7 @@ def build_ios_keychain_report_grade_validation_plan(
             ],
             purpose="Regenerate RapidTriage redacted keychain table/column inventory rows.",
             expected_output=str(output_root / "rapidtriage-ios-keychain.json"),
-            status="ready",
+            status="work-directory-required",
         ),
         _mobile_vendor_export_validation_command(
             "controlled-reveal-authority-review",
@@ -435,6 +440,7 @@ def build_ios_keychain_report_grade_validation_plan(
         ),
         "commercial_grade_blockers": list(IOS_KEYCHAIN_REPORT_GRADE_BLOCKERS),
         "operator_next_steps": [
+            VALIDATION_OUTPUT_STEP,
             "Preserve and hash the original keychain database before import.",
             "Regenerate RapidTriage redacted keychain inventory rows from the authorized backup root.",
             "Run a trusted keychain inventory diff against authorized keychain tooling.",

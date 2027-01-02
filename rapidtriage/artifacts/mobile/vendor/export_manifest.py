@@ -25,7 +25,12 @@ from ..helpers import (
     normalize_keys,
     source_record_id,
 )
-from ..validation_plans import report_slot_ids, seal_manifest
+from ..validation_plans import (
+    VALIDATION_OUTPUT_ROOT,
+    VALIDATION_OUTPUT_STEP,
+    report_slot_ids,
+    seal_manifest,
+)
 
 
 def build_vendor_export_manifest_profile(
@@ -324,7 +329,7 @@ def build_mobile_vendor_export_report_grade_validation_plan(
     mapper_manifest: Mapping[str, object],
 ) -> dict[str, object]:
     registry = VENDOR_SCHEMA_REGISTRY.get(source_tool, {})
-    output_root = path.parent / f"{path.stem}-rapidtriage-validation"
+    output_root = VALIDATION_OUTPUT_ROOT
     vendor_version = optional_text(vendor_manifest_profile.get("vendor_tool_version"))
     source_hash_matches = bool(vendor_manifest_profile.get("source_hash_matches_manifest"))
     original_hash_present = bool(vendor_manifest_profile.get("original_acquisition_hash_present"))
@@ -333,14 +338,14 @@ def build_mobile_vendor_export_report_grade_validation_plan(
     known_vendor = bool(registry)
     emitted_count = int(source_profile.get("emitted_row_count") or sum(detected_type_counts.values()))
     input_count = int(source_profile.get("input_row_count") or len(rows))
-    metadata_sidecar = discover_vendor_export_manifest(path) or path.with_suffix(path.suffix + ".export-metadata.json")
+    metadata_sidecar = output_root / (path.name + ".export-metadata.json")
     validation_commands = [
         _mobile_vendor_export_validation_command(
             "source-export-manifest",
             ["rapidtriage", "manifest", str(path.parent), "--output", str(output_root / "source-export-manifest.json")],
             purpose="Hash the vendor export folder and preserve the imported source file inventory.",
             expected_output=str(output_root / "source-export-manifest.json"),
-            status="ready",
+            status="work-directory-required",
         ),
         _mobile_vendor_export_validation_command(
             "mobile-export-import",
@@ -355,7 +360,7 @@ def build_mobile_vendor_export_report_grade_validation_plan(
             ],
             purpose="Regenerate RapidTriage mobile export rows from the vendor export folder.",
             expected_output=str(output_root / "rapidtriage-mobile-export.json"),
-            status="ready",
+            status="work-directory-required",
         ),
         _mobile_vendor_export_validation_command(
             "vendor-metadata-sidecar",
@@ -514,8 +519,9 @@ def build_mobile_vendor_export_report_grade_validation_plan(
         ),
         "commercial_grade_blockers": list(MOBILE_VENDOR_EXPORT_REPORT_GRADE_BLOCKERS),
         "operator_next_steps": [
+            VALIDATION_OUTPUT_STEP,
             "Preserve the original acquisition hash and vendor export transcript before importing rows.",
-            "Attach or review the export metadata sidecar and confirm the source export SHA-256 matches.",
+            "Attach or review a working copy of the export metadata sidecar and confirm the source export SHA-256 matches.",
             "Regenerate RapidTriage mobile export rows, then run cross-tool validation against the trusted vendor export.",
             "Attach vendor-version schema fixtures and deleted-record known-answer evidence before using commercial-grade wording.",
         ],

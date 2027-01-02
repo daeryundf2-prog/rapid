@@ -16,6 +16,14 @@ from rapidtriage.cli import build_parser, main
 
 
 class RapidTriageMobileExportTests(unittest.TestCase):
+    def check_validation_outputs(self, plan: dict) -> None:
+        for command in plan["validation_commands"]:
+            output = Path(command["expected_output"])
+            self.assertEqual(output.parent, Path("<absolute-work-directory-outside-evidence>"))
+            if "--output" in command["argv"]:
+                self.assertNotEqual(command["status"], "ready")
+                self.assertEqual(command["argv"][command["argv"].index("--output") + 1], str(output))
+
     def test_parser_exposes_mobile_export_collector_kind(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
@@ -365,6 +373,7 @@ class RapidTriageMobileExportTests(unittest.TestCase):
             self.assertGreaterEqual(message_mapper["normalized_row_count"], 1)
             self.assertIn("trusted-vendor-mobile-export-diff-required", mapper_manifest["commercial_blockers"])
             validation_plan = source_record["details"]["mobile_vendor_export_validation_plan"]
+            self.check_validation_outputs(validation_plan)
             self.assertEqual(
                 validation_plan["profile_version"],
                 "mobile-vendor-export-report-grade-validation-plan-v1",
@@ -1663,12 +1672,7 @@ class RapidTriageMobileExportTests(unittest.TestCase):
                     "trusted-ios-backup-parser-diff",
                 ],
             )
-            for command in ios_validation_plan["validation_commands"]:
-                output = Path(command["expected_output"])
-                self.assertEqual(output.parent, Path("<absolute-work-directory-outside-evidence>"))
-                if "--output" in command["argv"]:
-                    self.assertNotEqual(command["status"], "ready")
-                    self.assertEqual(command["argv"][command["argv"].index("--output") + 1], str(output))
+            self.check_validation_outputs(ios_validation_plan)
             ios_plan_slots = {slot["id"]: slot for slot in ios_validation_plan["evidence_slots"]}
             self.assertEqual(ios_plan_slots["manifest-db-source-integrity"]["status"], "complete")
             self.assertEqual(ios_plan_slots["manifest-files-table-readonly-open"]["status"], "complete")
@@ -1791,6 +1795,7 @@ class RapidTriageMobileExportTests(unittest.TestCase):
             self.assertFalse(keychain_deep_manifest["validation"]["commercial_grade"])
             self.assertIn("trusted-keychain-inventory-diff-required", keychain_deep_manifest["commercial_blockers"])
             keychain_validation_plan = keychain["details"]["ios_keychain_report_grade_validation_plan"]
+            self.check_validation_outputs(keychain_validation_plan)
             self.assertEqual(
                 keychain_validation_plan["profile_version"],
                 "ios-keychain-report-grade-validation-plan-v1",

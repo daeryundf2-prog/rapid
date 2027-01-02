@@ -33,7 +33,12 @@ from ..helpers import (
     sha256_text,
     source_record_id,
 )
-from ..validation_plans import report_slot_ids, seal_manifest
+from ..validation_plans import (
+    VALIDATION_OUTPUT_ROOT,
+    VALIDATION_OUTPUT_STEP,
+    report_slot_ids,
+    seal_manifest,
+)
 
 
 def build_ios_backup_scope_profile(
@@ -266,7 +271,7 @@ def build_ios_backup_report_grade_validation_plan(
     deep_parser_manifest: Mapping[str, object],
 ) -> dict[str, object]:
     backup_root = manifest_path.parent
-    output_root = Path("<absolute-work-directory-outside-evidence>")
+    output_root = VALIDATION_OUTPUT_ROOT
     encrypted_state = optional_text(root_profile.get("encrypted_backup_state"))
     encrypted_or_unknown = encrypted_state not in {"", "not-indicated"}
     required_files = as_mapping(root_profile.get("required_files"))
@@ -471,7 +476,7 @@ def build_ios_backup_report_grade_validation_plan(
         ),
         "commercial_grade_blockers": list(IOS_BACKUP_REPORT_GRADE_BLOCKERS),
         "operator_next_steps": [
-            "Replace the work-directory placeholder in all commands with an absolute directory outside the evidence.",
+            VALIDATION_OUTPUT_STEP,
             "Preserve the original iOS backup folder and hash Manifest.db before import.",
             "Regenerate RapidTriage iOS backup rows from the backup root.",
             "Run trusted iLEAPP/Cellebrite/AXIOM diff for Manifest.db file/domain/path rows.",
