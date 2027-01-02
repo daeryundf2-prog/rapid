@@ -106,7 +106,7 @@
         },
         "not_read": {
           "type": "array",
-          "description": "Evidence sources whose content no reader opened",
+          "description": "WHY: evidence: sources whose content no reader opened",
           "items": {
             "type": "string"
           }
