@@ -140,6 +140,22 @@ class ContentTests(unittest.TestCase):
 
 
 class DocumentStructureTests(unittest.TestCase):
+    def test_vector_stream_keeps_state_changes_without_tokenizing_coordinates(self) -> None:
+        from rapidtriage.core.doc_text.pdf_text import _pdf_content_tokens
+
+        drawing = b"q /Q gs % Q\n0 0 m " + b"1 2 l 3 4 l " * 1000 + b"S Q"
+        self.assertEqual(list(_pdf_content_tokens([drawing])), [b"q", b"Q"])
+
+    def test_drawing_keeps_the_name_of_a_form_drawn_in_the_next_stream(self) -> None:
+        page = b"<< /Type /Page /Contents [4 0 R 5 0 R] /Resources << /XObject << /Seal 6 0 R >> >> >>"
+        form = stream(b"BT (LEE) Tj ET", b"/Type /XObject /Subtype /Form /BBox [0 0 9 9]")
+        for before, after in ((b"q ", b"Q "), (b"", b"")):
+            with self.subTest(before=before):
+                drawing = stream(before + b"/Se#61l % /Other Q\n")
+                words = stream(b"Do " + after + b"BT (AM) Tj ET")
+                found = extract(pdf({3: page, 4: drawing, 5: words, 6: form}))
+                self.assertEqual(found.text, "LEE\nAM")
+
     def test_saved_graphics_state_restores_font_and_size_across_streams(self) -> None:
         page = b"<< /Type /Page /Contents [4 0 R 7 0 R 8 0 R 9 0 R 10 0 R] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>"
         alternate = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [49 /nine] >> >>"

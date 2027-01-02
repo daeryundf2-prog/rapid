@@ -40,6 +40,8 @@ _PDF_TOKEN_RE = re.compile(
     rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()%]+|[-+]?\d*\.?\d+|[A-Za-z'\"*]+|%[^\r\n]*|\(",
     re.DOTALL,
 )
+_PDF_DRAWING_RE = re.compile(rb"%[^\r\n]*|/[^\s/<>\[\]()%]+|[qQ]")
+_PDF_END_RE = re.compile(rb"(?:\s|%[^\r\n]*)*\Z")
 # WHY: ISO 32000-1 Annex C allows 32,767 bytes in a content stream string (four escape bytes each at most); parentheses
 # that never close are looked up this far and this often in one stream, then skipped, so damaged data stays linear.
 _PDF_LITERAL_MAX_BYTES = 4 * 32_767
@@ -111,8 +113,17 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
         if content is None:
             in_text = True
             continue
-        if not in_text and not any(op in content for op in (b"BT", b"Tf", b"Do", b"q", b"Q")):
-            continue
+        if not in_text and b"BT" not in content and b"Tf" not in content and b"Do" not in content:
+            if b"q" not in content and b"Q" not in content and b"/" not in content:
+                continue
+            if b"(" not in content:
+                # WHY: skip drawing coordinates but keep graphics state and a possible
+                # operand of Do in the next stream. Literal strings need the balanced parser below.
+                for match in _PDF_DRAWING_RE.finditer(content):
+                    token = match[0]
+                    if token in (b"q", b"Q") or (token.startswith(b"/") and _PDF_END_RE.match(content, match.end())):
+                        yield token
+                continue
         position = unclosed = 0
         while match := _PDF_TOKEN_RE.search(content, position):
             token = match.group(0)
