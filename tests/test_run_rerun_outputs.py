@@ -101,6 +101,18 @@ class RunRerunOutputTests(unittest.TestCase):
                     self.assertEqual(Path(entry["extracted_path"]), aside / entry["relative_path"])
                     self.assertEqual(hashlib.sha256(Path(entry["extracted_path"]).read_bytes()).hexdigest(), entry["sha256"])
 
+    def test_moving_copies_preserves_a_file_named_like_the_temporary_manifest(self) -> None:
+        folder = self.out / "docs-extract"
+        folder.mkdir(parents=True)
+        name = f".{MANIFEST}.moved"
+        (folder / name).write_bytes(b"earlier copy")
+        (folder / MANIFEST).write_text(json.dumps({"entries": [{"relative_path": name}]}), encoding="utf-8")
+        run_stages._set_aside_earlier_copies(folder, folder / MANIFEST)
+        aside = self.out / "docs-extract-previous-1"
+        [row] = read_json(aside / MANIFEST)["entries"]
+        self.assertEqual(Path(row["extracted_path"]), aside / name)
+        self.assertEqual((aside / name).read_bytes(), b"earlier copy")
+
     def test_an_extract_folder_that_cannot_be_moved_stops_the_run_with_a_reason(self) -> None:
         folder = self.base / "docs-extract"
         folder.mkdir()

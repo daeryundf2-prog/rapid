@@ -49,6 +49,18 @@ class RapidTriageExtractContractTests(unittest.TestCase):
             self.assertEqual(result["skipped"][0]["reason"], "missing")
             self.assertEqual((out / "note").read_bytes(), b"new")
 
+    def test_refreshing_the_cli_manifest_with_a_stale_child_still_lists_the_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            listing, out = root / "files.json", root / "copies"
+            (root / "note").write_bytes(b"current")
+            listing.write_text(json.dumps({"command": "files", "root": tmp, "candidates": [{"path": "note"}, {"path": "note/gone"}]}))
+            for _ in range(2):
+                self.assertEqual(main(["extract", str(listing), str(out), "--overwrite"]), 0)
+                saved = json.loads((out / "rapidtriage-extract-manifest.json").read_bytes())
+                self.assertEqual(saved["summary"]["extracted_count"], 1)
+                self.assertEqual(saved["skipped"][0]["reason"], "missing")
+
     def test_retry_removes_only_an_interrupted_exports_temporary_copy(self) -> None:
         from rapidtriage.core.extract_stage import copy_stage
 

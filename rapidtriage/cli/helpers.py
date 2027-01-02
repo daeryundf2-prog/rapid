@@ -61,8 +61,8 @@ def check_output_paths(parser: argparse.ArgumentParser, outputs: tuple[Path, ...
         try:
             original = source.stat()
         except OSError as exc:
-            # An optional SQLite sidecar may be absent or too long to exist.
-            if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG) or getattr(exc, "winerror", None) == 206:
+            # A listed parent may now be a file. Optional SQLite sidecars can also exceed the path limit.
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG) or getattr(exc, "winerror", None) == 206:
                 continue
             parser.error(f"원본 파일을 확인할 수 없습니다. {exc}")
         if stat.S_ISDIR(original.st_mode) and any(path_within(str(target), str(source)) for target, _ in destinations):
