@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import itertools
+import json
 import stat
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -73,6 +74,27 @@ class _Progress:
     read_again: dict[str, object] | None = None
 
 
+def _prior_output(path: Path, root: Path) -> bool:
+    """A nested checkpoint does not identify other files added to the input since the scan."""
+    if path.suffix == ".tmp":
+        return False
+    if path.name in (CARVE_CHECKPOINT_NAME, Path(CARVE_CHECKPOINT_NAME).with_suffix(".jsonl").name):
+        return True  # _load_checkpoint checks these together before any writes.
+    try:
+        with path.open(encoding="utf-8") as handle:
+            if path.name == CARVE_RESUME_AUDIT:
+                event = json.loads(handle.readline())
+                return isinstance(event, dict) and event.get("root") == str(root) and "event" in event
+            report = json.load(handle)
+        if not isinstance(report, dict) or report.get("command") != "carve":
+            return False
+        if path.name == CARVE_REPORT_NAME:
+            return report.get("root") == str(root)
+        return report["provenance"]["input_root"]["root_path"] == str(root)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
 def run_bounded_carving(
     root: InputRoot | Path,
     output_dir: Path,
@@ -121,14 +143,15 @@ def run_bounded_carving(
         output_dir / CARVE_RESUME_AUDIT,
     }
     # WHY: an output name in the evidence may be an original file. A linked journal or temporary file can also change it in place.
-    occupied_input = nested_output and not (resume and checkpoint_path.is_file())
+    nested_resume = nested_output and resume and checkpoint_path.is_file()
     for path in generated:
         try:
             existing = path.lstat()
         except FileNotFoundError:
             continue
-        if (occupied_input or stat.S_ISLNK(existing.st_mode) or existing.st_nlink > 1
-                or source_root.is_file() and source_root.samefile(path)):
+        if (not stat.S_ISREG(existing.st_mode) or existing.st_nlink > 1
+                or source_root.is_file() and source_root.samefile(path)
+                or nested_output and not (nested_resume and _prior_output(path, source_root))):
             raise CarvingError(f"carving output may overwrite input: {path}; use a new output directory")
     inventory = enumerate_sources(
         source_root,

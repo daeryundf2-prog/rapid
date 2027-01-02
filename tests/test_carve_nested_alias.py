@@ -40,6 +40,24 @@ class CarveNestedAliasTests(unittest.TestCase):
                         self.assertEqual(list(folder.iterdir()), [source])
                         self.assertEqual(source.read_bytes(), original)
 
+    def test_a_checkpoint_does_not_make_new_files_in_the_input_safe_to_replace(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "memo.bin").write_bytes(b"%PDF-1.4\nA\n%%EOF")
+            out = root / "out"
+            carving.run_bounded_carving(root, out)
+            for name in ("rapidtriage-carve.json.tmp", "rapidtriage-carve.checkpoint.json.tmp",
+                         "rapidtriage-carve.checkpoint.jsonl", "rapidtriage-carve.json",
+                         "rapidtriage-carve.audit.json", "rapidtriage-carve.resume-audit.jsonl"):
+                with self.subTest(name=name):
+                    path = out / name
+                    path.write_bytes(b"original")
+                    before = {p.name: p.read_bytes() for p in out.iterdir()}
+                    with self.assertRaises(carving.CarvingError):
+                        carving.run_bounded_carving(root, out, resume=True)
+                    self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
+                    path.unlink()
+
     def test_nested_output_alias_excludes_only_generated_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "Sources"

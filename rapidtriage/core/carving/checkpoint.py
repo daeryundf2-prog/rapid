@@ -406,11 +406,13 @@ def _append_progress(
 
 def _replay_progress(journal: Path, state: dict, root: Path) -> bool:
     generation = state.get("generation")
-    if generation is None or not journal.exists():
+    if not journal.exists():
         return False
     try:
         with journal.open("rb") as handle:
-            if handle.readline() != (generation + "\n").encode("ascii"):
+            if not isinstance(generation, str) or handle.readline() != (generation + "\n").encode("ascii"):
+                if journal.is_relative_to(root):
+                    raise CarvingError("cannot resume: unrecognized journal in input; use a new output directory")
                 return False
             failures = {row["path"]: row for row in state["skipped"]}
             completed = set(state["completed_sources"])
