@@ -179,8 +179,9 @@ class IsoVolume(DiscVolume):
             raise FatEntryError(CHAIN_LOOP)
         data = b"".join(self._content(folder))
         position = 0
-        parts: list[Extent] = []
-        pending: tuple[bytes, int] | None = None
+        parts: list[bytes] = []
+        opened = b""
+        offset = 0
         while position < len(data):
             length = data[position]
             if not length:
@@ -189,44 +190,61 @@ class IsoVolume(DiscVolume):
             record = data[position : position + length]
             valid = length >= 34 and len(record) == length and 33 + record[32] <= length
             name = record[33 : 33 + record[32]] if valid else b""
-            if pending and name != pending[0][33 : 33 + pending[0][32]]:
-                yield self._node(*pending, parts)
+            if parts and name != opened:
+                yield self._node(opened, parts, offset)
                 parts.clear()
-                pending = None
             if not valid:
                 yield FatEntryError(INVALID_ENTRY)
                 position = (position // SECTOR + 1) * SECTOR
                 continue
             if name not in (b"\0", b"\x01"):
-                extent, size = struct.unpack_from("<I4xI", record, 2)
-                parts.append((extent + record[1], size))
+                parts.append(record)
+                opened = name
                 offset = folder.first_cluster * SECTOR + position
-                if record[25] & _MORE_EXTENTS:
-                    pending = record, offset
-                else:
-                    yield self._node(record, offset, parts)
+                if not record[25] & _MORE_EXTENTS:
+                    yield self._node(name, parts, offset)
                     parts.clear()
-                    pending = None
             position += length
-        if pending:
-            yield self._node(*pending, parts)
+        if parts:
+            yield self._node(opened, parts, offset)
 
-    def _node(self, record: bytes, offset: int, extents: list[Extent]) -> DiscNode:
-        flags = record[25]
-        name = (_text if flags & _DIRECTORY else file_name)(record[33 : 33 + record[32]], self._joliet)
+    def _node(self, raw_name: bytes, parts: list[bytes], offset: int) -> DiscNode:
+        flags = parts[-1][25]
+        name = (_text if flags & _DIRECTORY else file_name)(raw_name, self._joliet)
         assert self._root is not None
         stated, latest_end = self._stated_ends.get(self._root.first_cluster, (0, 0))
+        limit = min(self._size, latest_end) if stated else self._size
         error = BROKEN_CHAIN if flags & _MORE_EXTENTS else ""
-        if stated and any((block or 0) * SECTOR + length > latest_end for block, length in extents):
-            error = OUT_OF_VOLUME
+        extents: list[Extent] = []
+        size = 0
+        for record in parts:
+            first, length = struct.unpack_from("<I4xI", record, 2)
+            size += length
+            first += record[1]
+            unit, gap = record[26:28]
+            if gap and not unit:
+                error = INVALID_ENTRY
+                continue
+            count = (length - 1) // (unit * SECTOR) if length and gap else 0
+            if first * SECTOR + length + count * gap * SECTOR > limit:
+                error = OUT_OF_VOLUME
+                continue
+            if count + len(extents) >= 1 << 20:
+                error = INVALID_ENTRY
+                continue
+            for _ in range(count):
+                extents.append((first, unit * SECTOR))
+                first += unit + gap
+                length -= unit * SECTOR
+            extents.append((first, length))
         return DiscNode(
             name=name or "_",
             is_dir=bool(flags & _DIRECTORY),
-            size=sum(size for _block, size in extents),
-            first_cluster=extents[0][0] or 0,
+            size=size,
+            first_cluster=int.from_bytes(parts[0][2:6], "little") + parts[0][1],
             entry_offset=offset,
             attributes=(flags & _HIDDEN) << 1 | (ATTR_DIRECTORY if flags & _DIRECTORY else 0),
-            modified=_time(record[18:25]),
+            modified=_time(parts[-1][18:25]),
             extents=tuple(extents),
             content_error=error,
         )

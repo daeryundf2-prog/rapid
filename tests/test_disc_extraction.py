@@ -525,6 +525,21 @@ class IsoTests(DiscCase):
         self.extract(disc.image())
         self.assertEqual(self.files(), {"자료/계획.pptx": PLAN, "memo.txt": MEMO})
 
+    def test_interleaved_sections_skip_the_other_files_blocks(self) -> None:
+        disc = IsoDisc("DISC")
+        head = b"A" * BLOCK
+        disc.session({"data": head + b"B" * BLOCK + b"END", "tail": MEMO})
+        at = disc.data.index("data;1".encode("utf-16-be")) - 33
+        disc.data[at + 10 : at + 18] = struct.pack("<I", BLOCK + 3) + struct.pack(">I", BLOCK + 3)
+        disc.data[at + 26 : at + 28] = bytes((1, 1))
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"data": head + b"END", "tail": MEMO})
+        disc.data[at + 25] |= 0x80
+        tail = disc.data.index("tail;1".encode("utf-16-be"))
+        disc.data[tail : tail + 8] = "data".encode("utf-16-be")
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"data": head + b"END" + MEMO})
+
     def test_a_file_cannot_run_into_the_bytes_after_its_iso_session(self) -> None:
         for earlier in (False, True):
             with self.subTest(earlier=earlier):
