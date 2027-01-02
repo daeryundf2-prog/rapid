@@ -185,14 +185,6 @@ class _Inflate:
         self.pending = b"" if self.decoder.eof else self.decoder.unconsumed_tail
         return data
 
-    def compression_complete(self) -> bool:
-        if self.decoder is None:
-            return True
-        # The tar reader can stop before zlib reaches its trailer.
-        while not self.decoder.eof and not self.eof:
-            self.read(INFLATE_STEP)
-        return self.decoder.eof
-
     def read(self, size: int = -1) -> bytes:
         want = CHUNK * 4 if size is None or size < 0 else size
         while len(self.buffer) < want and not self.eof:
@@ -231,6 +223,19 @@ class _TarMember(tarfile.TarInfo):
         if self.type in _TAR_HEADER_TYPES and self.size > MAX_TAR_HEADER_BYTES:
             raise AdbBackupError(f"tar 이름·속성 헤더가 {self.size:,}바이트로 비정상입니다(압축 폭탄 방지)")
         return super()._proc_member(archive)
+
+
+def _end_error(archive: tarfile.TarFile, stream: _Inflate) -> str:
+    # AOSP ends the tar with zero blocks. Check all padding through tarfile's read-ahead buffer.
+    end = archive.last_header_error
+    if not isinstance(end, tarfile.EOFHeaderError):
+        return f"tar-end-marker-missing: {end}"[:300]
+    while padding := archive.fileobj.read(INFLATE_STEP):
+        if padding.count(0) != len(padding):
+            return "tar-data-after-end-marker"
+    if stream.decoder is not None and not stream.decoder.eof:
+        return "zlib-end-marker-missing"
+    return ""
 
 
 def member_mtime(value: object) -> str | None:
@@ -735,14 +740,8 @@ def collect_adb_backup(
                                 continue
                             members.append(record)
                         else:
-                            end = archive.last_header_error
-                            # WHY: AOSP PerformAdbBackupTask.finalizeBackup ends the tar with two 512-byte zero blocks.
-                            if not isinstance(end, tarfile.EOFHeaderError):
-                                status, error = "partial", f"tar-end-marker-missing: {end}"[:300]
-                            elif any(archive.fileobj.read(tarfile.BLOCKSIZE)):
-                                status, error = "partial", "tar-data-after-end-marker"
-                            elif not stream.compression_complete():
-                                status, error = "partial", "zlib-end-marker-missing"
+                            if error := _end_error(archive, stream):
+                                status = "partial"
                 except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError, OverflowError) as exc:
                     status, error = "partial", f"{type(exc).__name__}: {exc}"[:300]
     except (AdbBackupError, OSError) as exc:
