@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import shutil
@@ -16,6 +17,38 @@ from rapidtriage.core.extract import ExtractError, run_extract
 
 
 class RapidTriageExtractContractTests(unittest.TestCase):
+    def test_a_share_without_locks_can_copy_but_cannot_reclaim_the_active_file(self) -> None:
+        from rapidtriage.core.extract_stage import copy_stage
+
+        def unsupported(path):
+            path.touch()
+            raise OSError(errno.ENOSYS, "no file locks")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with patch("rapidtriage.core.extract_stage.try_lock_file", side_effect=unsupported), copy_stage(out) as active:
+                active.write_bytes(b"busy")
+                with copy_stage(out) as second:
+                    second.write_bytes(b"new")
+                    self.assertEqual(active.read_bytes(), b"busy")
+            self.assertEqual(list(out.iterdir()), [])
+            with patch("rapidtriage.core.extract_stage.try_lock_file", side_effect=OSError(errno.EIO, "offline")):
+                with self.assertRaises(OSError), copy_stage(out):
+                    self.fail("a disk error is not an unsupported lock")
+
+    def test_overwrite_skips_a_stale_listed_path_below_a_former_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out"
+            out.mkdir()
+            (root / "note").write_bytes(b"new")
+            (out / "note").write_bytes(b"old")
+            payload = {"command": "files", "root": tmp, "candidates": [{"path": "note"}, {"path": "note/gone"}]}
+            result = run_extract(root / "list", out, payload=payload, overwrite=True)
+            self.assertEqual(result["summary"]["extracted_count"], 1)
+            self.assertEqual(result["skipped"][0]["reason"], "missing")
+            self.assertEqual((out / "note").read_bytes(), b"new")
+
     def test_retry_removes_only_an_interrupted_exports_temporary_copy(self) -> None:
         from rapidtriage.core.extract_stage import copy_stage
 

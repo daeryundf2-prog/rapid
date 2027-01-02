@@ -66,7 +66,7 @@ class ExtractError(ValueError):
 def _file_key(path: Path) -> tuple[int, int] | None:
     try:
         info = path.stat()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as exc:
         raise ExtractError(f"파일을 확인할 수 없습니다. {path} ({exc})") from exc
@@ -133,8 +133,10 @@ def run_extract(
             protected = set()
             if listing and (identity := _file_key(listing)):
                 protected.add(identity)
-            for original in source_items:
-                path = resolve_source_path(str(original["path"]), root, input_json.parent)
+            originals = (path for _, path in selected_items) if len(selected_items) == len(source_items) else (
+                resolve_source_path(str(item["path"]), root, input_json.parent) for item in source_items
+            )
+            for path in originals:
                 member = split_member_path(path)
                 if identity := _file_key(member[0] if member else path):
                     protected.add(identity)

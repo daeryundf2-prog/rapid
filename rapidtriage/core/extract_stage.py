@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import tempfile
@@ -61,10 +62,20 @@ def copy_stage(output_dir: Path) -> Iterator[Path]:
     _clean_interrupted(parent)
     with tempfile.TemporaryDirectory(dir=parent, prefix=".") as directory:
         folder = Path(directory)
-        lock = try_lock_file(_owner(folder))
+        owner = _owner(folder)
+        staged = output_dir / folder.name / "p"
+        try:
+            lock = try_lock_file(owner)
+        except OSError as exc:
+            if exc.errno not in {errno.ENOTSUP, errno.ENOSYS} and getattr(exc, "winerror", None) != 50:
+                raise
+            # A share without locks can still publish a private copy. Never let a retry reap it.
+            owner.unlink(missing_ok=True)
+            yield staged
+            return
         if lock is None:
             raise PermissionError("추출 임시 폴더를 잠글 수 없습니다.")
         try:
-            yield output_dir / folder.name / "p"
+            yield staged
         finally:
             os.close(lock)
