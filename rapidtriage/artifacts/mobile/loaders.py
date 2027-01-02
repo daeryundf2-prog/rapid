@@ -4,6 +4,7 @@ import codecs
 import csv
 import io
 import json
+import re
 from collections import deque
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import ExitStack
@@ -67,6 +68,8 @@ class RecoveredCsvRow(dict[str, object]):
 
 
 DELIMITER_ERROR = "csv: cannot determine delimiter from header"
+# WHY: format: a table without headings or with one plain heading reads the same with every separator.
+_ONE_HEADING = re.compile(r'[\w\s"]*')
 
 
 def _header_delimiter(source: Iterator[str], pending: deque[str], errors: list[str] | None) -> str:
@@ -92,7 +95,7 @@ def _header_delimiter(source: Iterator[str], pending: deque[str], errors: list[s
             break
     if len(separators) == 1:
         return separators.pop()
-    if errors is not None:
+    if errors is not None and not _ONE_HEADING.fullmatch("".join(pending)):
         errors.append(DELIMITER_ERROR)
     return ","
 

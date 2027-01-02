@@ -56,6 +56,15 @@ class PhoneExportTests(unittest.TestCase):
         self.put("SMS.csv", "address|date|body\n01000000000|2026-03-10|test\n")
         self.assertRegex(str(self.rows("collection-error")), "delimiter|separator")
 
+    def test_an_empty_table_and_one_with_a_single_heading_are_read_in_full(self) -> None:
+        self.put("x.ufd", "")
+        for text, messages in (("", []), ("\ufeff\n\n", []), ("body\nhello\n", [("hello",)])):
+            with self.subTest(text):
+                self.put("SMS.csv", text)
+                records = list(self.provider.collect(self.root))
+                self.assertEqual([record.details for record in records if record.details.get("source_read_errors")], [])
+                self.assertEqual(self.facts("mobile-message", "message_text"), messages)
+
     def test_the_direction_of_an_android_message(self) -> None:
         self.put("x.ufd", "")
         lines = "".join(f"0101111000{kind},,1773120000000,{kind},글{kind}\n" for kind in (1, 2, 3, 5, 9))
