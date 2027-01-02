@@ -539,8 +539,9 @@ class GuardedRegex:
         self.row_seconds = row_seconds
         data, flags = _parse(compiled.pattern, compiled.flags)
         self.read_ahead = _read_ahead(data)
-        # FTS uses the longest required literal. A second one can rule out a long row before scanning overlapping windows.
-        words = sorted(dict.fromkeys(_required_literals(data, flags)), key=len, reverse=True)
+        # Unlike the FTS prefilter, the second check uses Python's own case rules.
+        # Keep complete words even when they contain I, K, S or non-ASCII letters.
+        words = sorted(dict.fromkeys(_required_literals(data, flags & ~re.IGNORECASE)), key=len, reverse=True)
         self.second_literal = self.second_ignorecase = None
         if len(words) > 1 and len(words[1]) >= 3:
             pattern = re.escape(words[1])

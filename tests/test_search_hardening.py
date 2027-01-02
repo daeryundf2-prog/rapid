@@ -220,6 +220,13 @@ class RegexGuardTests(unittest.TestCase):
         optional = GuardedRegex(analyze_regex(r"alpha(?:beta)?").compiled)
         self.assertEqual(optional.search(text), (0, 5))
 
+    def test_second_literal_keeps_letters_that_only_python_can_fold(self) -> None:
+        matcher = GuardedRegex(analyze_regex(r"opening.*finish", ignorecase=True).compiled)
+        with mock.patch.object(matcher, "_first", side_effect=AssertionError("unnecessary scan")):
+            self.assertIsNone(matcher.search("opening" + "a" * 60_000))
+        text = "opening" + "a" * 600 + "FıNİſH"
+        self.assertEqual(matcher.search(text), (0, len(text)))
+
     def test_guarded_matcher_bounds_a_hostile_row(self) -> None:
         matcher = GuardedRegex(analyze_regex(r".*a.*b=").compiled)
         started = time.monotonic()
