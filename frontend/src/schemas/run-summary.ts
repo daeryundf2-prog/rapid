@@ -31,12 +31,57 @@ image_parts_missing?: boolean
 source_path: string
 analysis_root: string
 stage_dir?: string
-partition_start_sector?: number
+partition_start_sector?: (number | null)
 recovery_mode?: string
 image_paths?: string[]
 tool?: string
 converted_raw_path?: string
 conversion_tool?: string
+source_integrity?: ({
+[k: string]: unknown | undefined
+} | {
+[k: string]: unknown | undefined
+}[])
+converted_raw_integrity?: {
+[k: string]: unknown | undefined
+}
+extraction_status?: string
+extraction_left_out?: number
+damage_notes?: string[]
+extraction_notes?: string[]
+extraction_reading_notes?: string[]
+warnings?: string[]
+partition_selection?: {
+[k: string]: unknown | undefined
+}
+partition_table_count?: number
+tool_preflight_count?: number
+command_history_count?: number
+recovered_root_manifest?: {
+[k: string]: unknown | undefined
+}
+resume_status?: {
+[k: string]: unknown | undefined
+}
+workflow_status?: {
+[k: string]: unknown | undefined
+}
+vsc_workflow_handoff?: {
+[k: string]: unknown | undefined
+}
+stage_control_contract?: {
+[k: string]: unknown | undefined
+}
+raw_split_workflow_manifest?: {
+[k: string]: unknown | undefined
+}
+e01_ex01_workflow_manifest?: {
+[k: string]: unknown | undefined
+}
+virtual_disk_workflow_manifest?: {
+[k: string]: unknown | undefined
+}
+commercial_grade_ready?: boolean
 }
 scan_scope_root: string
 output_dir: string

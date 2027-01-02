@@ -84,7 +84,7 @@
           "type": "string"
         },
         "partition_start_sector": {
-          "type": "integer"
+          "type": ["integer", "null"]
         },
         "recovery_mode": {
           "type": "string"
@@ -103,7 +103,36 @@
         },
         "conversion_tool": {
           "type": "string"
-        }
+        },
+        "source_integrity": {
+          "type": ["object", "array"],
+          "$comment": "Size and hashes of the evidence file, or one row for each part of a raw image.",
+          "additionalProperties": true,
+          "items": {"type": "object", "additionalProperties": true}
+        },
+        "converted_raw_integrity": {"type": "object", "additionalProperties": true},
+        "extraction_status": {"type": "string"},
+        "extraction_left_out": {
+          "type": "integer",
+          "$comment": "Files that were not copied out of the image because of space, file count or path length."
+        },
+        "damage_notes": {"type": "array", "items": {"type": "string"}},
+        "extraction_notes": {"type": "array", "items": {"type": "string"}},
+        "extraction_reading_notes": {"type": "array", "items": {"type": "string"}},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "partition_selection": {"type": "object", "additionalProperties": true},
+        "partition_table_count": {"type": "integer"},
+        "tool_preflight_count": {"type": "integer"},
+        "command_history_count": {"type": "integer"},
+        "recovered_root_manifest": {"type": "object", "additionalProperties": true},
+        "resume_status": {"type": "object", "additionalProperties": true},
+        "workflow_status": {"type": "object", "additionalProperties": true},
+        "vsc_workflow_handoff": {"type": "object", "additionalProperties": true},
+        "stage_control_contract": {"type": "object", "additionalProperties": true},
+        "raw_split_workflow_manifest": {"type": "object", "additionalProperties": true},
+        "e01_ex01_workflow_manifest": {"type": "object", "additionalProperties": true},
+        "virtual_disk_workflow_manifest": {"type": "object", "additionalProperties": true},
+        "commercial_grade_ready": {"type": "boolean"}
       }
     },
     "scan_scope_root": {

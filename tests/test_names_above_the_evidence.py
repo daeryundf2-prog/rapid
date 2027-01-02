@@ -5,7 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from collections import Counter
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from rapidtriage.artifacts._places import PLACE_RULE_VERSION, EvidencePlaces
 from rapidtriage.core.artifacts.collection import run_artifact_collection
@@ -107,6 +107,19 @@ class NamesAboveTheEvidenceTests(unittest.TestCase):
             with self.subTest(root):
                 chosen = PureWindowsPath(root)
                 self.assertEqual(EvidencePlaces(chosen, (), "")(PureWindowsPath(path)), place)  # type: ignore[arg-type]
+
+    def test_the_temporary_folder_of_this_mac_is_no_system_folder_of_the_evidence(self) -> None:
+        temp = "var/folders/ab/c0/T"
+        for root, place in (
+            (f"/private/{temp}/AnyDesk/evidence", "/evidence/a"),
+            (f"/{temp}/AnyDesk/evidence", "/evidence/a"),
+            (f"/private/{temp}/case/ProgramData/AnyDesk", "/programdata/anydesk/a"),
+            (f"/Volumes/Mac/private/{temp}/AnyDesk", "/var/folders/ab/c0/t/anydesk/a"),
+            ("/Volumes/USB/AnyDesk/evidence", "/evidence/a"),
+        ):
+            with self.subTest(root):
+                chosen = PurePosixPath(root)
+                self.assertEqual(EvidencePlaces(chosen, (), "")(chosen / "a"), place)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

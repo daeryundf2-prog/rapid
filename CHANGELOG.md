@@ -39,6 +39,10 @@
 ### Fixed
 
 - After a restart, interrupted runs show how to resume directly in the run list.
+- 시간이 모자라 제외할 정규식(`-re:/…/`)을 확인하지 못한 기록을 결과에서 뺐을 때, 그렇게 빠진 기록이 몇 건인지 알립니다. 전에는 일부 결과라고만 했습니다.
+- Mac의 임시 폴더(`/private/var/folders`)에 푼 증거를 처리할 때 그 위 폴더 이름을 증거로 보지 않습니다. 전에는 사건 폴더 이름이 AnyDesk이면
+  일반 파일이 원격 제어 흔적으로 나올 수 있었습니다.
+- 디스크 이미지를 처리한 요약 파일(`rapidtriage-run-summary.json`)과 파일을 꺼내지 않은 추출 목록이 함께 제공하는 JSON 스키마와 맞습니다. 전에는 스키마로 검사하면 오류가 났습니다.
 - Each email now warns when delivery details, message fragments, external content, unsplit parts or text before or after the parts are left out.
 - Phone messages and calls now appear from tab- and semicolon-separated tables, including .tsv files. The results flag tables whose separator could not be identified.
 

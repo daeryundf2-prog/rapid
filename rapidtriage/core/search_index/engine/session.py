@@ -39,6 +39,7 @@ GRACE_SECONDS = QUERY_GRACE_SECONDS
 PROGRESS_OPCODES = 20_000
 REGEX_FETCH = 256
 REGEX_CHECK_ROWS = 64
+CHECKED_ALL = 2**63 - 1
 UNDECIDED_COUNT_MAX = 10_000
 UNDECIDED_COUNT_SECONDS = 0.5
 
@@ -145,6 +146,34 @@ class SearchIndex:
             return True
         finally:
             self.budget = search
+
+    def warn_unchecked_exclusions(self, prepared: Prepared, *, collapse: bool) -> None:
+        """After a cut regex pre-pass: say how many rows are left out only because an excluded pattern was not checked in them."""
+        jobs = [job for job in prepared.ctx.regex_jobs if job.checked_through != CHECKED_ALL]
+        excluding = [job for job in jobs if not job.positive]
+        if not excluding or self.budget.cancelled:
+            return
+        search, self.budget = self.budget, Budget(UNDECIDED_COUNT_SECONDS, self.budget.cancel_event)
+        rid = "d.group_id" if collapse else "d.doc_id"
+        unlimited = [CHECKED_ALL if isinstance(item, RegexJob) else item for item in prepared.bindings]
+        try:
+            count = int(self.connection.execute(
+                f"SELECT COUNT(*) FROM (SELECT DISTINCT {rid} FROM search_doc d WHERE d.group_id > ? AND ({prepared.where}) "
+                f"AND NOT COALESCE(({prepared.where}), 0) LIMIT ?)",
+                [min(job.checked_through for job in excluding), *unlimited, *prepared.params, UNDECIDED_COUNT_MAX + 1],
+            ).fetchone()[0])
+        except sqlite3.OperationalError:
+            if not self.budget.expired():
+                raise
+            prepared.ctx.warn("시간이 모자라 제외할 정규식을 확인하지 못한 기록은 결과에서 뺐습니다(많아서 세지 못함)")
+            return
+        finally:
+            self.budget = search
+        if count:
+            # WHY: evidence: rows that a wanted pattern has not reached yet can be left out for the excluded one as well.
+            at_least = count > UNDECIDED_COUNT_MAX or len(excluding) < len(jobs)
+            number = f"{min(count, UNDECIDED_COUNT_MAX):,}건{' 이상' if at_least else ''}"
+            prepared.ctx.warn(f"시간이 모자라 제외할 정규식을 확인하지 못한 기록 {number}은 결과에서 뺐습니다")
 
     def grace(self) -> None:
         """After a budget cut: a short grace budget to page/aggregate what was found (not after a disconnect)."""
@@ -285,7 +314,7 @@ class SearchIndex:
                 while True:
                     chunk = cursor.fetchmany(REGEX_FETCH)
                     if not chunk:
-                        job.checked_through = 2**63 - 1
+                        job.checked_through = CHECKED_ALL
                         break
                     for doc_id, text in chunk:
                         # WHY: Gaps in the ordered SQLite scan already failed the literal filter.

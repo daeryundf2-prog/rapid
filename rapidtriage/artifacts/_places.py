@@ -12,7 +12,7 @@ from ..core.extraction_failures import (
 )
 from ..core.unread_evidence import adopt
 
-PLACE_RULE_VERSION = "place-in-evidence-v1"
+PLACE_RULE_VERSION = "place-in-evidence-v2"
 """Part of the reuse key of every collector that imports this module. WHY: provenance: a rule on places adds or drops whole rows and changes no
 value in a row, so the parser versions stay and earlier decisions find the rows that are still there."""
 
@@ -22,6 +22,8 @@ _SYSTEM_FOLDERS = frozenset({
 })  # fmt: skip
 _EXTRACT_FOLDERS = frozenset({E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES})
 _WORK_FOLDERS = _EXTRACT_FOLDERS | {"temp", "tmp", "rapidtriage"}
+_MAC_TEMP_FOLDERS = (["/", "private", "var", "folders"], ["/", "var", "folders"])
+"""Where the Mac that runs RapidTriage keeps temporary files, and the other name of that folder. Below another folder it is that of an examined Mac."""
 
 
 def _word(term: str) -> str:
@@ -37,7 +39,8 @@ class EvidencePlaces:
 
     def __init__(self, root: Path, terms: Iterable[str], taken_for_ko: str) -> None:
         parts = [part.lower() for part in root.parts[:-1]]
-        starts = (index for index, part in enumerate(parts) if part in _SYSTEM_FOLDERS and _WORK_FOLDERS.isdisjoint(parts[index:]))
+        own = next((len(folder) for folder in _MAC_TEMP_FOLDERS if parts[: len(folder)] == folder), 0)
+        starts = (index for index in range(own, len(parts)) if parts[index] in _SYSTEM_FOLDERS and _WORK_FOLDERS.isdisjoint(parts[index:]))
         start = next(starts, len(parts))
         name = root.name.lower()
         self._base, self._taken_for_ko = str(root), taken_for_ko
