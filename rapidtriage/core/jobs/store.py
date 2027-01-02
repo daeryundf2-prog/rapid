@@ -975,7 +975,8 @@ class RunJobStore:
                 "파일을 쓰는 프로그램을 닫거나 접근 권한을 확인한 뒤 RapidTriage를 다시 시작하세요."
             )
             return
-        jobs: builtins.list[RunJob] = []
+        jobs: dict[str, RunJob] = {}
+        conflicts: set[str] = set()
         problems: builtins.list[str] = []
         payload: object = None
         try:
@@ -988,9 +989,17 @@ class RunJobStore:
             records = []
         for index, record in enumerate(records):
             try:
-                jobs.append(RunJob.from_record(record))
+                job = RunJob.from_record(record)
             except (AttributeError, TypeError, ValueError) as exc:
                 problems.append(f"record {index}: {type(exc).__name__}: {exc}")
+                continue
+            if job.run_id in jobs and jobs[job.run_id] != job:
+                problems.append(f"record {index}: conflicting run id")
+                conflicts.add(job.run_id)
+            else:
+                jobs[job.run_id] = job
+        for run_id in conflicts:
+            del jobs[run_id]
         if problems and not self._set_damaged_state_aside(self._state_path, problems, kept=len(jobs)):
             return
         removed = payload.get("removed_runs") if isinstance(payload, Mapping) else None
@@ -1001,7 +1010,7 @@ class RunJobStore:
         if legacy_removed:
             with self._lock:
                 self._append_jsonl_locked(self.removed_runs_log_path, self._removed, legacy_removed)
-        for job in jobs:
+        for job in jobs.values():
             if job.status in ACTIVE_JOB_STATUSES:
                 # Plan P2 §3.2: a run the server was executing when it stopped
                 # is "중단됨"; "이어서 실행" (retry resume) reuses its completed tasks.

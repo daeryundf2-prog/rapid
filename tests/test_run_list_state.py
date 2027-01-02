@@ -190,6 +190,19 @@ class DamagedListTests(RunListTests):
         self.assertEqual(kept.read_bytes(), content)
         self.assertIn("1건", store.state_notices[0])
 
+    def test_a_conflicting_id_never_replaces_another_run_on_restart(self) -> None:
+        good = {"run_id": "good", "status": "running", "request": {"root": "가", "mode": "fraud"}}
+        other = {"run_id": "same", "status": "completed", "request": {"root": "나", "mode": "fraud"}}
+        records = [other, good, {**other, "request": {"root": "다", "mode": "fraud"}}]
+        original = json.dumps({"version": 1, "runs": records}).encode()
+        self.state.write_bytes(original)
+        store = self.store()
+        self.assertEqual([(job.run_id, job.status) for job in store.list()], [("good", "interrupted")])
+        self.assertIn("1건", store.state_notices[0])
+        (kept,) = self.corrupt_files()
+        self.assertEqual(kept.read_bytes(), original)
+        self.assertEqual(self.saved_ids(), ["good"])
+
     def test_a_list_that_cannot_be_read_or_moved_is_never_overwritten(self) -> None:
         self.state.write_bytes(b"{ damaged")
         locked = PermissionError(errno.EACCES, "synthetic")
