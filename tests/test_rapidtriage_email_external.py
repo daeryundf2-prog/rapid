@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -13,6 +14,7 @@ from rapidtriage.artifacts.email_external import (
     EmailExternalParserError,
     build_email_external_command,
     email_external_tool_family,
+    parse_external_email_export,
     run_email_external_parse,
     select_email_external_tool,
 )
@@ -94,6 +96,16 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
             "external-email-export-file",
         )
         self.assertIn("email_external_trusted_diff_ready", payload["commercial_uplift_evidence"]["passed_checks"])
+
+    def test_forwarded_mail_in_export_uses_its_stored_bytes_and_file_offset(self) -> None:
+        inner = b"Subject: forwarded\n\nbody"
+        raw = b"From a\nSubject: first\n\nbody\n\nFrom b\nContent-Type: message/rfc822\n\n" + inner
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "export.mbox"
+            path.write_bytes(raw)
+            part, = parse_external_email_export(path, {})[1]["attachments"]
+        self.assertEqual((part["source_byte_offset"], part["size"]), (raw.index(inner), len(inner)))
+        self.assertEqual(part["sha256"], hashlib.sha256(inner).hexdigest())
 
     def test_email_external_parse_profiles_exported_mbox_messages(self) -> None:
         def fake_runner(command, **_kwargs):

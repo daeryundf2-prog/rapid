@@ -594,12 +594,17 @@ def parse_external_mbox_samples(path: Path, export_row: dict[str, object]) -> li
     except OSError:
         return []
     reader = MboxReader(io.BytesIO(data), message_limit=EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES, max_bytes=len(data))
-    return [external_email_message_sample(path, export_row, index, message.raw) for index, message in enumerate(reader, 1)]
+    return [
+        external_email_message_sample(path, export_row, index, message.raw, raw_offset=message.offset)
+        for index, message in enumerate(reader, 1)
+    ]
 
 
-def external_email_message_sample(path: Path, export_row: dict[str, object], index: int, data: bytes) -> dict[str, object]:
+def external_email_message_sample(
+    path: Path, export_row: dict[str, object], index: int, data: bytes, *, raw_offset: int = 0
+) -> dict[str, object]:
     message = email.message_from_bytes(data, policy=MAIL_POLICY)
-    attachments = attachment_summaries(message)
+    attachments = attachment_summaries(message, raw=data, raw_offset=raw_offset)
     body_preview = external_email_body_preview(message)
     headers = {
         "message_id": str(message.get("message-id", "")),
