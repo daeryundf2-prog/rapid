@@ -345,6 +345,35 @@ class DamageTests(PstCase):
         state = rows[-1].details
         self.assertEqual((state["orphan_item_count"], state["damage_counts"]), (1, {"folder-unreadable": 1}))
 
+    def test_attachment_nodes_survive_a_missing_or_incomplete_attachment_table(self) -> None:
+        class DamagedBuilder(PstBuilder):
+            def _subnodes(self, nodes: dict[int, tuple[int, int]]) -> int:
+                if 0x671 in nodes:
+                    if self.layout is UNICODE:
+                        nodes[0x671] = (self._table([(0x3705, INT32)], {max(nodes): {0x3705: 1}}, {}), 0)
+                    else:
+                        del nodes[0x671]
+                return super()._subnodes(nodes)
+
+        for layout in (ANSI, UNICODE, OST_4K):
+            with self.subTest(version=layout.version):
+                builder = DamagedBuilder(layout)
+                missing = layout is not UNICODE
+                files = [attached("견적.pdf", b"first"), attached("계약.pdf", b"second")]
+                builder.message(builder.folder(INBOX), mail("첨부 목록", attachments=files))
+                rows = self.rows(builder.build())
+                message, = self.of(rows, "email-message")
+                attachments = self.of(rows, "email-attachment")
+                expected = ["견적.pdf", "계약.pdf"] if missing else ["계약.pdf", "견적.pdf"]
+                self.assertEqual([entry["filename"] for entry in attachments], expected)
+                self.assertEqual([entry["filename"] for entry in message["attachments"]], expected)
+                self.assertEqual(rows[-1].details["damage_counts"], {"table-unreadable": 1})
+                self.assertIn("첨부 목록", message["read_problems"][0])
+                for entry in attachments:
+                    first = entry["filename"] == "견적.pdf"
+                    self.assertEqual(entry["sha256"], hashlib.sha256(b"first" if first else b"second").hexdigest())
+                    self.assertEqual(entry.get("attachment_source"), "message-subnode" if missing or first else None)
+
     def test_a_damaged_index_page_loses_its_nodes_only(self) -> None:
         for layout in (UNICODE, OST_4K):
             builder, _inbox, _nids = self.mailbox(layout)
