@@ -25,6 +25,7 @@ from .field_map import (
     TIMELINE_FILE_AGGREGATE_TYPES,
 )
 from .file_events import ListedMftRecords
+from .inputs import TimelineError
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
 from .times import DATE_ONLY_NOTE, _instant_key, normalize_event_time
@@ -223,7 +224,9 @@ def _event_rows(
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
     # the case DB's ``/artifacts/<row_index>`` locator.
     row_count = payload_record_count(payload)
+    read = 0
     for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
+        read = row_index + 1
         if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
             f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
         ):
@@ -251,6 +254,8 @@ def _event_rows(
                 stats.aggregate_types_skipped[artifact_type] += 1
         else:
             yield row
+    if read < row_count:
+        raise TimelineError(f"{input_path}: read {read} of {row_count} recorded artifact rows")
     for rows in waiting.values():
         yield from rows
 
