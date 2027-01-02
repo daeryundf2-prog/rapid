@@ -72,6 +72,16 @@ class BitmapCoverageTests(unittest.TestCase):
                         self.assertTrue(source.runs.truncated)
                         self.assertEqual(source.runs.free_clusters, 1 if usable else 0)
 
+                    def padded_bitmap(command, output):
+                        output.write_bytes(bytes(128))
+                        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+                    with open_unallocated_image(
+                        image, work_dir=Path(folder), tool_resolver=lambda _: "icat", stream_runner=padded_bitmap,
+                    ) as source:
+                        self.assertTrue(source.runs.truncated)
+                        self.assertEqual(source.runs.free_clusters, 1 if usable else 0)
+
 
 @unittest.skipIf(e01_native.ntfs_engine_choice()[0] is None, "no NTFS engine in this environment")
 class NativeDeletedFileTests(unittest.TestCase):

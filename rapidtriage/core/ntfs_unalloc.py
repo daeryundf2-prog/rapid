@@ -339,14 +339,20 @@ class UnallocatedImage:
         )
 
 
-def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, object], total_clusters: int) -> tuple[bytes, bool]:
+def _bitmap_attribute(
+    reader: Any, partition_offset: int, vbr: dict[str, object]
+) -> tuple[bytes | None, list[tuple[int | None, int]], int]:
     cluster_size = int(vbr["cluster_size"])  # type: ignore[call-overload]
     record_size = vbr.get("mft_record_size")
     record_size = record_size if isinstance(record_size, int) and record_size in (1024, 2048, 4096) else 1024
     mft_offset = partition_offset + int(vbr["mft_lcn"]) * cluster_size  # type: ignore[call-overload]
     reader.seek(mft_offset + BITMAP_INODE * record_size)
-    record = reader.read(record_size)
-    content, runlist, data_size = bitmap_data_attribute(record)
+    return bitmap_data_attribute(reader.read(record_size))
+
+
+def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, object], total_clusters: int) -> tuple[bytes, bool]:
+    cluster_size = int(vbr["cluster_size"])  # type: ignore[call-overload]
+    content, runlist, data_size = _bitmap_attribute(reader, partition_offset, vbr)
     if content is not None:
         return content, False
     wanted = min(data_size, (total_clusters + 7) // 8)
@@ -449,14 +455,24 @@ def open_unallocated_image(
             gaps = False
             method = "native-mft-record-6"
             # WHY: icat looks for the files of a split image itself, and past a gap it reads evidence from the wrong place.
+            partition_offset = int(partition["byte_offset"])  # type: ignore[call-overload]
             if tool_resolver("icat") is not None and not parts_problem:
-                sector_size = ewf_sector_size(handle)
-                offset = sector_offset_arguments(int(partition["byte_offset"]) // sector_size, sector_size)  # type: ignore[call-overload]
-                bitmap = _read_bitmap_icat(Path(image), offset, work_dir, stream_runner)
-                method = "sleuthkit-icat"
+                # WHY: icat fills sparse and uninitialized ranges with zeros, indistinguishable from free clusters.
+                try:
+                    _, runs_on_disk, valid = _bitmap_attribute(reader, partition_offset, vbr)
+                except (NtfsUnallocError, OSError):
+                    # Sleuth Kit can follow a fragmented MFT when the direct record lookup fails.
+                    padded = False
+                else:
+                    padded = valid * 8 < total_clusters or any(lcn is None for lcn, _count in runs_on_disk)
+                if not padded:
+                    sector_size = ewf_sector_size(handle)
+                    offset = sector_offset_arguments(partition_offset // sector_size, sector_size)
+                    bitmap = _read_bitmap_icat(Path(image), offset, work_dir, stream_runner)
+                    if bitmap is not None:
+                        method = "sleuthkit-icat"
             if bitmap is None:
-                bitmap, gaps = _read_bitmap_native(reader, int(partition["byte_offset"]), vbr, total_clusters)  # type: ignore[call-overload]
-                method = "native-mft-record-6"
+                bitmap, gaps = _read_bitmap_native(reader, partition_offset, vbr, total_clusters)
             runs = bitmap_unallocated_runs(bitmap, total_clusters, max_runs=max_runs, check_cancel=check_cancel)
             runs.truncated = runs.truncated or gaps or len(bitmap) * 8 < total_clusters
             del bitmap
