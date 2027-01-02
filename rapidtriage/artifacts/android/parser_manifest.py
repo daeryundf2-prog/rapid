@@ -59,7 +59,7 @@ def build_android_parser_manifest(details: dict[str, object]) -> dict[str, objec
             "candidate_store_family": app_data_profile.get("candidate_store_family", ""),
             "sqlite_opened_readonly": bool(sqlite_inventory.get("opened_readonly")),
             "sqlite_table_count": int(sqlite_inventory.get("table_count") or 0),
-            "sqlite_total_row_count": int(sqlite_inventory.get("total_row_count") or 0),
+            "sqlite_total_row_count": sqlite_inventory.get("total_row_count", 0),
             "values_redacted": bool(sqlite_inventory.get("values_redacted", True)),
             "source_layout": (
                 app_data_profile.get("source_layout_profile", {}).get("layout")
