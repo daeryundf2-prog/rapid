@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
 from .._shared import optional_text
+from .columns import call_side
 from .constants import (
     ACCOUNT_KEYS,
     APP_KEYS,
@@ -64,12 +65,16 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-message"
     words = _hint_words(path)
     keys = set(row)
-    # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
+    # WHY: format: a JSON log names every field of its schema on every line; an empty party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
-    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
+    filled = present = keys
+    if path.suffix.lower() != ".csv":
+        present = {key for key, value in row.items() if value is not None}
+        filled = {key for key in present if not isinstance(row[key], str) or row[key].strip()}
+    message_fields = present if filled.intersection(MESSAGE_KEYS) else filled
     if keys.intersection(MESSAGE_KEYS) and (
-        filled.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
-        or filled.intersection(CHAT_KEYS)
+        message_fields.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
+        or message_fields.intersection(CHAT_KEYS)
         or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
         or detect_chat_service(row, path)
     ):
@@ -92,17 +97,21 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     ):
         return "mobile-browser"
     if keys.intersection(LOCATION_KEYS) and (
-        keys.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
+        filled.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
         or _hint_has(words, ("location", "gps", "geofence", "map"))
     ):
         return "mobile-location"
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
-    if keys.intersection(CALL_KEYS):
+    call_hint = _hint_has(words, ("call",)) and bool(keys.intersection({"phone", "phonenumber", "number", "date", "timestamp"}))
+    if filled.intersection(CALL_KEYS) or (
+        call_hint and _hint_has(_hint_words(Path(path.name)), ("call",))
+        and (keys.intersection(CALL_KEYS) or call_side(optional_text(row.get("type"))))
+    ):
         return "mobile-call"
-    if keys.intersection(CONTACT_IDENTIFIERS):
+    if filled.intersection(CONTACT_IDENTIFIERS):
         return "mobile-contact"
-    if _hint_has(words, ("call",)) and any(key in keys for key in ("phone", "phonenumber", "number", "date", "timestamp")):
+    if call_hint:
         return "mobile-call"
     if keys.intersection(ACCOUNT_KEYS) and _hint_has(words, ("account", "profile", "user", "owner", "identity")):
         return "mobile-account"
@@ -120,7 +129,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))
     ):
         return "mobile-contact"
-    return ""
+    return "mobile-call" if keys.intersection(CALL_KEYS) else ""
 
 
 def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False) -> float | None:

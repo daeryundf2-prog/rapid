@@ -81,6 +81,25 @@ class MobileRowAttributionTests(unittest.TestCase):
         # WHY: format: a short CSV line lacks its last cells; it stays the message row that the header makes it.
         self.assertEqual(detect_artifact_type(normalize_keys({"body": "hi", "sender": None}), Path("export.csv")), "mobile-message")
 
+    def test_empty_json_fields_do_not_change_calls_or_contacts(self) -> None:
+        for blank in ("", "  ", None):
+            for field in ("url", "latitude", "longitude", "sender"):
+                call = {"number": "555", "calltype": "incoming", "duration": 0, "body": None, field: blank}
+                kind, details = normalized(call, "calls.json")
+                self.assertEqual((kind, details["duration_seconds"]), ("mobile-call", "0"))
+            contact = {"name": "A", "phone": "555", "duration": blank, "latitude": blank, "longitude": blank}
+            self.assertEqual(normalized(contact, "contacts.json")[0], "mobile-contact")
+        self.assertEqual(normalized({"latitude": 0, "longitude": 0}, "export.json")[0], "mobile-location")
+        self.assertEqual(normalized({"sender": "", "body": "hi"}, "export.json")[0], "mobile-message")
+        self.assertEqual(normalized({"number": "555", "duration": None}, "export.json")[0], "mobile-call")
+        contact = {"displayname": "A", "phonenumber": "555", "email": "a@example.test"}
+        self.assertEqual(normalized(contact, "contacts_calls.json")[0], "mobile-contact")
+        call = {"name": "A", "phone": "555", "type": "missed"}
+        for fields in (call, {**call, "duration": None}):
+            kind, details = normalized(fields, "contacts/calls.json")
+            self.assertEqual((kind, details["call_type"]), ("mobile-call", "missed"))
+        self.assertEqual(normalized({"name": "A", "number": "555", "duration": None}, "contacts.json")[0], "mobile-contact")
+
     def test_the_words_of_a_message_do_not_name_its_service(self) -> None:
         """Android Telephony.TextBasedSmsColumns: ``address`` and ``body`` are free text; services send their login codes
         by text message under their own name (3GPP TS 23.040, 9.1.2.5: alphanumeric sender)."""
