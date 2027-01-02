@@ -142,6 +142,20 @@ class SecondStartTests(unittest.TestCase):
             with other_folder, accepted:
                 pass
 
+    def test_a_sharing_violation_cannot_let_a_second_server_open_the_run_list(self) -> None:
+        lock = self.state.with_name(instance.RUN_LIST_LOCK_NAME)
+        busy = PermissionError(13, "공유 위반", str(lock))
+        busy.winerror = 32
+        with (
+            mock.patch.dict(os.environ, {"RAPIDTRIAGE_STATE_PATH": str(self.state)}),
+            instance._claimed_run_list("http://127.0.0.1:8765"),
+            mock.patch.object(instance, "try_lock_file", side_effect=busy),
+            mock.patch.object(instance, "RUN_LIST_WAIT_SECONDS", 0.0),
+            self.assertRaises(PermissionError),
+            instance._claimed_run_list("http://127.0.0.1:8766"),
+        ):
+            self.fail("Opening the run list would mark live jobs as interrupted")
+
     def test_a_double_click_starts_one_server(self) -> None:
         both = [self.start(), self.start()]
         self.wait_until_opened(*both)

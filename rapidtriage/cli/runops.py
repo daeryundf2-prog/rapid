@@ -69,6 +69,7 @@ from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts, run_outc
 from ..core.run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
 from ..core.worker import RustWorkerClient, WorkerError
 from .helpers import (
+    checked_audit_path,
     eventlog_collector_options,
     optional_path,
     print_json,
@@ -914,8 +915,8 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
                 )
         except ArtifactCollectionError as exc:
             parser.error(str(exc))
+        audit_output = checked_audit_path(parser, output, root)
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="artifacts",

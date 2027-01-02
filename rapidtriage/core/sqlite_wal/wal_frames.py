@@ -7,7 +7,11 @@ import struct
 from collections.abc import Iterator
 from pathlib import Path
 
-from .btree import sqlite_page_profile
+from .btree import (
+    read_sqlite_varint,
+    sqlite_leaf_table_cell_preview,
+    sqlite_page_profile,
+)
 from .constants import (
     SQLITE_DATABASE_HEADER_SIZE,
     SQLITE_WAL_FRAME_HEADER_SIZE,
@@ -34,7 +38,8 @@ def wal_checksum(data: bytes, word_order: str, seed: tuple[int, int] = (0, 0)) -
 
 
 def parse_sqlite_wal_file(
-    wal_path: Path, *, max_frames: int, header_profile: dict[str, object] | None = None
+    wal_path: Path, *, max_frames: int, header_profile: dict[str, object] | None = None,
+    schema_profile: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Frames of a WAL file; ``header_profile`` is the header of its database, replaced by a page 1 found in the WAL.
 
@@ -45,6 +50,11 @@ def parse_sqlite_wal_file(
     ``None`` when the preview stops before the end of the WAL, where a later commit frame may still come.
     """
     database_header = header_profile or {}
+    schema_cookie = database_header.get("schema_cookie")
+    schema_changed = False
+    roots = sqlite_schema_rootpage_map(schema_profile or {})
+    changes: dict[int, set[int]] = {}
+    transaction_start = 0
     size = wal_path.stat().st_size
     with wal_path.open("rb") as handle:
         header = handle.read(SQLITE_WAL_HEADER_SIZE)
@@ -77,11 +87,19 @@ def parse_sqlite_wal_file(
             page_one_header = sqlite_header_fields(page[:SQLITE_DATABASE_HEADER_SIZE]) if page_number == 1 else {}
             if page_one_header.get("status") == "parsed":
                 database_header = page_one_header
+            if page_number == 1 and schema_cookie is not None and page_one_header.get("schema_cookie") != schema_cookie:
+                schema_changed = True
+            if roots and schema_changed and page_number == 1:
+                # WHY: A schema change on page one can invalidate earlier frames in the same transaction.
+                changes[transaction_start] = _unchanged_roots(page, page_one_header, roots) if checksum_valid else set()
+            if commit_db_size:
+                transaction_start = frame_index
             frames.append(
                 {
                     "frame_index": frame_index,
                     "page_number": page_number,
                     "commit_db_size_pages": commit_db_size,
+                    **({"schema_changed": True} if schema_changed else {}),
                     "is_commit_frame": commit_db_size > 0,
                     "salt_matches_header": salt_matches,
                     "checksum_valid": checksum_valid,
@@ -106,6 +124,8 @@ def parse_sqlite_wal_file(
             frame["committed"] = None
         else:
             frame["committed"] = bool(frame["checksum_valid"]) and frame["frame_index"] <= last_commit
+    if roots:
+        _annotate_wal_records(frames, roots, changes)
     return {
         **file_row(wal_path),
         "status": "unknown-magic" if endian == "unknown" else "parsed" if valid_page_size else "invalid-page-size",
@@ -170,21 +190,74 @@ def sqlite_wal_deleted_record_candidate_count(wal_info: dict[str, object]) -> in
     )
 
 
-def annotate_wal_records_with_schema(wal_info: dict[str, object], schema_profile: dict[str, object]) -> dict[str, object]:
-    rootpage_map = sqlite_schema_rootpage_map(schema_profile)
-    if not rootpage_map:
-        return wal_info
-    frames = wal_info.get("frames")
-    if not isinstance(frames, list):
-        return wal_info
-    for frame in frames:
+def _unchanged_roots(page: bytes, header: dict, tables: dict[int, dict[str, object]]) -> set[int]:
+    """Check complete schema rows on page one independently of the display limits."""
+    start = SQLITE_DATABASE_HEADER_SIZE
+    if header.get("page_size") != len(page) or page[start] != 0x0D:
+        return set()
+    usable = len(page) - header["reserved_space_bytes"]
+    count = int.from_bytes(page[start + 3 : start + 5], "big")
+    end = start + 8 + 2 * count
+    if end > usable:
+        return set()
+    encoding = sqlite_header_text_encoding(header)
+    confirmed = set()
+    offsets = sorted(offset for (offset,) in struct.iter_unpack(">H", page[start + 8 : end]))
+    for index, offset in enumerate(offsets):
+        limit = offsets[index + 1] if index + 1 < count else usable
+        if offset < end or offset >= limit:
+            return set()
+        try:
+            if read_sqlite_varint(page, offset, limit).value > limit - offset:
+                continue
+        except ValueError:
+            continue
+        cell = sqlite_leaf_table_cell_preview(
+            page=page, usable_size=usable, cell_index=index, cell_offset=offset, text_encoding=encoding
+        )
+        if cell["status"] != "parsed" or cell["anomalies"]:
+            continue
+        payload_end = cell["payload_offset"] + cell["payload_length"]
+        record = cell["record_profile"]
+        if payload_end > limit or record["consumed_payload_bytes"] != cell["payload_length"]:
+            continue
+        values = record["values_preview"]
+        if len(values) != 5 or values[0].get("text_preview") != "table" or values[4].get("type") != "text":
+            continue
+        root = values[3].get("value")
+        table = tables.get(root)
+        if not table or values[1].get("type") != "text" or values[3].get("type") != "integer":
+            continue
+        if values[1]["sha256"] != hashlib.sha256(str(table["name"]).encode(encoding)).hexdigest():
+            continue
+        # WHY: The schema digest uses UTF-8 even when SQLite stores the SQL in UTF-16.
+        sql = page[payload_end - values[4]["size_bytes"] : payload_end]
+        try:
+            digest = hashlib.sha256(sql.decode(encoding).encode("utf-8")).hexdigest()
+        except UnicodeDecodeError:
+            continue
+        if digest == table["sql_sha256"]:
+            confirmed.add(root)
+    return confirmed
+
+
+def _annotate_wal_records(frames: list[dict], rootpage_map: dict[int, dict[str, object]], changes: dict[int, set[int]]) -> None:
+    confirmed = None
+    for index, frame in enumerate(frames):
         if not isinstance(frame, dict):
             continue
-        table = rootpage_map.get(int(frame.get("page_number") or 0))
-        if not table:
-            continue
+        confirmed = changes.get(index, confirmed)
         page_profile = frame.get("page_profile")
         if not isinstance(page_profile, dict):
+            continue
+        page_number = int(frame.get("page_number") or 0)
+        if confirmed is not None:
+            frame["schema_changed"] = True
+            if page_number not in confirmed or not frame.get("committed"):
+                page_profile["schema_mapping"] = {"status": "database-schema-changed"}
+                continue
+        table = rootpage_map.get(page_number)
+        if not table:
             continue
         cell_profile = page_profile.get("cell_profile")
         if not isinstance(cell_profile, dict):
@@ -208,4 +281,3 @@ def annotate_wal_records_with_schema(wal_info: dict[str, object], schema_profile
                 for candidate in candidates:
                     if isinstance(candidate, dict):
                         candidate["schema_mapping"] = sqlite_cell_schema_mapping(candidate, table)
-    return wal_info

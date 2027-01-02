@@ -82,20 +82,28 @@ def browser_row_record(
 class DownloadsUnreadableError(sqlite3.DatabaseError):
     """The downloads of a history database could not be read; its visits could."""
 
+    def __init__(self, cause: sqlite3.DatabaseError) -> None:
+        super().__init__(str(cause))
+        if (code := getattr(cause, "sqlite_errorcode", None)) is not None:
+            self.sqlite_errorcode = code
+
+
+class DownloadChainsUnreadableError(DownloadsUnreadableError):
+    """The redirect chains are unreadable independently of the downloads table."""
+
 
 def readable_downloads(read: Callable[[], list[dict[str, object]]], errors: list[Exception]) -> list[dict[str, object]]:
     try:
         return read()
     except sqlite3.DatabaseError as exc:
         # WHY: evidence: a damaged page of the download tables leaves the visit tables of the same file readable.
-        unreadable = DownloadsUnreadableError(str(exc))
-        if (code := getattr(exc, "sqlite_errorcode", None)) is not None:
-            unreadable.sqlite_errorcode = code
-        errors.append(unreadable)
+        errors.append(DownloadsUnreadableError(exc))
         return []
 
 
 def sqlite_failure_reason(error: Exception) -> str:
+    if isinstance(error, DownloadChainsUnreadableError):
+        return "다운로드 주소 경로(downloads_url_chains)를 읽지 못함"
     if isinstance(error, DownloadsUnreadableError):
         return "방문 기록은 읽었으나 다운로드 기록은 읽지 못함"
     if isinstance(error, JSON_READ_ERRORS):

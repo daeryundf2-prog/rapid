@@ -66,6 +66,37 @@ class FailedWriteTests(RunListTests):
             self.assertIsNone(self.finish(store, job.run_id))
         self.assertEqual(self.saved_ids(), [job.run_id])
 
+    def test_a_failed_resume_does_not_leave_a_retry_in_the_old_runs_history(self) -> None:
+        self.state.write_text(json.dumps({"runs": [{
+            "run_id": "old", "status": "interrupted", "request": self.request().to_dict()
+        }]}), encoding="utf-8")
+        store = self.store()
+        old = store.get("old")
+        before, write = self.state.read_bytes(), store_module.write_text_atomic
+
+        def full_on_retry(path: Path, text: str, **options: object) -> None:
+            if len(json.loads(text)["runs"]) > 1:
+                disk_full()
+            write(path, text, **options)
+
+        with mock.patch(WRITE, full_on_retry), mock.patch(RUN) as run, self.assertRaises(OSError):
+            store.retry("old", resume=True)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertEqual(store.list(), [old])
+        self.assertEqual([item["event_type"] for item in old.transition_log], ["job-created"])
+        self.assertIsNone(old.retried_by)
+        self.assertIsNone(old.superseded_by)
+        run.assert_not_called()
+
+    def test_a_worker_refusing_new_jobs_leaves_no_queued_run(self) -> None:
+        store = self.store()
+        store._executor.shutdown()
+        with self.assertRaises(RuntimeError):
+            store.submit(self.request())
+        self.assertIsNone(store.busy_output_dir_job(self.base / "out"))
+        self.assertEqual(store.list(), [])
+        self.assertEqual(self.store().list(), [])
+
     def test_the_api_answers_a_failed_first_write_with_the_cause(self) -> None:
         store = self.store()
         client = TestClient(create_app(store, require_auth=False))
@@ -189,6 +220,35 @@ class DamagedListTests(RunListTests):
         (kept,) = self.corrupt_files()
         self.assertEqual(kept.read_bytes(), content)
         self.assertIn("1건", store.state_notices[0])
+        self.assertEqual([job.run_id for job in self.store().list()], ["good"])
+        self.assertEqual(self.corrupt_files(), [kept])
+
+    def test_identical_legacy_records_without_timestamps_are_one_run(self) -> None:
+        record = {"run_id": "same", "status": "completed", "request": {"root": "자료", "mode": "fraud"}}
+        self.state.write_text(json.dumps({"runs": [record, record]}), encoding="utf-8")
+        store = self.store()
+        self.assertEqual([job.run_id for job in store.list()], ["same"])
+        self.assertEqual(store.state_notices, ())
+
+    def test_a_conflicting_id_never_replaces_another_run_on_restart(self) -> None:
+        good = {"run_id": "good", "status": "running", "request": {"root": "가", "mode": "fraud"}}
+        other = {"run_id": "same", "status": "completed", "request": {"root": "나", "mode": "fraud"}}
+        records = [other, good, {**other, "request": {"root": "다", "mode": "fraud"}}]
+        original = json.dumps({"version": 1, "runs": records}).encode()
+        self.state.write_bytes(original)
+        store = self.store()
+        self.assertEqual([(job.run_id, job.status) for job in store.list()], [("good", "interrupted")])
+        self.assertIn("1건", store.state_notices[0])
+        (kept,) = self.corrupt_files()
+        self.assertEqual(kept.read_bytes(), original)
+        self.assertEqual(self.saved_ids(), ["good"])
+
+    def test_an_overflow_in_one_record_does_not_prevent_reopening_the_rest(self) -> None:
+        original = b'{"runs":[{"run_id":"ok","status":"completed"},{"run_id":"broken","retry_attempt":1e400}]}'
+        self.state.write_bytes(original)
+        self.assertEqual([job.run_id for job in self.store().list()], ["ok"])
+        (kept,) = self.corrupt_files()
+        self.assertEqual(kept.read_bytes(), original)
 
     def test_a_list_that_cannot_be_read_or_moved_is_never_overwritten(self) -> None:
         self.state.write_bytes(b"{ damaged")
@@ -203,6 +263,27 @@ class DamagedListTests(RunListTests):
                 self.assertEqual(job.status, "completed")
                 self.assertEqual(self.state.read_bytes(), b"{ damaged")
                 self.assertIn("저장하지 않습니다", store.state_notices[0])
+
+    def test_a_locked_list_does_not_let_a_new_run_replace_registered_files(self) -> None:
+        out = self.base / "out"
+        out.mkdir()
+        docs = out / "docs.json"
+        docs.write_bytes(b'{"documents":["old"]}')
+        summary = {"output_dir": str(out), "outputs": {"docs": str(docs)}}
+        (out / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        first = self.store().import_completed_run(out)
+        with mock.patch.object(RunJobStore, "_read_state_bytes", side_effect=PermissionError("locked")):
+            locked = self.store()
+
+        def rewrite(request, *, on_output_claimed, **kwargs):
+            on_output_claimed(out)
+            docs.write_bytes(b'{"documents":["new"]}')
+            return summary
+
+        with mock.patch(RUN, rewrite):
+            job = locked.submit(self.request())
+            self.assertIsInstance(self.finish(locked, job.run_id), store_module.RunControlConflict)
+        self.assertEqual(self.store().read_output(first.run_id, "docs"), {"documents": ["old"]})
 
     def test_a_normal_or_missing_list_reports_nothing(self) -> None:
         self.assertEqual(self.store().state_notices, ())

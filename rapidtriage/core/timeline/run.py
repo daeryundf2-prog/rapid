@@ -7,16 +7,19 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..artifact_profiles import resolve_records_path
 from ..artifacts import SUPPORTED_ARTIFACT_KINDS, run_artifact_collection
 from ..docs import scan_document_candidates
 from ..files import run_files_scan
 from ..input_root import resolve_input_root
+from ..local_paths import output_conflicts
 from ..provider_progress import stage_cancelled
 from ..rules import RuleSet, StreamingTimelineAnnotator
 from .artifact_events import iter_artifact_events
 from .builder import TimelineBuilder, event_types
 from .field_map import BUILD_STAMP_NOTE
 from .file_events import (
+    FileDate,
     ListedMftRecords,
     extract_docs_events,
     extract_document_candidate_events,
@@ -25,7 +28,7 @@ from .file_events import (
 from .inputs import TimelineError, load_input_payload, normalize_input_paths
 from .spool import EventSpool
 from .stats import TimelineStats
-from .times import _is_zone_undetermined
+from .times import _is_zone_undetermined, has_day_precision
 from .timezones import TimeBasisCounts, build_timezone_disclosure
 
 
@@ -40,6 +43,8 @@ def run_timeline(
     input_payloads: Mapping[str, Mapping[str, object]] | None = None,
     reference_time: dt.datetime | None = None,
     spool: EventSpool | None = None,
+    output_paths: Sequence[Path] = (),
+    record_inputs: list[Path] | None = None,
 ) -> dict[str, object]:
     """Build the timeline payload.
 
@@ -56,6 +61,13 @@ def run_timeline(
     normalized_files = normalize_input_paths(files_inputs)
     normalized_docs = normalize_input_paths(docs_inputs)
     normalized_artifacts = normalize_input_paths(artifacts_inputs)
+    inputs = [*normalized_files, *normalized_docs, *normalized_artifacts]
+    if rule_set is not None and rule_set.path:
+        inputs.append(Path(rule_set.path))
+    for index, target in enumerate(output_paths):
+        protected = [*inputs, *output_paths[:index]]
+        if output_conflicts(target, protected):
+            raise TimelineError(f"timeline output overlaps an input or another output, or has other hard links: {target}")
 
     if root is None and not normalized_files and not normalized_docs and not normalized_artifacts:
         raise TimelineError("timeline requires a ROOT or at least one --files, --docs, or --artifacts input")
@@ -63,7 +75,7 @@ def run_timeline(
     stats = TimelineStats(now=reference_time, reference_basis="run-start")
     store = EventSpool() if spool is None else spool
     builder = TimelineBuilder(stats, store)
-    file_times: dict[str, str] = {}
+    file_times: dict[str, str | FileDate] = {}
     deleted_files: dict[str, str] = {}
     mft_records = ListedMftRecords()
     file_time_origin = ""
@@ -97,6 +109,11 @@ def run_timeline(
                 unread_inputs += 1
                 continue
             payload = load_input_payload(input_path, expected_command="artifacts", input_payloads=input_payloads)
+            if (output_paths or record_inputs is not None) and (records := resolve_records_path(payload, input_path)) is not None:
+                if any(output_conflicts(target, [records]) for target in output_paths):
+                    raise TimelineError(f"timeline output overlaps artifact records: {records}")
+                if record_inputs is not None:
+                    record_inputs.append(records)
             builder.extend(iter_artifact_events(payload, input_path, stats=stats, mft_records=mft_records))
     else:
         for kind in SUPPORTED_ARTIFACT_KINDS:
@@ -117,7 +134,7 @@ def run_timeline(
         basis.add(event)
         # WHY: wall clocks of undetermined zone sort after every UTC instant (event_sort_key), so the evidence
         # time range is read from the instants alone; the wall-clock span is disclosed under ``timezone``.
-        if not _is_zone_undetermined(event):
+        if not _is_zone_undetermined(event) and not has_day_precision(event):
             latest = str(event["timestamp"])
             earliest = latest if earliest is None else earliest
 

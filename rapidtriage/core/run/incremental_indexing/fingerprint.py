@@ -28,7 +28,7 @@ from ..constants import (
     INCREMENTAL_TRUSTED_DIFF_BLOCKER_68,
 )
 from ..fingerprint_listing import fingerprint_metadata
-from ..output_claim import volume_serial
+from ..output_claim import file_edges_sha256, volume_serial
 from ..performance import performance_commercial_uplift_evidence
 from .manifests import (
     build_incremental_indexing_manifest,
@@ -178,6 +178,9 @@ def build_run_input_fingerprint(
                 "sha256": content_sha256,
                 "hash_status": hash_status,
             }
+            if hash_status == "size-excluded" and size_bytes > DEFAULT_INCREMENTAL_HASH_MAX_BYTES and not identity.get("source_parts"):
+                if edges := file_edges_sha256(path, size_bytes):
+                    record["edges_sha256"] = edges
             if link_target:
                 hasher.update(b"\0link\0" + link_target.lower().encode("utf-8", errors="replace"))
                 record["link_target"] = link_target

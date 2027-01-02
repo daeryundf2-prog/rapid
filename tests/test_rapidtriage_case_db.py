@@ -3197,6 +3197,25 @@ class ReviewMarkTargetValidationTests(unittest.TestCase):
         mark = self.database.get_review_mark("CASE A", target_type="artifact", target_id=self.own_id)
         self.assertEqual((mark["case_id"], mark["status"]), ("CASE-A", "relevant"))
 
+    def test_a_different_case_number_cannot_read_or_change_a_review(self) -> None:
+        case = self.database.create_case(case_id="2026/1")
+        with self.database.connect() as connection:
+            row = self._artifact(connection, case.case_id, "ART-1")
+        target = {"target_type": "artifact", "target_id": row}
+        self.database.mark_review(case_id="2026/1", **target, note="원본", include_in_report=True)
+
+        with self.assertRaisesRegex(CaseDatabaseError, "2026/1"):
+            self.database.mark_review(case_id="2026#1", **target, note="다른 사건")
+        with self.assertRaisesRegex(CaseDatabaseError, "2026/1"):
+            self.database.mark_reviews_batch(case_id="2026#1", targets=[target], status="excluded")
+        with self.assertRaisesRegex(CaseDatabaseError, "2026/1"):
+            self.database.search_case(case_id="2026#1", keywords="title")
+        with self.assertRaisesRegex(CaseDatabaseError, "2026/1"):
+            self.database.export_reviewed_items(case_id="2026#1")
+
+        item, = self.database.export_reviewed_items(case_id=case.case_id)["items"]
+        self.assertEqual((item["review"]["note"], len(item["review_history"])), ("원본", 1))
+
     def test_status_and_verification_status_must_be_supported_values(self) -> None:
         for fields in ({"status": "totally-bogus"}, {"verification_status": "nope"}):
             with self.subTest(fields=fields), self.assertRaises(CaseDatabaseError):

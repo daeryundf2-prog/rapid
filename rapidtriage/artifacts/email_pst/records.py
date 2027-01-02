@@ -108,7 +108,7 @@ def contact_record(card: Mapping[str, object], *, base: Mapping[str, object], fo
 
 # WHY: only the built-in reader sees how an attachment is stored in the PST/OST or .msg format.
 NATIVE_ATTACHMENT_KEYS = (
-    "attach_method", "attachment_node_id", "attachment_storage", "content_id", "embedded_class", "hash_skipped_over_bytes",
+    "attach_method", "attachment_node_id", "attachment_source", "attachment_storage", "content_id", "embedded_class", "hash_skipped_over_bytes",
     "not_stored", "ole_streams", "ole_stream_count", "read_error", "reference_path",
 )  # fmt: skip
 

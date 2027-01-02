@@ -35,7 +35,12 @@ export function RunIssues({ run, name }: { run: FailedRun; name: string }) {
   if (!run.failure && !problems) return null;
   return (
     <div className="run-issues">
-      {run.failure ? (
+      {run.failure?.code === "interrupted" ? (
+        <div className="run-failure">
+          <p>{run.failure.cause}</p>
+          <p className="run-failure-action">{run.failure.action}</p>
+        </div>
+      ) : run.failure ? (
         <p className="run-issue-cause" title={`${run.failure.cause}\n${run.failure.action}`}>
           {run.failure.cause}
         </p>

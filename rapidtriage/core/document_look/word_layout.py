@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 from xml.etree import ElementTree as ET
 
+from ..docs.office_text import docx_deleted_row
 from .layout import (
     ASIDE,
     COMMENT,
@@ -170,10 +171,10 @@ class _Word:
         # WHY: format: a cell that goes on from the row above says so itself, so the one it continues is found by its column.
         open_cells: dict[int, dict[str, object]] = {}
         for line in _parts(node, "tr"):
-            state = line.find("./{*}trPr")
-            if state is not None and state.find("./{*}del") is not None:
+            if docx_deleted_row(line):
                 self._layout.notes[DELETED] = None
                 continue
+            state = line.find("./{*}trPr")
             row = table.row()
             column = _whole(_value(state, "gridBefore"), 0)
             if column:

@@ -130,8 +130,46 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(extract(build_pdf(content, {5: WIN_FONT})).text, "\u017d\u20ac")
         self.assertEqual(extract(build_pdf(content, {5: MAC_FONT})).text, "\u00e9\u00c4")
 
+    def test_partial_unicode_map_keeps_unmapped_amount_in_declared_encoding(self) -> None:
+        cmap = b"begincmap\n1 begincodespacerange <00> <FF> endcodespacerange\n1 beginbfchar <41> <C6D0> endbfchar\nendcmap"
+        content = b"BT /F1 12 Tf 20 700 Td (1000A \\216) Tj ET"
+        for font, expected in ((WIN_FONT, "1000원 Ž"), (MAC_FONT, "1000원 é")):
+            with self.subTest(font=font):
+                found = extract(build_pdf(content, {5: font[:-2] + b"/ToUnicode 6 0 R >>", 6: (b"", cmap)}))
+                self.assertEqual(found.text, expected)
+
 
 class DocumentStructureTests(unittest.TestCase):
+    def test_vector_stream_keeps_state_changes_without_tokenizing_coordinates(self) -> None:
+        from rapidtriage.core.doc_text.pdf_text import _pdf_content_tokens
+
+        drawing = b"q /Q gs % Q\n0 0 m " + b"1 2 l 3 4 l " * 1000 + b"S Q"
+        self.assertEqual(list(_pdf_content_tokens([drawing])), [b"q", b"Q"])
+
+    def test_drawing_keeps_the_name_of_a_form_drawn_in_the_next_stream(self) -> None:
+        page = b"<< /Type /Page /Contents [4 0 R 5 0 R] /Resources << /XObject << /Seal 6 0 R >> >> >>"
+        form = stream(b"BT (LEE) Tj ET", b"/Type /XObject /Subtype /Form /BBox [0 0 9 9]")
+        for before, after in ((b"q ", b"Q "), (b"", b"")):
+            with self.subTest(before=before):
+                drawing = stream(before + b"/Se#61l % /Other Q\n")
+                words = stream(b"Do " + after + b"BT (AM) Tj ET")
+                found = extract(pdf({3: page, 4: drawing, 5: words, 6: form}))
+                self.assertEqual(found.text, "LEE\nAM")
+
+    def test_saved_graphics_state_restores_font_and_size_across_streams(self) -> None:
+        page = b"<< /Type /Page /Contents [4 0 R 7 0 R 8 0 R 9 0 R 10 0 R] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>"
+        alternate = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [49 /nine] >> >>"
+        parts = (
+            b"BT /F1 12 Tf 20 700 Td (Amount) Tj ET ",
+            b"q ",
+            b"BT /F2 72 Tf 20 600 Td (1) Tj ET q BT /F1 12 Tf 20 500 Td (1) Tj ET Q BT 20 400 Td (1) Tj ET ",
+            b"Q ",
+            b"BT 20 380 Td (1000) Tj ET",
+        )
+        streams = {number: stream(part) for number, part in zip((4, 7, 8, 9, 10), parts, strict=True)}
+        found = extract(pdf({3: page, 5: WIN_FONT, 6: alternate, **streams}))
+        self.assertEqual(found.text, "Amount\n9\n1\n9\n1000")
+
     def test_pages_and_fonts_inside_an_object_stream(self) -> None:
         """7.5.7: every object but the content streams lies in one compressed object stream."""
         members = {
@@ -359,6 +397,28 @@ class IncrementalUpdateTests(unittest.TestCase):
         self.assertIn("페이지 1개의 텍스트", found.reason)
         self.assertEqual(extract(self.file(first, {2: b"<< /Type /Pages /Kids [3 0 R 99 0 R] /Count 2 >>"})).reason, "")
 
+    def test_reordered_pages_follow_the_latest_tree_before_unlisted_pages(self) -> None:
+        first = {
+            1: b"<< /Type /Catalog /Pages 2 0 R >>",
+            2: b"<< /Type /Pages /Kids [3 0 R 7 0 R 9 0 R] /Count 3 >>",
+            3: self.PAGE % 4, 4: self.show(b"END"),
+            7: self.PAGE % 8, 8: self.show(b"draft"),
+            9: self.PAGE % 10, 10: self.show(b"START"),
+        }
+        update = {
+            2: b"<< /Type /Pages /Kids 11 0 R /Count 2 >>",
+            11: b"[12 0 R 3 0 R]",
+            12: b"<< /Type /Pages /Parent 2 0 R /Kids [9 0 R] /Count 1 >>",
+        }
+        found = extract(self.file(first, update))
+        self.assertEqual(found.text, "START\nEND\ndraft")
+        self.assertIn("페이지 1개의 텍스트", found.reason)
+        update[11] = b"[12 0 R 99 0 R 3 0 R]"
+        damaged = extract(self.file(first, update))
+        self.assertEqual(damaged.text, found.text)
+        self.assertNotIn("지운 페이지", damaged.reason)
+        self.assertTrue(damaged.warnings)
+
 
 PADDING = bytes.fromhex("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a")
 
@@ -553,6 +613,16 @@ class RichTextTests(unittest.TestCase):
             path = Path(tmp) / "a.rtf"
             path.write_bytes(b"{\\rtf1" + head + body + b"}")
             return extract_text(path, "rtf")
+
+    def test_deleted_runs_cannot_change_a_live_amount(self) -> None:
+        from rapidtriage.core.docs import extract_redacted_text
+
+        body = rb" Amount {\deleted 9{\b 8}}1000\par Status \deleted APPROVED\deleted0 DENIED"
+        self.assertEqual(self.rtf(body), "Amount 1000 Status DENIED 98 APPROVED")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.rtf"
+            path.write_bytes(rb"{\rtf1" + body + b"}")
+            self.assertEqual(extract_redacted_text(path, "rtf", include_layout=True)[0], "Amount 1000 Status DENIED [추적 삭제: 98] [추적 삭제: APPROVED]")
 
     def test_bytes_in_the_ansi_code_page(self) -> None:
         """\\ansicpgN is the code page of the \\'hh bytes; the second byte of a pair may be written as a plain letter."""

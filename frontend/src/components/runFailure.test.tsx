@@ -46,6 +46,20 @@ describe("a run's failure", () => {
     expect(calls[0]?.url).toBe("/api/support-bundle?run_id=run-9");
   });
 
+  it("shows resume instructions in the interrupted row without hovering", () => {
+    const failure = {
+      code: "interrupted",
+      cause: "처리 작업이 중단되었습니다.",
+      action: "‘이어서 실행’을 누르면 남은 단계부터 처리합니다.",
+    };
+    const { rerender } = render(<RunIssues run={{ run_id: "run-1", failure }} name="합성" />);
+    expect(screen.getByText(failure.cause)).toBeTruthy();
+    expect(screen.getByText(failure.action)).toBeTruthy();
+    rerender(<RunIssues run={failed} name="합성" />);
+    expect(screen.queryByText(failure.action)).toBeNull();
+    expect(screen.queryByText(failed.failure.action)).toBeNull();
+  });
+
   it("marks a run in a list with its error and warning count, linked to the processing page", () => {
     render(<RunIssues run={{ run_id: "run-9", problem_counts: { error: 2, warning: 1400 } }} name="합성" />);
     const link = screen.getByRole("link", { name: "합성 처리 문제 오류 2 · 경고 1,400, 처리 화면에서 보기" });

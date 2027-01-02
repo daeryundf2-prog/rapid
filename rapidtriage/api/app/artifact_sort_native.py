@@ -96,6 +96,9 @@ def scan(native, records_path, key, profiles, mode, progress, record_limit):
                 raise reference.too_many_records(index + 1, max_records)
             offsets.append(offset)
             if isinstance(value, bytes):
+                # WHY: The native scanner splits on LF bytes, so one line may contain several CR-delimited records.
+                if b"\r" in value:
+                    return None
                 row = parse_record_line(value, path=records_path, line_number=line_number)
                 if row is None:
                     invalid.append(index)

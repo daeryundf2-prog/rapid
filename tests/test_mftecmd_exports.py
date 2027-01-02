@@ -231,6 +231,12 @@ class MftTimeTests(unittest.TestCase):
         )
         self.assertEqual(len(builder.events()), 6)
 
+    def test_deleted_file_keeps_the_record_change_and_access_of_its_name(self) -> None:
+        rows = self.records({"InUse": "False", "LastRecordChange0x30": stamp(4), "LastAccess0x30": stamp(8)})
+        events = extract_artifact_events({"kind": "windows-filesystem", "artifacts": rows}, Path("artifacts.json"))
+        times = {row["timestamp_kind"]: row["timestamp"] for row in events}
+        self.assertEqual((times["fn-mft-modified"], times["fn-accessed"]), (utc(4), utc(8)))
+
     def test_whole_second_rule_reads_the_row(self) -> None:
         rows = self.records({"Created0x30": stamp(3)}, {"EntryNumber": "51", "Created0x10": stamp(1, "0000000"), "LastModified0x10": stamp(5, "0000000"), "Created0x30": stamp(1)})
         hits = [

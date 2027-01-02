@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime as dt
 import itertools
+import json
+import stat
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -72,6 +74,27 @@ class _Progress:
     read_again: dict[str, object] | None = None
 
 
+def _prior_output(path: Path, root: Path) -> bool:
+    """A nested checkpoint does not identify other files added to the input since the scan."""
+    if path.suffix == ".tmp":
+        return False
+    if path.name in (CARVE_CHECKPOINT_NAME, Path(CARVE_CHECKPOINT_NAME).with_suffix(".jsonl").name):
+        return True  # WHY: _load_checkpoint verifies the checkpoint and JSONL together before writing.
+    try:
+        with path.open(encoding="utf-8") as handle:
+            if path.name == CARVE_RESUME_AUDIT:
+                event = json.loads(handle.readline())
+                return isinstance(event, dict) and event.get("root") == str(root) and "event" in event
+            report = json.load(handle)
+        if not isinstance(report, dict) or report.get("command") != "carve":
+            return False
+        if path.name == CARVE_REPORT_NAME:
+            return report.get("root") == str(root)
+        return report["provenance"]["input_root"]["root_path"] == str(root)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
 def run_bounded_carving(
     root: InputRoot | Path,
     output_dir: Path,
@@ -119,6 +142,17 @@ def run_bounded_carving(
         output_dir / "rapidtriage-carve.audit.json",
         output_dir / CARVE_RESUME_AUDIT,
     }
+    # WHY: an output name in the evidence may be an original file. A linked journal or temporary file can also change it in place.
+    nested_resume = nested_output and resume and checkpoint_path.is_file()
+    for path in generated:
+        try:
+            existing = path.lstat()
+        except FileNotFoundError:
+            continue
+        if (not stat.S_ISREG(existing.st_mode) or existing.st_nlink > 1
+                or source_root.is_file() and source_root.samefile(path)
+                or nested_output and not (nested_resume and _prior_output(path, source_root))):
+            raise CarvingError(f"carving output may overwrite input: {path}; use a new output directory")
     inventory = enumerate_sources(
         source_root,
         extensions=allowed_extensions,
@@ -130,6 +164,7 @@ def run_bounded_carving(
         fingerprints,
         source_root,
         inventory,
+        checks_containers=any(signature.group == "zip" and not signature.fallback for signature in signatures),
         max_scan_bytes=max_scan_bytes,
         extensions=allowed_extensions,
         max_candidates=max_candidates,
@@ -302,6 +337,7 @@ def _prior_progress(
     source_root: Path,
     inventory: SourceInventory,
     *,
+    checks_containers: bool,
     max_scan_bytes: int,
     extensions: set[str],
     max_candidates: int,
@@ -319,7 +355,7 @@ def _prior_progress(
         if checkpoint_path.is_file():
             state = _load_checkpoint(
                 checkpoint_path, fingerprints, source_root, inventory, max_scan_bytes=max_scan_bytes,
-                extensions=extensions, max_candidates=max_candidates, extract=extract,
+                extensions=extensions, max_candidates=max_candidates, extract=extract, checks_containers=checks_containers,
             )
             if result_revision(state) != CARVE_RESULT_REVISION:
                 return _read_from_start(state, output_dir, source_root, existing_extracts=existing_extracts)
@@ -333,7 +369,7 @@ def _prior_progress(
             for error in inventory.directory_errors.values():
                 error["allow_discovery"] = True
             return _Progress(restarted={"reason": str(exc), **exc.differences})
-        if resume:
+        if resume and not output_dir.is_relative_to(source_root):
             _audit_resume_refusal(output_dir, source_root, exc)
         raise
     return _Progress()

@@ -10,6 +10,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from ....core.submission import compute_hashes
+from ..._coverage import truncated_source_record
 from ..constants import MAX_IOS_BACKUP_FILES, MAX_SQLITE_TABLES
 from ..helpers import (
     normalize_timestamp,
@@ -32,7 +33,7 @@ from ..ios import (
     sanitize_ios_plist,
 )
 from ..normalize import normalize_ios_backup_file
-from .records import build_record
+from .records import PROVIDER_NAME, build_record
 
 
 def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
@@ -44,9 +45,8 @@ def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
 
 def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
     database_copy = DatabaseCopy()
-    emitted = 0
     manifest_rows: list[dict[str, object]] = []
-    validation = {
+    validation: dict[str, object] = {
         "manifest_db_present": True,
         "opened_readonly": False,
         "files_table_present": False,
@@ -58,7 +58,10 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
-            columns = {name.lower() for name in sqlite_columns(connection, "Files") if name.isascii()}
+            errors: list[sqlite3.Error] = []
+            columns = {name.lower() for name in sqlite_columns(connection, "Files", errors=errors) if name.isascii()}
+            if errors:
+                raise errors[0]
             validation["files_table_present"] = bool(columns)
             validation["file_mapping_columns_present"] = {"fileid", "domain", "relativepath"}.issubset(columns)
             if columns:
@@ -66,10 +69,19 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
                 if selected:
                     fields = ", ".join(f"{name} AS {name}" for name in selected)
                     query = f"SELECT {fields} FROM Files LIMIT ?"
-                    for index, row in enumerate(connection.execute(query, (MAX_IOS_BACKUP_FILES,))):
+                    for index, row in enumerate(connection.execute(query, (MAX_IOS_BACKUP_FILES + 1,))):
+                        if index == MAX_IOS_BACKUP_FILES:
+                            validation["truncated_by_row_limit"] = True
+                            yield truncated_source_record(
+                                PROVIDER_NAME,
+                                path,
+                                f"{path.name} 파일 목록은 상한인 {index:,}행까지만 읽었습니다. 이후 항목은 원본에서 확인하세요.",
+                                rows_read=index,
+                                rows_total=sqlite_row_count(connection, "Files"),
+                            )
+                            break
                         row_dict = {key: row[key] for key in selected}
                         manifest_rows.append(row_dict)
-                        emitted += 1
                         yield build_record(
                             path,
                             artifact_type="ios-backup-file",
@@ -77,10 +89,17 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
                             source_hashes=database_copy.hashes,
                             source_format="ios-manifest-db",
                             source_tool="ios-backup",
-                            details=normalize_ios_backup_file(row_dict, validation),
+                            details={**normalize_ios_backup_file(row_dict, validation), **database_copy.citation()},
                         )
     except sqlite3.Error as error:
         validation["sqlite_error"] = str(error)[:240]
+    if snapshot_provenance.get("damaged_pages"):
+        validation["damaged_pages"] = True
+    problem = validation.get("sqlite_error")
+    if not problem and not validation["file_mapping_columns_present"]:
+        problem = "Manifest.db: Files table or required mapping columns missing"
+    if not problem and validation.get("damaged_pages"):
+        problem = "Manifest.db: damaged pages"
     source_hashes = database_copy.hashes or compute_hashes(path)
     root_profile = build_ios_backup_root_profile(path, manifest_rows, validation)
     scope_profile = build_ios_backup_scope_profile(manifest_rows, validation)
@@ -116,8 +135,16 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
         details={
             "event_type": "ios-backup-source",
             "timestamp": "",
-            "row_count": emitted,
+            "row_count": len(manifest_rows),
+            **({
+                "parser_error": True,
+                "collection_status": "unreadable-partial",
+                "coverage_status": "partial",
+                "reason": problem,
+                "reason_ko": "Manifest.db 파일 목록의 일부 또는 전체를 읽지 못했습니다.",
+            } if problem else {}),
             "sqlite_snapshot_provenance": snapshot_provenance,
+            **database_copy.citation(),
             "ios_backup_scope_profile": scope_profile,
             "ios_backup_root_profile": root_profile,
             "ios_backup_deep_parser_manifest": deep_parser_manifest,

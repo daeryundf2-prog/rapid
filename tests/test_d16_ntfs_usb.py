@@ -79,6 +79,65 @@ class RecycleBinTests(unittest.TestCase):
         self.assertEqual(orphan["paired_payload_hashes"], {})
         self.assertEqual(orphan["coverage_status"], "i-file-only")
 
+    def test_different_unicode_suffixes_never_share_content(self) -> None:
+        (self.base / "$IABC123.ß").write_bytes(recycle_v2(r"C:\서류.ß"))
+        (self.base / "$RABC123.ss").write_bytes(b"12345678")
+        row = self.rows()["$IABC123.ß"]
+        self.assertEqual(row["recycle_body_status"], "missing")
+        self.assertEqual(row["paired_payload_path"], "")
+        self.assertEqual(row["paired_payload_hashes"], {})
+
+    def test_bin_compares_utf16_units_even_for_supplementary_letters(self) -> None:
+        (self.base / "$IABC123.𐐀").write_bytes(recycle_v2(r"C:\file.𐐀"))
+        (self.base / "$RABC123.𐐨").write_bytes(b"12345678")
+        (self.base / "$IABC124.TxT").write_bytes(recycle_v2(r"C:\file.TxT"))
+        (self.base / "$RABC124.txt").write_bytes(b"12345678")
+        rows = self.rows()
+        self.assertEqual(rows["$IABC123.𐐀"]["paired_payload_hashes"], {})
+        self.assertEqual(rows["$IABC124.TxT"]["recycle_body_status"], "present")
+
+    def test_damaged_path_does_not_identify_a_different_file(self) -> None:
+        for make in (recycle_v1, recycle_v2):
+            (self.base / f"$I{make.__name__}").write_bytes(make(r"C:\x.txt").replace(b"x\0", b"\0\xd8"))
+        (self.base / "$INUL").write_bytes(recycle_v2("C:\\x\0other.txt"))
+        rows = self.rows()
+        for name in ("$Irecycle_v1", "$Irecycle_v2", "$INUL"):
+            with self.subTest(name=name):
+                row = rows[name]
+                self.assertEqual((row["metadata_status"], row["original_path"]), ("partial", ""))
+                self.assertEqual(row["deleted_at_filetime"], BASE_FILETIME)
+                self.assertEqual(row["recovery"]["confidence"], "low")
+                self.assertTrue(row["metadata_issue"])
+
+    def test_unpaired_utf16_units_remain_visible_without_claiming_a_path(self) -> None:
+        for make in (recycle_v1, recycle_v2):
+            raw = make(r"C:\x.txt").replace(b"x\0", b"\0\xd8")
+            (self.base / f"$I{make.__name__}").write_bytes(raw)
+        rows = self.rows()
+        self.assertEqual(set(rows), {"$Irecycle_v1", "$Irecycle_v2"})
+        for row in rows.values():
+            self.assertEqual((row["metadata_status"], row["original_path"]), ("partial", ""))
+            self.assertEqual(row["original_path_escaped"], r"C:\\\ud800.t\ud800t")
+
+    def test_v1_padding_after_the_path_is_not_part_of_the_name(self) -> None:
+        raw = recycle_v1(r"C:\ok.txt")
+        (self.base / "$IPAD").write_bytes(raw[:-2] + b"\0\xd8")
+        row = self.rows()["$IPAD"]
+        self.assertEqual((row["metadata_status"], row["original_path"]), ("parsed", r"C:\ok.txt"))
+        self.assertEqual(row["recovery"]["confidence"], "high")
+
+    def test_out_of_range_deletion_time_keeps_the_path_and_raw_ticks(self) -> None:
+        path = r"C:\계약.txt"
+        raw = bytearray(recycle_v2(path))
+        struct.pack_into("<Q", raw, 16, 2**64 - 1)
+        (self.base / "$ITIME").write_bytes(raw)
+        row = self.rows()["$ITIME"]
+        self.assertEqual((row["metadata_status"], row["original_path"]), ("partial", path))
+        self.assertEqual((row["deleted_at"], row["deleted_at_100ns"]), ("", ""))
+        self.assertEqual(row["deleted_at_filetime"], 2**64 - 1)
+        self.assertEqual(row["recovery"]["deletion_state"], "unknown")
+        self.assertIn("deleted-at", row["metadata_issue"])
+
     def test_empty_and_truncated_metadata_withhold_recycled_state(self) -> None:
         path = "C:\\docs\\unit.txt"
         (self.base / "$IA.txt").write_bytes(recycle_v1(path))
@@ -244,6 +303,33 @@ def storage(hive: Key, control_set: int, name: str, instance: str, container_num
 
 
 class UsbJoinConflictTests(unittest.TestCase):
+    def test_instance_prefixes_cannot_distinguish_two_drives_of_one_model(self) -> None:
+        hive = Key("ROOT")
+        hive.path("Select").value("Current", 4, (1).to_bytes(4, "little"))
+        prefix = "0123456789ABCDEF"
+        enum = r"ControlSet001\Enum"
+        for i in (1, 2):
+            usb(hive, 1, "AAAA", f"{prefix}{i}", i)
+            parent = hive.path(f"{enum}\\USB\\VID_1234&PID_AAAA\\{prefix}{i}")
+            parent.value("ParentIdPrefix", REG_SZ, sz("7&abc&0"))
+        for name, serial in (("Clipped", prefix), ("Parent", "7&abc&0")):
+            hive.path(f"{enum}\\USBSTOR\\Disk&Ven_Test&Prod_{name}\\{serial}&0")
+        storage(hive, 1, "Resolved", prefix, 2)
+        storage(hive, 1, "Conflict", prefix + "1", 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_hive(root, "Windows/System32/config/SYSTEM", HiveWriter().build(hive))
+            rows = {
+                row.details["product"]: row.details
+                for row in registry.WindowsRegistryProvider().collect(root)
+                if row.artifact_type == "windows-usb-device"
+            }
+        self.assertEqual(rows["Resolved"]["usb_instance_id"], prefix + "2")
+        for name in ("Clipped", "Parent", "Conflict"):
+            self.assertEqual(rows[name]["usb_instance_id"], "")
+            self.assertEqual(rows[name]["usb_key_last_written_at"], "")
+            self.assertEqual(len(rows[name]["usb_join_ambiguous_candidates"]), 2)
+
     def test_serial_and_container_conflict_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             # Rows carry resolved paths; on Windows the temp dir may be an 8.3 short name.
@@ -297,6 +383,25 @@ class SetupApiTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temp.cleanup()
+
+    def test_utf16_headers_and_section_times_are_read_together(self) -> None:
+        for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                raw = (setupapi_section(1, body="장치") + setupapi_section(2)).encode(encoding)
+                self.log.write_bytes(raw)
+                summary, first, last = system.collect_setupapi_usb_artifacts(self.log.parent)
+                self.assertEqual(summary.details["scan_window_bytes"], len(raw))
+                self.assertEqual(first.details["first_install_at"], "2024-03-02T12:34:56.789")
+                self.assertEqual(last.details["setupapi_line_numbers"], [6])
+                self.assertEqual(last.details["serial_number"], "UNIT2")
+
+    def test_summary_sample_does_not_limit_device_rows(self) -> None:
+        self.log.write_bytes("".join(setupapi_section(i) for i in range(101)).encode("ascii"))
+        summary, *devices = system.collect_setupapi_usb_artifacts(self.log.parent)
+        profile = summary.details["usb_device_review_profile"]
+        self.assertEqual((profile["device_count"], len(profile["devices"])), (101, 100))
+        self.assertTrue(profile["devices_truncated"])
+        self.assertCountEqual([row.details["serial_number"] for row in devices], [f"UNIT{i}" for i in range(101)])
 
     def test_sections_past_the_500th_keep_their_times(self) -> None:
         for count in (499, 500, 501):

@@ -344,6 +344,7 @@ class PstItem(StoredItem):
         super().__init__(PropertyContext(ndb, node, where or f"노드 0x{node.nid:X}"), names, store_page)
         self.ndb = ndb
         self.enclosing = enclosing | {node.data_bid}
+        self._unlisted_attachments: set[int] = set()
 
     def _recipient_rows(self) -> Iterator[Values]:
         node = self.values.subnodes.get(RECIPIENT_TABLE_NID)
@@ -353,24 +354,40 @@ class PstItem(StoredItem):
 
     @cached_property
     def attachment_ids(self) -> list[int]:
+        """Keep the table's numbering and append any attachment nodes missing from it."""
+        ids: list[int] = []
+        problems: list[str] = []
+        where = f"{self.where} 첨부 목록"
         try:
             node = self.values.subnodes.get(ATTACHMENT_TABLE_NID)
-            if node is None:
-                return []
-            return list(TableContext(self.ndb, node, f"{self.where} 첨부 목록").row_ids())
+            if node is not None:
+                ids.extend(TableContext(self.ndb, node, where).row_ids())
         except PstError as exc:
-            self.problems.note(TABLE_UNREADABLE, f"{self.where} 첨부 목록: {exc}")
+            problems.append(str(exc))
+        seen = set(ids)
         try:
-            return [node.nid for node in self.values.subnodes if node.nid & 0x1F == NID_TYPE_ATTACHMENT]
-        except PstError:
-            return []
+            for child in self.values.subnodes:
+                if child.nid & 0x1F == NID_TYPE_ATTACHMENT and child.nid not in seen:
+                    self._unlisted_attachments.add(child.nid)
+                    seen.add(child.nid)
+                    ids.append(child.nid)
+        except PstError as exc:
+            problems.append(str(exc))
+        if self._unlisted_attachments:
+            problems.append(f"목록에 없는 첨부 {len(self._unlisted_attachments):,}개를 하위 노드에서 찾음")
+        if problems:
+            self.problems.note(TABLE_UNREADABLE, f"{where}: {', '.join(dict.fromkeys(problems))}")
+        return ids
 
     def _attachment(self, number: int) -> PstAttachment:
         node = self.values.subnodes.get(number)
         if node is None:
             raise PstError("첨부 노드가 없음")
         where = f"{self.where} 첨부 0x{number:X}"
-        return PstAttachment(self, number, PropertyContext(self.ndb, node, where, self.values.code_page))
+        attachment = PstAttachment(self, number, PropertyContext(self.ndb, node, where, self.values.code_page))
+        if number in self._unlisted_attachments:
+            attachment.location["attachment_source"] = "message-subnode"
+        return attachment
 
 
 _INVISIBLE = re.compile(r"<(script|style|title)\b.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)

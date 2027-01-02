@@ -19,6 +19,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any, NamedTuple
 
 from .damaged_files import lost_cause
@@ -146,6 +147,9 @@ class FatNode:
         return self.entry_offset // ENTRY_BYTES
 
 
+_FREE_BITS = tuple(tuple(bit for bit in range(8) if not used & (1 << bit)) for used in range(256))
+
+
 class ClusterMap:
     """Which clusters have been read, one bit each."""
 
@@ -154,6 +158,27 @@ class ClusterMap:
 
     def holds(self, cluster: int) -> bool:
         return bool(self._bits[cluster >> 3] >> (cluster & 7) & 1)
+
+    def unclaimed(self, other: ClusterMap, start: int, end: int) -> Iterator[int]:
+        """Clusters held by neither map, yielding uninterrupted free ranges together."""
+        free: int | None = start
+        for index in range(start >> 3, (end + 7) >> 3):
+            used = self._bits[index] | other._bits[index]
+            if used == 255 and free is None:
+                continue
+            if not used:
+                if free is None:
+                    free = index * 8
+                continue
+            first = index * 8
+            if free is not None:
+                yield from range(free, first)
+                free = None
+            for bit in _FREE_BITS[used]:
+                if start <= first + bit < end:
+                    yield first + bit
+        if free is not None:
+            yield from range(free, end)
 
     def claim(self, start: int, count: int) -> bool:
         """Mark ``count`` clusters from ``start``; False (nothing marked) when any already was."""
@@ -325,8 +350,15 @@ class FatFamilyVolume:
     def cluster_offset(self, cluster: int) -> int:
         return self._heap_offset + (cluster - 2) * self.cluster_size
 
+    @cached_property
+    def live_clusters(self) -> ClusterMap:
+        return ClusterMap(self.last_cluster)
+
     def allocated(self, cluster: int) -> bool:
-        """Whether an existing file, a system structure or the bad-cluster mark holds ``cluster``."""
+        """A damaged FAT or bitmap can mark even a cluster read from a live file as free."""
+        return self.live_clusters.holds(cluster) or self._marked_allocated(cluster)
+
+    def _marked_allocated(self, cluster: int) -> bool:
         return self.table[cluster] != 0
 
     @property
@@ -469,12 +501,12 @@ class FatFamilyVolume:
         step = max(1, COPY_BYTES // self.cluster_size)
         for base in range(2, self.last_cluster + 1, step):
             tick()
-            clusters = range(base, min(base + step, self.last_cluster + 1))
-            wanted = [cluster for cluster in clusters if not known.holds(cluster) and not self.allocated(cluster)]
+            end = min(base + step, self.last_cluster + 1)
+            wanted = [cluster for cluster in known.unclaimed(self.live_clusters, base, end) if not self._marked_allocated(cluster)]
             if not wanted:
                 continue
             offset = self.cluster_offset(base)
-            data = self._try_read(offset, len(clusters) * self.cluster_size) if whole else None
+            data = self._try_read(offset, (end - base) * self.cluster_size) if whole else None
             for cluster in wanted:
                 if isinstance(data, bytes):
                     start = (cluster - base) * self.cluster_size

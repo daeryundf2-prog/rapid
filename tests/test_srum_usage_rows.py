@@ -157,6 +157,25 @@ class SrumUsageRowTests(unittest.TestCase):
         entries = srum_id_map_of(bytes(page))
         self.assertEqual({number: (row["IdBlob"].decode("utf-16le")) for number, row in entries.items()}, {7: "cmd.exe"})
 
+    def test_conflicting_ids_do_not_assign_traffic_by_page_order(self) -> None:
+        mappings = [
+            id_map_row(0, 7, name.encode("utf-16le")) for name in ("보고.exe", "인쇄.exe")
+        ] + [id_map_row(3, 9, bytes.fromhex("0101000000000005") + struct.pack("<I", rid)) for rid in (18, 19)]
+        columns = [*USAGE_COLUMNS, ("BytesSent", 15, 8), ("BytesRecvd", 15, 8)]
+        usage = (NETWORK_USAGE, columns, [row_of("<idiiqq", 1, 45292.75, 7, 9, 100, 50)])
+        for order in (mappings, mappings[::-1]):
+            _, rows = collect([id_map(*order), usage])
+            self.assertEqual(len(rows), 5)
+            row = rows[-1]
+            self.assertEqual((row["app_id"], row["user"], row["bytes_total"]), ("", "", 150))
+            self.assertEqual((row["app_id_status"], row["user_id_status"]), ("ambiguous-id-map", "ambiguous-id-map"))
+
+    def test_deleted_mapping_alone_does_not_identify_live_usage(self) -> None:
+        page = bytearray(ese_page(0x802, [id_map_row(0, 7, "old.exe".encode("utf-16le"))]))
+        page[ESE_PAGE - 5] |= 0x2 << 5
+        identity = srum_schema_rows.srum_schema_row_identities({"AppId": 7}, srum_id_map_of(bytes(page)))
+        self.assertEqual((identity["app_identity"], identity["app_id_status"]), ("", "deleted-id-map"))
+
     def test_time_stamp_is_utc(self) -> None:
         """Microsoft Learn, "Date Data Type": 45292.75 is 2024-01-01 18:00; SRUM stores UTC (dissect sru.py, SrumECmd)."""
         self.assertEqual(self.usage(7, 9)["timestamp"], "2024-01-01T18:00:00+00:00")

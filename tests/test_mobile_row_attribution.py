@@ -81,6 +81,25 @@ class MobileRowAttributionTests(unittest.TestCase):
         # WHY: format: a short CSV line lacks its last cells; it stays the message row that the header makes it.
         self.assertEqual(detect_artifact_type(normalize_keys({"body": "hi", "sender": None}), Path("export.csv")), "mobile-message")
 
+    def test_empty_json_fields_do_not_change_calls_or_contacts(self) -> None:
+        for blank in ("", "  ", None):
+            for field in ("url", "latitude", "longitude", "sender"):
+                call = {"number": "555", "calltype": "incoming", "duration": 0, "body": None, field: blank}
+                kind, details = normalized(call, "calls.json")
+                self.assertEqual((kind, details["duration_seconds"]), ("mobile-call", "0"))
+            contact = {"name": "A", "phone": "555", "duration": blank, "latitude": blank, "longitude": blank}
+            self.assertEqual(normalized(contact, "contacts.json")[0], "mobile-contact")
+        self.assertEqual(normalized({"latitude": 0, "longitude": 0}, "export.json")[0], "mobile-location")
+        self.assertEqual(normalized({"sender": "", "body": "hi"}, "export.json")[0], "mobile-message")
+        self.assertEqual(normalized({"number": "555", "duration": None}, "export.json")[0], "mobile-call")
+        contact = {"displayname": "A", "phonenumber": "555", "email": "a@example.test"}
+        self.assertEqual(normalized(contact, "contacts_calls.json")[0], "mobile-contact")
+        call = {"name": "A", "phone": "555", "type": "missed"}
+        for fields in (call, {**call, "duration": None}):
+            kind, details = normalized(fields, "contacts/calls.json")
+            self.assertEqual((kind, details["call_type"]), ("mobile-call", "missed"))
+        self.assertEqual(normalized({"name": "A", "number": "555", "duration": None}, "contacts.json")[0], "mobile-contact")
+
     def test_the_words_of_a_message_do_not_name_its_service(self) -> None:
         """Android Telephony.TextBasedSmsColumns: ``address`` and ``body`` are free text; services send their login codes
         by text message under their own name (3GPP TS 23.040, 9.1.2.5: alphanumeric sender)."""
@@ -94,6 +113,18 @@ class MobileRowAttributionTests(unittest.TestCase):
             with self.subTest(change):
                 self.assertEqual(normalized({**sms, **change}, "sms.csv")[1]["service"], "WhatsApp")
         self.assertEqual(normalized(sms, "WhatsApp/messages.csv")[1]["service"], "WhatsApp")
+
+    def test_message_fields_take_precedence_over_row_and_thumbnail_metadata(self) -> None:
+        row = {
+            "id": 7, "row_id": 312, "message_id": "msg-27", "from": "가", "text": "사진",
+            "filename": "사진.jpg", "attachment_path": "files/사진.jpg", "thumbnail": "thumb.jpg",
+            "reaction": "웃음", "likes": 2,
+        }
+        _, details = normalized(row, "messages.json")
+        self.assertEqual(details["message_id"], "msg-27")
+        self.assertEqual(details["media_reference"], "files/사진.jpg")
+        self.assertEqual(details["reaction"], "웃음")
+        self.assertEqual(details["raw"], normalize_keys(row))
 
     def test_coordinates_stay_on_the_globe(self) -> None:
         """RFC 5870 (geo URI, WGS-84): latitude is -90..90, longitude -180..180. Google Takeout: E7 fields are degrees * 10**7."""
@@ -155,6 +186,16 @@ class MobileRowAttributionTests(unittest.TestCase):
                 self.assertEqual(summary["mobile_actor_review_profile"]["actor_count"], actors[0])
                 self.assertEqual(summary["mobile_actor_citation_manifest"]["actor_entries_truncated"], actors[2])
                 self.assertEqual((summary["media_message_link_count"], summary["media_message_links_truncated"]), links)
+
+    def test_call_citations_use_the_same_identifier_as_call_counts(self) -> None:
+        summary = build_mobile_correlation_summary([
+            {"artifact_type": "mobile-contact", "contact_name": "A", "phone_number": "555"},
+            {"artifact_type": "mobile-call", "contact_name": "A", "phone_number": "555"},
+            {"artifact_type": "mobile-call", "contact_name": "A", "phone_number": "666"},
+            {"artifact_type": "mobile-call", "contact_name": "A"},
+        ])
+        entries = summary["mobile_actor_citation_manifest"]["actor_entries"]
+        self.assertEqual([(item["call_count"], item["linked_call_count"]) for item in entries], [(1, 1)] * 3)
 
     def test_actors_and_timeline_follow_the_clock_and_not_the_spelling(self) -> None:
         """RFC 3339 section 5.1: times sort as text only when they share one offset. A name is no phone number and a JID

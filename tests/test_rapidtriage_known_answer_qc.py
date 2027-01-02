@@ -12,6 +12,35 @@ from rapidtriage.core.known_answer_qc import run_known_answer_qc
 
 
 class RapidTriageKnownAnswerQcTests(unittest.TestCase):
+    def test_incomplete_or_ambiguous_manifests_cannot_pass_comparison(self) -> None:
+        passed = {"id": "문서", "status": "pass"}
+        failed = {"id": "문서", "status": "fail"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            actual, reference = root / "actual.json", root / "reference.json"
+            for rows, expected in (([passed, None], [passed]), ([failed, passed], [passed]), ([passed], [failed, passed]), ([], [])):
+                with self.subTest(rows=rows, expected=expected):
+                    actual.write_text(json.dumps({"datasets": rows}), encoding="utf-8")
+                    reference.write_text(json.dumps({"datasets": expected}), encoding="utf-8")
+                    result = run_known_answer_qc(manifest_path=actual, trusted_manifest_path=reference, output_dir=root / "qc", overwrite=True)
+                    self.assertEqual(result["summary"]["trusted_diff_status"], "fail")
+                    self.assertEqual(result["trusted_diff"]["compared_dataset_count"], 0)
+                    self.assertTrue(result["trusted_diff"]["mismatches"])
+                    if len(rows) > 1:
+                        self.assertEqual(result["validation"]["status"], "invalid")
+                        self.assertTrue(result["validation"]["manifest_error"])
+
+    def test_only_datasets_present_on_both_sides_are_counted_as_compared(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            actual, reference = root / "actual.json", root / "reference.json"
+            actual.write_text('{"datasets":[{"id":"files"}]}', encoding="utf-8")
+            reference.write_text('{"datasets":[{"id":"files"},{"id":"docs"}]}', encoding="utf-8")
+            result = run_known_answer_qc(manifest_path=actual, trusted_manifest_path=reference, output_dir=root / "qc")
+            self.assertEqual(result["trusted_diff"]["status"], "fail")
+            self.assertEqual(result["trusted_diff"]["compared_dataset_count"], 1)
+            self.assertEqual(result["trusted_diff"]["mismatches"][0]["id"], "docs")
+
     def test_known_answer_qc_hashes_evidence_and_passes_trusted_diff(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

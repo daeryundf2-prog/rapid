@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import parse_qs, unquote_plus, urlparse
+from urllib.parse import parse_qs, urlparse
 
 from ..._shared import carried_numbers
 from .constants import (
@@ -19,6 +19,9 @@ from .constants import (
     SEARCH_PAGES,
     SOCIAL_HOST_HINTS,
 )
+
+_AI_HOSTS = frozenset(domain for domain, _ in AI_SERVICE_DOMAINS)
+_AI_SUFFIXES = tuple(f".{domain}" for domain in _AI_HOSTS)
 
 
 def infer_ai_service_from_path(path: Path) -> str:
@@ -45,7 +48,7 @@ def summarize_internet_usage(history_rows: Sequence[Mapping[str, object]]) -> li
         if not parsed.scheme.startswith("http") or not parsed.netloc:
             continue
         title = str(row.get("title") or "")
-        service = detect_ai_service(url, title)
+        service = detect_ai_service(url)
         numbers, unread = carried_numbers(row, "visit_count")
         usage_rows.append(
             {
@@ -69,7 +72,7 @@ def extract_ai_usage(history_rows: Sequence[Mapping[str, object]]) -> list[dict[
     for index, row in enumerate(history_rows):
         url = str(row.get("url") or "")
         title = str(row.get("title") or "")
-        service = detect_ai_service(url, title)
+        service = detect_ai_service(url)
         if not service:
             continue
         parsed = safe_parse_url(url)
@@ -96,20 +99,31 @@ def extract_ai_usage(history_rows: Sequence[Mapping[str, object]]) -> list[dict[
 
 def detect_ai_service(url: str, title: str = "") -> str:
     parsed = safe_parse_url(url)
+    if parsed.scheme not in ("https", "http"):
+        return ""
     host = normalize_host(parsed.netloc)
-    lowered = f"{url} {title}".lower()
-    if host_matches(host, M365_COPILOT_CHAT_HOST):
-        path = parsed.path.lower().rstrip("/")
-        if path == M365_COPILOT_CHAT_PATH or path.startswith(M365_COPILOT_CHAT_PATH + "/"):
-            return "Microsoft 365 Copilot"
+    folder = parsed.path.lower().strip("/").partition("/")[0]
+    if host_matches(host, M365_COPILOT_CHAT_HOST) and f"/{folder}" == M365_COPILOT_CHAT_PATH:
+        return "Microsoft 365 Copilot"
+    if host not in _AI_HOSTS and not host.endswith(_AI_SUFFIXES):
+        return ""
     for domain, service in AI_SERVICE_DOMAINS:
         if not host_matches(host, domain):
             continue
-        if domain == "bing.com" and not any(token in lowered for token in ("copilot", "bing chat", "chat")):
-            continue
-        if domain == "notion.so" and "ai" not in lowered:
+        if domain == "bing.com" and host not in ("chat.bing.com", "copilot.bing.com") and folder not in ("chat", "copilot"):
+            if parsed.path.strip("/").lower() != "search" or "1" not in parse_qs(parsed.query).get("showconv", ()):
+                continue
+        if domain == "notion.so" and folder != "ai":
             continue
         return service
+    return ""
+
+
+def infer_ai_service_from_text(text: str) -> str:
+    """Storage and export labels can name a service without a visit URL."""
+    if service := detect_ai_service(text):
+        return service
+    lowered = text.lower()
     if "chatgpt" in lowered:
         return "ChatGPT"
     if "claude" in lowered:
@@ -140,12 +154,14 @@ def classify_url(parsed, title: str, ai_service: str) -> str:
 
 
 def extract_query_hint(url: str) -> str:
-    query = parse_qs(safe_parse_url(url).query, keep_blank_values=False)
+    if not isinstance(url, str) or "?" not in url:
+        return ""
+    query = _query_fields(safe_parse_url(url).query)
     for key in QUERY_HINT_KEYS:
         values = query.get(key)
         if not values:
             continue
-        value = unquote_plus(str(values[0])).strip()
+        value = values[0].strip()
         if value:
             return value[:240]
     return ""
@@ -156,12 +172,20 @@ def _query_fields(text: str) -> dict[str, list[str]]:
         return parse_qs(text, errors="strict")
     except UnicodeDecodeError:
         stated = parse_qs(text, encoding="latin-1")
-        for key in ("ie", "ei"):
-            # WHY: format: Google's "ei" is an identifier, so a value that names no encoding says nothing.
-            with contextlib.suppress(LookupError, ValueError):
-                return parse_qs(text, encoding=stated.get(key, [""])[-1] or "utf-8", errors="strict")
-        # WHY: encoding: older Korean result pages have the words in EUC-KR, which is no valid UTF-8.
-        return parse_qs(text, encoding="cp949", errors="replace")
+    # WHY: Tracking fields can use a different encoding from the search term.
+    encodings = ("utf-8", stated.get("ie", [""])[-1], stated.get("ei", [""])[-1])
+    fields: dict[str, list[str]] = {}
+    for field in text.split("&"):
+        for encoding in encodings:
+            if encoding:
+                with contextlib.suppress(LookupError, ValueError):
+                    decoded = parse_qs(field, encoding=encoding, errors="strict")
+                    break
+        else:
+            decoded = parse_qs(field, encoding="cp949", errors="replace")
+        for key, values in decoded.items():
+            fields.setdefault(key, []).extend(values)
+    return fields
 
 
 def _search_query_field(parts) -> str:

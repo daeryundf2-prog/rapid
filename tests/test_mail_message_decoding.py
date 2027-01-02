@@ -28,12 +28,17 @@ from rapidtriage.artifacts.cloud.mail import (
 )
 from rapidtriage.artifacts.email import attachment_summaries, sources
 from rapidtriage.artifacts.email.message_parts import (
+    attachment_parts,
     email_date_to_utc,
+    message_body_parts,
     message_body_summary,
+    own_message_parts,
     unknown_body_charsets,
 )
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
+from rapidtriage.artifacts.email_external import external_email_body_preview
 from rapidtriage.artifacts.email_pst import normalize_readpst_tree, pffexport_message
+from rapidtriage.artifacts.email_pst.readpst import mbox_message
 from rapidtriage.core.docs import (
     extract_document_text,
     extract_text,
@@ -72,6 +77,58 @@ NESTED = (
 
 
 class BodyTests(unittest.TestCase):
+    def test_each_message_names_its_omitted_mime_content(self) -> None:
+        for part, label in (
+            (b"message/delivery-status\n\nReporting-MTA: dns; host.invalid\n\nAction: failed", "message/delivery-status"),
+            (b'message/partial; id="id"; number=1; total=2\n\nfragment', "message/partial"),
+            (b'message/external-body; access-type=local-file\n\nContent-Type: text/plain\n\n', "message/external-body"),
+            (b"multipart/mixed\n\nunsplit", "boundary"),
+        ):
+            raw = (b"Content-Type: multipart/report; boundary=B\n\n--B\nContent-Type: text/plain\n\nkept\n"
+                   b"--B\nContent-Type: " + part + b"\n--B--\n")
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "message.eml"
+                path.write_bytes(raw)
+                row = next(iter(sources.collect_eml(path))).details
+                self.assertIn(label, " ".join(row.get("mime_warnings", [])))
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                viewer = summarize_email_message(source, 1, source_path=path)
+                self.assertIn(label, viewer["message_incomplete_note_ko"])
+                cloud = normalize_cloud_mail(mbox_message_row(raw), source_path="mail.mbox")
+                self.assertIn(label, " ".join(cloud["mime_warnings"]))
+                self.assertEqual(row["body_preview"], "kept")
+                self.assertEqual(row["body_sha256"], hashlib.sha256(b"kept").hexdigest())
+
+    def test_missing_boundary_warning_stays_with_the_attached_mail(self) -> None:
+        raw = (b"Content-Type: multipart/mixed; boundary=M\n\n \n--M\nContent-Type: message/rfc822\n\n"
+               b"Subject: inner\nContent-Type: multipart/mixed\n\nunsplit\n--M--\n \n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nested.eml"
+            path.write_bytes(raw)
+            row = next(iter(sources.collect_eml(path))).details
+            self.assertNotIn("mime_warnings", row)
+            nested = row["attachments"][0]["enclosed_message"]
+            self.assertIn("boundary", " ".join(nested.get("mime_warnings", [])))
+
+    def test_multipart_notes_are_reported_only_on_their_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mail.mbox"
+            path.write_bytes(b"From a\n" + NESTED + b"\nFrom b\nSubject: second\n\nplain\n")
+            first, second = [record.details for record in sources.collect_mbox(path) if "body_preview" in record.details]
+            warnings = " ".join(first.get("mime_warnings", []))
+            self.assertIn("preamble", warnings)
+            self.assertIn("epilogue", warnings)
+            self.assertEqual(first["body_preview"], "한글 web part")
+            self.assertNotIn("mime_warnings", second)
+
+    def test_the_sentence_of_a_mail_program_above_the_parts_is_no_omission(self) -> None:
+        for preamble, told in (("This is a multi-part message in MIME format.", False), ("This is a multi-part message in MIME format. 송금", True)):
+            raw = f"Content-Type: multipart/mixed; boundary=B\n\n{preamble}\n--B\nContent-Type: text/plain\n\nhi\n--B--\n".encode()
+            with self.subTest(preamble), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "mail.eml"
+                path.write_bytes(raw)
+                self.assertEqual("mime_warnings" in next(iter(sources.collect_eml(path))).details, told)
+
     def test_korean_charsets(self) -> None:
         """KS X 1001: 한 is C7D1, 글 is B1DB. RFC 1557 (ISO-2022-KR): ESC $ ) C, then SO, the same codes without
         their high bits (47 51 31 5B) and SI."""
@@ -134,6 +191,106 @@ class BodyTests(unittest.TestCase):
         )
         self.assertEqual(extract_email_text_body(parse(raw)).strip(), "한글")
 
+    def test_explicit_text_attachments_do_not_supply_the_senders_body_or_links(self) -> None:
+        for header in (b"Content-Type: text/plain; name=a.txt\nContent-Disposition: attachment",
+                       b"Content-Type: text/html\nContent-Disposition: attachment; filename=b.html"):
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "a.eml"
+                raw = (b"Content-Type: multipart/mixed; boundary=M\n\n--M\n" + header +
+                       b"\n\nhttps://drive.google.com/file/d/demo\n--M\nContent-Type: text/html\n\n<p>outer</p>\n--M--\n")
+                path.write_bytes(raw)
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                preview = summarize_email_message(source, 1, source_path=path)
+                self.assertEqual((preview["attachment_count"], preview["share_links"]), (1, []))
+                self.assertEqual(message_body_summary(source.message)[0], "outer")
+                self.assertEqual(extract_email_text_body(source.message).strip(), "outer")
+                records, _ = normalize_readpst_tree(path.parent, base={"source_path": "x.pst"})
+                self.assertEqual(records[0].details["body_preview"], "outer")
+
+    def test_every_text_leaf_is_body_or_attachment_across_mime_shapes(self) -> None:
+        smil = b"Content-Type: application/smil; name=0.smil\nContent-ID: <0.smil>\n\n<smil/>"
+        image = b"Content-Type: image/png\nContent-ID: <logo>\n\nimage"
+        html = b"Content-Type: text/html\nContent-ID: <body@x>\n\n<p>meeting</p>"
+        plain = b"Content-Type: text/plain\n\nhello"
+        named = b'Content-Type: text/plain\nContent-Disposition: inline; filename="body.txt"\n\nhello'
+        attached = b"Content-Type: text/plain\nContent-Disposition: attachment\n\nprivate"
+        for kind, children, expected in (
+            (b'related; type="application/smil"; start="<0.smil>"', [smil, plain, image], "hello"),
+            (b"related", [image, html], "meeting"),
+            (b"related", [smil, named, plain], "hello hello"),
+            (b"related", [b"Content-Type: text/html\n\n<p> </p>", named], "hello"),
+            (b'related; start="body@x"', [plain, html, attached], "meeting"),
+            (b"related", [plain, html, b"Content-Type: text/css\n\np{}"], "hello"),
+            (b"mixed", [named, attached], "hello"),
+            (b"mixed", [html.replace(b"text/html", b"text/html; name=mail.html"), image], "meeting"),
+        ):
+            with self.subTest(kind=kind, children=children):
+                raw = b"Content-Type: multipart/" + kind + b"; boundary=B\n\n--B\n" + b"\n--B\n".join(children) + b"\n--B--\n"
+                message = parse(raw)
+                bodies, files = set(message_body_parts(message)), set(attachment_parts(message))
+                text = {part for part in own_message_parts(message) if part.get_content_maintype() == "text"}
+                self.assertFalse(text - bodies - files)
+                if named in children:
+                    self.assertTrue(bodies & files)
+                self.assertEqual(message_body_summary(message)[0], expected)
+                self.assertEqual(" ".join(extract_email_text_body(message).split()), expected)
+                self.assertEqual(mbox_message(message, folder="", deleted="")["body_preview"], expected)
+
+    def test_an_html_copy_of_the_plain_text_is_not_a_second_body(self) -> None:
+        plain = "Please pay here <https://a.example/>\n"
+        for html, expected in (
+            ("<p>Please <b>pay</b> <a href='https://a.example/'>here</a></p>", "Please pay here <https://a.example/>"),
+            ("<p>Please pay there</p>", "Please pay here <https://a.example/> Please pay there"),
+        ):
+            with self.subTest(html=html):
+                parts = f"--B\nContent-Type: text/plain\n\n{plain}\n--B\nContent-Type: text/html\n\n{html}\n--B--\n"
+                row = mbox_message(parse(b"Content-Type: multipart/alternative; boundary=B\n\n" + parts.encode()), folder="", deleted="")
+                self.assertEqual(row["body_preview"], expected)
+                if expected == plain.strip():
+                    self.assertEqual(row["body_sha256"], hashlib.sha256(plain.encode()).hexdigest())
+
+    def test_cloud_mail_with_an_explicit_text_attachment_only_has_no_body(self) -> None:
+        raw = b"Content-Type: text/plain\nContent-Disposition: attachment; filename=a.txt\n\nattached"
+        row = mbox_message_row(raw)
+        self.assertEqual((row["attachmentCount"], row["body"]), (1, ""))
+
+    def test_named_html_renditions_keep_the_body_and_its_link(self) -> None:
+        html = (b"Content-Type: text/html; name=body.html\r\nContent-ID: <main>\r\nContent-Disposition: inline\r\n\r\n"
+                b"<p>meeting https://drive.google.com/file/d/demo</p>")
+        other = b"Content-Type: text/plain; name=file.txt\r\nContent-Disposition: attachment\r\n\r\nprivate"
+        empty = b"Content-Type: text/plain\r\n\r\n"
+        for kind, first in ((b"alternative", other), (b"related", html), (b'related; start="<main>"', other),
+                            (b"alternative", empty), (b'related; start="<main>"', empty)):
+            with self.subTest(kind=kind, first=first), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "mail.eml"
+                second = other if first == html else html
+                path.write_bytes(b"Content-Type: multipart/" + kind + b"; boundary=M\r\n\r\n--M\r\n" + first
+                                 + b"\r\n--M\r\n" + second + b"\r\n--M--\r\n")
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                preview = summarize_email_message(source, 1, source_path=path)
+                self.assertEqual((preview["attachment_count"], len(preview["share_links"])), (1 if first == empty else 2, 1))
+                rows, _ = normalize_readpst_tree(path.parent, base={"source_path": "a.pst"})
+                for body in (message_body_summary(source.message)[0], extract_email_text_body(source.message),
+                             external_email_body_preview(source.message), rows[0].details["body_preview"]):
+                    self.assertIn("meeting", body)
+                    self.assertNotIn("private", body)
+
+    def test_related_text_resource_does_not_supply_a_senders_link(self) -> None:
+        main = b"Content-Type: text/html; name=body.html\nContent-ID: <main>\n\n<p>meeting</p>"
+        resource = b"Content-Type: text/plain\nContent-ID: <extra>\n\nhttps://drive.google.com/file/d/demo"
+        for start, parts in ((b"", (main, resource)), (b'; start="<main>"', (resource, main)), (b'; start="<missing>"', (main, resource))):
+            with self.subTest(start=start), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "mail.eml"
+                raw = b"Content-Type: multipart/related; boundary=M" + start + b"\n\n--M\n" + b"\n--M\n".join(parts) + b"\n--M--\n"
+                path.write_bytes(raw)
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                preview = summarize_email_message(source, 1, source_path=path)
+                self.assertEqual(preview["share_links"], [])
+                self.assertEqual(message_body_summary(source.message)[0], "meeting")
+                self.assertEqual(extract_email_text_body(source.message).strip(), "meeting")
+                self.assertEqual(external_email_body_preview(source.message), "<p>meeting</p>")
+                self.assertIn("drive.google.com", extract_text(path, "eml"))
+
     def test_cloud_body_of_an_html_mail(self) -> None:
         """RFC 2046 5.1.4: a sender may offer HTML alone, or beside an empty plain part."""
         head = b"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=X\n\n"
@@ -182,6 +339,18 @@ class BodyTests(unittest.TestCase):
 
 
 class AttachmentTests(unittest.TestCase):
+    def test_forward_as_the_entire_message_belongs_to_one_attachment(self) -> None:
+        inner = b"Subject: inner\r\n\r\nhttps://drive.google.com/file/d/demo"
+        for kind in ("rfc822", "global"):
+            with self.subTest(kind=kind):
+                raw = f"Subject: outer\r\nContent-Type: message/{kind}\r\n\r\n".encode() + inner
+                message = parse(raw)
+                self.assertEqual(message_body_summary(message), ("", "", False))
+                attachment, = attachment_summaries(message, raw=raw)
+                self.assertEqual(attachment["sha256"], hashlib.sha256(inner).hexdigest())
+                self.assertEqual(attachment["enclosed_message"]["subject"], "inner")
+                self.assertEqual(attachment["source_byte_offset"], raw.index(inner))
+
     def test_a_named_part_is_an_attachment_whatever_its_disposition(self) -> None:
         """RFC 2183 2: Content-Disposition is optional; 2.3: the file name serves a part "detached and stored in a
         separate file", inline or not. RFC 2045 5.1 ``name`` is the older place for it."""
@@ -269,10 +438,26 @@ class DateTests(unittest.TestCase):
             ("Tue, 05 Mar 2024 10:00:00 EST", "2024-03-05T15:00:00+00:00"),
             ("Tue, 05 Mar 24 10:00:00 +0000 (UTC)", "2024-03-05T10:00:00+00:00"),
             ("Tue, 35 Mar 2024 10:00:00 +0000", ""),
+            ("2024-05-01 01:30 +09:00", "2024-04-30T16:30:00+00:00"),
+            ("2024-05-01T01:30:00Z", "2024-05-01T01:30:00+00:00"),
+            ("2024-05-01 1:30 PM +0900", "2024-05-01T04:30:00+00:00"),
+            ("1 May 2024 01:30 +09:00(KST)", "2024-04-30T16:30:00+00:00"),
+            ("Wed, 1 May 2024 01:30 +09:00", "2024-04-30T16:30:00+00:00"),
+            ("1 May 2024 01:30 -03:30 (local)", "2024-05-01T05:00:00+00:00"),
             ("not a date", ""),
         ):
             with self.subTest(value=value):
                 self.assertEqual(email_date_to_utc(value), expected)
+
+    def test_invalid_offset_minutes_do_not_roll_into_the_next_hour(self) -> None:
+        for date in ("1 May 2024 01:30 +0960", "1 May 2024 01:30 -03:70", "2024-05-01 01:30 +0960"):
+            with self.subTest(date=date):
+                raw = f"Date: {date}\n\nbody".encode()
+                row = mbox_message_row(raw)
+                self.assertEqual(row["date"], date)
+                self.assertEqual(email_date_to_utc(row["date"]), "")
+                cloud = normalize_cloud_mail(row, source_path="a.mbox")
+                self.assertEqual((cloud["timestamp"], cloud["timestamp_status"]), (date, "unparsed"))
 
     def test_minus_zero_offset_is_utc_and_an_unknown_zone_is_not(self) -> None:
         """RFC 5322 3.3: "-0000" also indicates Universal Time. A zone that is missing or not known (4.3) leaves

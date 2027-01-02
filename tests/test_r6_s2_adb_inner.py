@@ -7,6 +7,7 @@ memory with a zlib bomb), Q-S2-12 (planted secret bytes never reach the outputs)
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -181,6 +182,16 @@ class InnerHandoffTests(_Sandbox):
 
     def test_plain_backup(self) -> None:
         self.check(compressed=False)
+
+    def test_repeated_companion_keeps_its_own_hash_without_overwriting_the_copy(self) -> None:
+        name = "apps/com.example/db/app.db-wal"
+        parts = [b"first snapshot" * 80, b"second snapshot" * 90]
+        self.write_ab("phone.ab", ab(tar_bytes([(name, part) for part in parts]), compressed=True))
+        header, first, second = self.collect()
+        self.assertEqual([row.details["sha256"] for row in (first, second)], [hashlib.sha256(part).hexdigest() for part in parts])
+        self.assertEqual(Path(first.details["inner_path"]).read_bytes(), parts[0])
+        self.assertEqual(second.details["inner_extract_skipped"], "name-collision")
+        self.assertEqual(header.details["inner_extract_skipped_count"], 1)
 
     def test_without_inner_dir_nothing_is_written(self) -> None:
         self.write_ab("phone.ab", ab(tar_bytes(self.members()), compressed=True))

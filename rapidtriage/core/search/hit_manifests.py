@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ..evidence_text import json_sha256
+from ..search_index.textutil import normalize_hash
 from .matching import SEARCH_FEATURE_GAP_ID
 
 SEARCH_TRUSTED_DIFF_BLOCKER_61 = "trusted-advanced-search-query-hit-diff-missing"
@@ -29,10 +30,22 @@ def enrich_unified_search_matches(
 
 def _source_sha256(match: Mapping[str, object]) -> str:
     metadata = match.get("metadata") if isinstance(match.get("metadata"), Mapping) else {}
-    source = metadata.get("source_hashes") if isinstance(metadata.get("source_hashes"), Mapping) else {}
-    hashes = metadata.get("hashes") if match.get("source") == "files" else None
-    digest = hashes.get("sha256") if isinstance(hashes, Mapping) else None
-    return str(source.get("sha256") or metadata.get("sha256") or metadata.get("hash_sha256") or digest or "")
+    candidates = [metadata.get("sha256"), metadata.get("hash_sha256")]
+    if match.get("source") == "files" and isinstance(hashes := metadata.get("hashes"), Mapping):
+        candidates.append(hashes.get("sha256"))
+    for row in (metadata, metadata.get("details")):
+        if not isinstance(row, Mapping):
+            continue
+        if (row is not metadata or row.get("source_path")) and (not match.get("path") or row.get("source_path") != match["path"]):
+            continue
+        if isinstance(source := row.get("source_hashes"), Mapping):
+            candidates.append(source.get("sha256"))
+        candidates.append(row.get("source_sha256"))
+    digests = {
+        digest[1]: value.strip() for value in candidates
+        if isinstance(value, str) and (digest := normalize_hash(value)) and digest[0] == "sha256"
+    }
+    return next(iter(digests.values())) if len(digests) == 1 else ""
 
 
 def build_advanced_search_hit_manifest(

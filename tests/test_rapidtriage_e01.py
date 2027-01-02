@@ -50,6 +50,7 @@ from rapidtriage.core.virtual_disk import (
     build_virtual_disk_report_grade_validation_plan,
     extract_virtual_disk_to_directory,
 )
+from tests.ewf_writer import write_e01
 from tests.test_rapidtriage_run import build_run_fixture
 
 
@@ -1135,7 +1136,7 @@ Units are in 512-byte sectors
             root = Path(tmp_dir)
             e01_path = root / "case.E01"
             output = root / "evidence-preflight.json"
-            e01_path.write_bytes(b"EVF-preflight")
+            write_e01(e01_path, bytes(512))
             tool_rows = [
                 {"tool": "ewfmount", "available": True, "path": "/usr/bin/ewfmount", "version": "ewfmount 1.0"},
                 {"tool": "mmls", "available": True, "path": "/usr/bin/mmls", "version": "mmls 1.0"},
@@ -1392,7 +1393,6 @@ Units are in 512-byte sectors
     def test_failure_names_the_filesystem_the_builtin_reader_could_not_read(self) -> None:
         """An ext4 partition was asked for: the message says so instead of blaming an ewfmount without FUSE."""
         from rapidtriage.core.e01_native import native_e01_available
-        from tests.ewf_writer import write_e01
 
         if not native_e01_available():
             self.skipTest("pyewf or an NTFS engine is not usable in this environment")

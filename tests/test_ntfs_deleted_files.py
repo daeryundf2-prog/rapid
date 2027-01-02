@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +15,8 @@ from pathlib import Path
 from rapidtriage.artifacts.windows.filesystem import collect_recycle_bin_artifacts
 from rapidtriage.core import e01_native
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
+from rapidtriage.core.e01_native.ntfs_deleted import DeletedFiles
+from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
 from rapidtriage.core.extraction_failures import (
     parse_fls_listing_bytes,
     run_extraction_gap_recovery,
@@ -20,6 +24,7 @@ from rapidtriage.core.extraction_failures import (
 from rapidtriage.core.extraction_failures.deleted_listing import deleted_log_path
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.filetime import unix_ns_to_iso
+from rapidtriage.core.ntfs_unalloc import open_unallocated_image
 from rapidtriage.core.timeline.file_events import iter_file_events
 from tests import ntfs_volume_gen as gen
 
@@ -34,6 +39,72 @@ def no_tools(_name: str) -> None:
 
 def iso(ticks: int) -> str:
     return unix_ns_to_iso((ticks - FILETIME_EPOCH_TICKS) * 100) or ""
+
+
+class BitmapCoverageTests(unittest.TestCase):
+    def test_mft_bitmap_must_cover_the_table_with_stored_bits(self) -> None:
+        builder = gen.VolumeBuilder()
+        builder.add_file(builder.root, "보고서.txt", b"abc")
+        whole = builder.build_volume()
+        record = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER
+        attr = whole.index(b"\xb0\0\0\0", record, record + gen.RECORD)
+        runs = attr + struct.unpack_from("<H", whole, attr + 0x20)[0]
+        for damage in ("none", "uninitialized", "sparse", "short", "missing first run"):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as folder:
+                raw = bytearray(whole)
+                if damage == "uninitialized":
+                    struct.pack_into("<Q", raw, attr + 0x38, 1)
+                elif damage == "sparse":
+                    raw[runs : runs + 4] = gen.encode_runs([(None, 1)]).ljust(4, b"\0")
+                elif damage == "short":
+                    struct.pack_into("<QQ", raw, attr + 0x30, 1, 1)
+                elif damage == "missing first run":
+                    struct.pack_into("<Q", raw, attr + 0x10, 1)
+                volume = NtfsMetadataStreams(io.BytesIO(raw))
+                table = io.BytesIO(volume.read_mft(0, volume.mft_size))
+                files = DeletedFiles(volume, table, Path(folder), lambda *_: None)
+                list(files.rows())
+                self.assertEqual(files.records_not_in_place(), (0, damage == "none"))
+
+    def test_only_stored_bitmap_bits_can_identify_free_or_reused_clusters(self) -> None:
+        builder = gen.VolumeBuilder()
+        first = builder.add_file(builder.root, "이전.txt", b"A" * CLUSTER, deleted=True)
+        builder.add_file(builder.root, "현재.txt", b"B" * (8 * CLUSTER))
+        last = builder.add_file(builder.root, "삭제.hwp", b"C" * (3 * CLUSTER), deleted=True)
+        builder.entries[last].reused_clusters = 2
+        whole = builder.build_volume()
+        record = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER + 6 * gen.RECORD
+        data = record + whole[record : record + gen.RECORD].index(b"\x80\0\0\0")
+        runs = data + struct.unpack_from("<H", whole, data + 0x20)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "disk.raw"
+            for damage in ("uninitialized", "sparse"):
+                with self.subTest(damage):
+                    raw = bytearray(whole)
+                    if damage == "uninitialized":
+                        struct.pack_into("<Q", raw, data + 0x38, 5)
+                    else:
+                        raw[runs : runs + 4] = gen.encode_runs([(None, 4)]).ljust(4, b"\0")
+                    image.write_bytes(raw)
+                    volume = NtfsMetadataStreams(io.BytesIO(raw))
+                    table = io.BytesIO(volume.read_mft(0, volume.mft_size))
+                    rows = DeletedFiles(volume, table, Path(folder), lambda *_: None).rows()
+                    states = {row["record"]: row["content"] for row in rows}
+                    usable = damage == "uninitialized"
+                    self.assertEqual(states, {first: "free" if usable else "unknown", last: "unknown"})
+                    with open_unallocated_image(image, work_dir=Path(folder), tool_resolver=no_tools) as source:
+                        self.assertTrue(source.runs.truncated)
+                        self.assertEqual(source.runs.free_clusters, 1 if usable else 0)
+
+                    def padded_bitmap(command, output):
+                        output.write_bytes(bytes(128))
+                        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+                    with open_unallocated_image(
+                        image, work_dir=Path(folder), tool_resolver=lambda _: "icat", stream_runner=padded_bitmap,
+                    ) as source:
+                        self.assertTrue(source.runs.truncated)
+                        self.assertEqual(source.runs.free_clusters, 1 if usable else 0)
 
 
 @unittest.skipIf(e01_native.ntfs_engine_choice()[0] is None, "no NTFS engine in this environment")
@@ -102,6 +173,37 @@ class NativeDeletedFileTests(unittest.TestCase):
             {name: row["is_deleted"] for name, row in rows.items()},
             {"Users/carol/Documents/같은 이름.txt": False, f"_deleted_mft/{self.twin}-같은 이름.txt": True},
         )
+
+    def test_the_indexed_copy_keeps_its_record_when_saved_versions_share_a_name_and_time(self) -> None:
+        builder = gen.VolumeBuilder()
+        folder = builder.makedirs("문서")
+        name = "보고서.txt"
+        first = builder.add_file(folder, name, b"aaa", deleted=True)
+        second = builder.add_file(folder, name, b"bbb", deleted=True)
+        created, _, changed, accessed = builder.entries[second].times
+        builder.entries[second].times = (created, builder.entries[first].times[1], changed, accessed)
+        builder.stale_index.append((first, gen.Link(folder, name)))
+        replaced = builder.add_file(folder, "교체.txt", b"old", deleted=True)
+        current = builder.add_file(folder, "교체.txt", b"new")
+        builder.stale_index.append((replaced, gen.Link(folder, "교체.txt")))
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "disk.raw"
+            image.write_bytes(builder.build_volume())
+            root = extract_raw_image_to_directory(image, Path(tmp) / "stage", tool_resolver=no_tools).extract_dir
+            payload = run_files_scan(root, inventory_all_files=True)
+            rows = [*payload["candidates"], *payload["inventory"]]
+            found = {
+                Path(row["path"]).read_bytes(): (row["is_deleted"], row["recovery"].get("mft_ref"), row["fs_created_at"])
+                for row in rows if row["relative_path"].startswith("문서/")
+            }
+            self.assertEqual(
+                found,
+                {
+                    b"aaa": (True, first, iso(builder.entries[first].times[0])),
+                    b"old": (True, replaced, iso(builder.entries[replaced].times[0])),
+                    b"new": (False, current, iso(builder.entries[current].times[0])),
+                },
+            )
 
     def test_the_original_path_names_each_folder_that_is_still_known(self) -> None:
         docs = "Users/carol/Documents"

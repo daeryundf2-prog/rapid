@@ -76,8 +76,10 @@ class _PdfFont:
                     note = "PDF 글리프 이름을 해석하지 못해 문자 코드로 읽은 글꼴이 있음: 본문이 화면과 다를 수 있음"
                     if note not in doc.warnings:
                         doc.warnings.append(note)
-                for code in range(256):
-                    self.cmap.setdefault(code, bytes([code]).decode(self.codec, errors="replace"))
+            base = _pdf_dict_value(encoding, b"BaseEncoding") or encoding.strip()
+            if differences or (self.cmap and base in (b"/WinAnsiEncoding", b"/MacRomanEncoding")):
+                for code, text in enumerate(bytes(range(256)).decode(self.codec, errors="replace")):
+                    self.cmap.setdefault(code, text)
 
     def _cid_layers(self) -> list[Mapping[int, str]]:
         """CID -> text sources of a CIDFont, in PDF 32000-1 §9.10.2 order.

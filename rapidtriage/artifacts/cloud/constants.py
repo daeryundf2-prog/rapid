@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PROVIDER_NAME = "cloud-export-artifacts"
-PARSER_VERSION = "cloud-export-v7"
+PARSER_VERSION = "cloud-export-v10"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 CLOUD_JSON_SUFFIXES = {".json"}
 CLOUD_CSV_SUFFIXES = {".csv"}

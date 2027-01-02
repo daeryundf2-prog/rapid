@@ -15,7 +15,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..audit import try_lock_file
+from ..audit import lock_unsupported, try_lock_file
+from ..collection_index import FINGERPRINT_HASH_LIMIT, open_content
 from ..json_stream import open_json, read_member
 from ..run_summary_file import RUN_SUMMARY_NAME
 from ..stream_digest import update_digests
@@ -36,7 +37,7 @@ _HASHING_SECONDS_MAX = 10.0
 
 
 class OutputFolderBusy(RuntimeError):
-    """Another run is writing into the output folder."""
+    """Exclusive use of the output folder could not be established."""
 
 
 def holds_run_results(output_dir: Path) -> bool:
@@ -75,10 +76,10 @@ def holds_results_of(source: Path, output_dir: Path) -> bool:
     if not holds_run_results(output_dir):
         return False
     recorded = recorded_evidence_path(output_dir)
-    return recorded is None or _same_path(recorded, str(source))
+    return recorded is None or same_path(recorded, str(source))
 
 
-def _same_path(left: str, right: str) -> bool:
+def same_path(left: str | Path, right: str | Path) -> bool:
     if os.path.normcase(left) == os.path.normcase(right):
         return True
     try:
@@ -98,80 +99,111 @@ def volume_serial(folder: Path) -> str | None:
         return None
 
 
+def file_edges_sha256(path: Path, size: int) -> str | None:
+    """A mismatch at either end rules out the file, a match cannot authorize stage reuse."""
+    length = min(4096, size)
+    try:
+        with open_content(path) as stream:
+            start = stream.read(length)
+            stream.seek(size - length)
+            end = stream.read(length)
+    except OSError:
+        return None
+    return hashlib.sha256(start + end).hexdigest() if len(start) == len(end) == length else None
+
+
 def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> bool:
     """Whether other evidence now lies at the path the results in ``output_dir`` were made from (another stick at ``E:\\``).
 
     Compared with what the earlier run recorded: the volume serial number differs and so does a recorded file. Without a
     serial number, a mounted volume that holds none of the recorded files is another one; a folder with new files is the
-    same evidence, changed. ``notes`` receives a sentence when files with another time could not all be compared."""
+    same evidence, changed. ``notes`` receives a sentence when the files could not all be compared."""
     record = output_dir / _FINGERPRINT_NAME
     if not record.is_file() or not source.is_dir():
         return False
-    try:
-        with open_json(record) as root:
-            members = {key: node.materialize() for key, node in root.members() if key in ("files", "volume_serial", "root")}
-    except (OSError, ValueError) as exc:
-        LOGGER.warning("file listing %s of an output folder could not be read: %s", record, exc)
+    with open_json(record) as root:
+        members = {key: node.materialize() for key, node in root.members() if key in ("files", "volume_serial", "root", "summary")}
+    if not same_path(str(members.get("root") or ""), str(source)):
+        raise ValueError("이전 파일 목록의 원본 폴더가 일치하지 않습니다.")
+    rows, summary = members.get("files"), members.get("summary", {})
+    if not isinstance(rows, list) or not isinstance(summary, dict) or summary.get("scanned_file_count", len(rows)) != len(rows):
+        raise ValueError("이전 파일 목록의 개수를 확인할 수 없습니다.")
+    files = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("relative_path"), str) or not row["relative_path"]:
+            raise ValueError("이전 파일 목록의 경로를 확인할 수 없습니다.")
+        if not row["relative_path"].lower().startswith(_SYSTEM_FOLDERS):
+            files.append(row)
+    serial, recorded_serial = volume_serial(source), members.get("volume_serial") or None
+    if serial and serial == recorded_serial:
         return False
-    if not _same_path(str(members.get("root") or ""), str(source)):
-        return False
-    files = [row for row in members.get("files") or [] if not str(row["relative_path"]).lower().startswith(_SYSTEM_FOLDERS)]
-    if not files:
-        return False
-    serial, recorded_serial = volume_serial(source), members.get("volume_serial")
-    known = serial is not None and recorded_serial is not None
-    if serial == recorded_serial if known else not os.path.ismount(source):
+    compare_content = serial is not None or recorded_serial is not None
+    missing_serial = None in (serial, recorded_serial)
+    if not compare_content and (not files or not os.path.ismount(source)):
         return False
     other_times: list[tuple[int, Path, str]] = []
-    without_hash = 0
+    same_times: list[tuple[int, Path, str]] = []
+    legacy_matches = 0
     for row in files:
         path = source / str(row.get("relative_path_exact") or row["relative_path"])
         try:
             found = os.stat(path)
         except (OSError, ValueError):
             found = None
-        if not known and found is not None:
-            return False
-        if known and (found is None or found.st_size != row["size_bytes"]):
+        if not compare_content:
+            if found is not None:
+                return False
+            continue
+        if found is None or found.st_size != row.get("size_bytes"):
             return True
-        if known and found.st_mtime_ns != int(row["mtime_ns"]):
-            if row.get("sha256"):
-                other_times.append((found.st_size, path, str(row["sha256"])))
-            elif abs(found.st_mtime_ns - int(row["mtime_ns"])) > _COARSEST_FILE_TIME_NS:
+        if not isinstance(row.get("mtime_ns"), int):
+            raise ValueError("이전 파일 목록의 수정 시각을 확인할 수 없습니다.")
+        difference = abs(found.st_mtime_ns - row["mtime_ns"])
+        if row.get("sha256"):
+            group = other_times if difference else same_times
+            group.append((found.st_size, path, str(row["sha256"])))
+        elif missing_serial and found.st_size > FINGERPRINT_HASH_LIMIT and row.get("hash_status") in (None, "size-excluded"):
+            # WHY: Earlier fingerprints recorded only size and timestamp above the hash limit.
+            if difference or ("edges_sha256" in row and file_edges_sha256(path, found.st_size) != row["edges_sha256"]):
                 return True
-            else:
-                without_hash += 1
-    if not known:
+            legacy_matches += 1
+        elif difference > _COARSEST_FILE_TIME_NS:
+            return True
+    if not compare_content:
         return True
-    not_compared = _files_not_compared(other_times)
+    not_compared = _files_not_compared(other_times, same_times)
     if not_compared is None:
         return True
-    if not_compared or without_hash:
-        notes.append(
-            f"볼륨 번호가 이전 처리 때와 다르고, 수정 시각이 달라진 파일 {len(other_times) + without_hash:,}개 중 "
-            f"{not_compared + without_hash:,}개는 내용을 비교하지 못했습니다. 같은 증거인지 확인하세요."
+    without_hash = len(files) - len(other_times) - len(same_times) - legacy_matches
+    if not_compared or without_hash or not files or summary.get("truncated") or summary.get("unopened_folder_count"):
+        reason = (
+            f"기록한 파일 {len(files):,}개 중 {not_compared + without_hash:,}개는 내용을 비교하지 못했습니다."
+            if not_compared or without_hash else "앞서 기록한 파일 목록이 비었거나 일부만 있습니다."
         )
+        volume = "볼륨 번호를 확인할 수 없습니다." if missing_serial else "볼륨 번호가 이전 처리 때와 다릅니다."
+        notes.append(f"{volume} {reason} 결과가 섞이지 않게 새 출력 폴더를 지정하세요.")
         LOGGER.warning("evidence %s: %s", source, notes[-1])
     return False
 
 
-def _files_not_compared(files: list[tuple[int, Path, str]]) -> int | None:
-    """``None`` when a file no longer has its recorded hash, else how many files were not read.
-
-    A copy of the same evidence can carry other file times, so the content decides: the largest file that fits the
-    limits, then the others from the smallest."""
-    ordered = sorted(files)
-    fitting = [number for number, (size, _path, _digest) in enumerate(ordered) if size <= _HASHED_BYTES_MAX]
-    if fitting:
-        ordered.insert(0, ordered.pop(fitting[-1]))
+def _files_not_compared(*groups: list[tuple[int, Path, str]]) -> int | None:
+    """Return None on a mismatch. Check changed timestamps first, sharing one limit across groups."""
     left, started = _HASHED_BYTES_MAX, time.monotonic()
-    for number, (size, path, digest) in enumerate(ordered):
-        if size > left or time.monotonic() - started > _HASHING_SECONDS_MAX:
-            return len(ordered) - number
-        left -= size
-        if _sha256(path) != digest:
-            return None
-    return 0
+    skipped = 0
+    for files in groups:
+        ordered = sorted(files)
+        for index in reversed(range(len(ordered))):
+            if ordered[index][0] <= left:
+                ordered.insert(0, ordered.pop(index))
+                break
+        for number, (size, path, digest) in enumerate(ordered):
+            if size > left or time.monotonic() - started > _HASHING_SECONDS_MAX:
+                skipped += len(ordered) - number
+                break
+            left -= size
+            if _sha256(path) != digest:
+                return None
+    return skipped
 
 
 def _sha256(path: Path) -> str | None:
@@ -184,15 +216,23 @@ def _sha256(path: Path) -> str | None:
     return digest.hexdigest()
 
 
-def other_evidence_problem(source: Path, output_dir: Path, notes: list[str]) -> str | None:
+def other_evidence_problem(source: Path, output_dir: Path, notes: list[str], *, fingerprint_root: Path | None = None) -> str | None:
     """Why ``source`` may not be processed into ``output_dir``: the folder holds another evidence source.
 
     ``notes`` receives what the comparison left open when it found no other evidence."""
     recorded = recorded_evidence_path(output_dir)
     if recorded is None:
-        return None
-    if _same_path(recorded, str(source)):
-        if not _exchanged_evidence(source, output_dir, notes):
+        if not (output_dir / _FINGERPRINT_NAME).is_file():
+            summary = output_dir / RUN_SUMMARY_NAME
+            if not summary.is_file():
+                return None
+            with open_json(summary) as root:
+                if next(root.members(), None) is None:
+                    return None
+        return "이전 처리 결과의 원본 경로를 확인할 수 없습니다. 새 출력 폴더를 지정하세요."
+    if same_path(recorded, str(source)):
+        # WHY: A derived root names its parent evidence but records file paths relative to the child.
+        if not _exchanged_evidence(fingerprint_root or source, output_dir, notes):
             return None
         return (
             f"출력 폴더의 처리 결과는 같은 경로({source})에 있던 다른 증거의 것입니다: {output_dir}. "
@@ -219,6 +259,9 @@ def _lock(path: Path) -> int | None:
                 return descriptor
         except FileNotFoundError:
             pass
+        except BaseException:
+            os.close(descriptor)
+            raise
         os.close(descriptor)
 
 
@@ -229,9 +272,15 @@ def claimed_output_dir(output_dir: Path) -> Iterator[None]:
     try:
         descriptor = _lock(path)
     except OSError as exc:
-        LOGGER.warning("output folder %s could not be locked, another run in it is not detected: %s", output_dir, exc)
-        yield
-        return
+        if lock_unsupported(exc):
+            raise OutputFolderBusy(
+                f"출력 폴더의 파일 잠금 미지원으로 처리를 시작하지 않았습니다: {output_dir}. "
+                "파일 잠금을 지원하는 로컬 드라이브의 폴더를 지정하세요."
+            ) from exc
+        raise OutputFolderBusy(
+            f"출력 폴더를 잠글 수 없어 처리를 시작하지 않았습니다: {output_dir} ({exc.strerror or exc}). "
+            "쓰기 권한을 확인한 뒤 다시 시도하거나 다른 출력 폴더를 지정하세요."
+        ) from exc
     if descriptor is None:
         raise OutputFolderBusy(
             f"다른 처리 작업이 이 출력 폴더에 쓰고 있습니다: {output_dir}. 끝난 뒤 다시 시작하거나 다른 출력 폴더를 지정하세요."

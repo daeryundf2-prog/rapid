@@ -61,6 +61,26 @@ class SourceIdentityTests(unittest.TestCase):
             {r"C:\Docs\ file.docx", r"\\srv\share\ file.docx"},
         )
 
+    def test_prefetch_executable_with_leading_space(self):
+        paths = [r"C:\도구\TEST.EXE", r"D:\한글\ TEST.EXE"]
+        row = self.prefetch(" TEST.EXE", paths)
+        self.assertEqual(row["executable_reference_path"], paths[1])
+        self.assertEqual(row["header_executable_name"], " TEST.EXE")
+
+    def test_prefetch_header_full_at_29_utf16_units(self):
+        name = "가" * 27 + "💻.EXE"
+        path = "D:\\한글\\" + name
+        row = self.prefetch(name, [path])
+        self.assertTrue(row["header_executable_name_may_be_truncated"])
+        self.assertEqual(row["executable_reference_path"], path)
+
+    def test_prefetch_header_ends_in_first_half_of_a_surrogate_pair(self):
+        name = "가" * 28 + "💻.EXE"
+        path = "D:\\한글\\" + name
+        row = self.prefetch(name, [path])
+        self.assertEqual(row["header_executable_name"], "가" * 28 + "\ufffd")
+        self.assertEqual(row["executable_reference_path"], path)
+
     def test_prefetch_lone_surrogate(self):
         paths = ["C:\\Lab\\a_.dll", r"C:\Lab\b.dll"]
         folder = self.root / "Windows/Prefetch"

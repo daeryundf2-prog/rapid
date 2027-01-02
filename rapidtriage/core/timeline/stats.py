@@ -51,6 +51,7 @@ class TimelineStats:
         self.row_truncation_flags: dict[str, Counter[str]] = {}
         self.row_truncation_counts: dict[str, Counter[str]] = {}
         self.row_truncation_rows: Counter[str] = Counter()
+        self.missing_artifact_rows: Counter[str] = Counter()
         self.partly_read: dict[str, dict[str, dict[str, object]]] = {}
         """kind -> source -> how many of its records were read, and how many it has when that is known."""
         self.row_preview_flags: dict[str, Counter[str]] = {}
@@ -96,6 +97,7 @@ class TimelineStats:
             "build_stamp_note": BUILD_STAMP_NOTE,
             "offset_timezone_relabelled_utc": self.timezone_relabelled,
             "input_row_truncation": self.row_truncation_disclosure(),
+            "missing_artifact_row_count": sum(self.missing_artifact_rows.values()),
             "valid_range": {
                 "min": MIN_PLAUSIBLE.isoformat(),
                 "max": self.max_plausible().isoformat(),
@@ -183,9 +185,11 @@ class TimelineStats:
             | set(self.row_preview_flags)
             | set(self.row_preview_counts)
             | set(self.scan_coverage)
+            | set(self.missing_artifact_rows)
         )
         return {
             kind: {
+                **({"missing_rows": self.missing_artifact_rows[kind]} if kind in self.missing_artifact_rows else {}),
                 **({"scan_coverage": dict(self.scan_coverage[kind])} if kind in self.scan_coverage else {}),
                 **({"partly_read": self.partly_read[kind]} if kind in self.partly_read else {}),
                 "rows_with_truncation": self.row_truncation_rows.get(kind, 0),

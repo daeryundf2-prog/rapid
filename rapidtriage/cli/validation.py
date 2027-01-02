@@ -76,6 +76,8 @@ def handle_cross_tool_validate(args: argparse.Namespace, parser: argparse.Argume
             name, path = value.split("=", 1)
             if not name.strip() or not path.strip():
                 parser.error("--reference-output must use NAME=PATH")
+            if name.strip() in references:
+                parser.error(f"duplicate --reference-output name: {name.strip()}")
             references[name.strip()] = resolved_path(path)
         tool_versions = parse_named_cli_values(args.tool_version or [], option_name="--tool-version", parser=parser)
         tool_commands = parse_named_cli_values(args.tool_command or [], option_name="--tool-command", parser=parser)
@@ -163,6 +165,8 @@ def handle_run_attach_validation_diff(args: argparse.Namespace, parser: argparse
                 parser=parser,
             ).items()
         }
+        if len(diff_outputs) != len(args.diff_output or []):
+            parser.error("--diff-output names must be unique")
         try:
             payload = attach_validation_diff_outputs(
                 resolved_path(args.run_output),

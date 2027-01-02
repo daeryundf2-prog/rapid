@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from rapidtriage.core.case_db.schema import apply_schema
 from rapidtriage.core.case_package import (
     PackageError,
     plan_export,
@@ -92,6 +93,92 @@ def _plan(tmp_path: Path, files: dict[str, bytes] | None = None) -> send.ExportP
 
 def _write(plan: send.ExportPlan, target: Path) -> dict[str, object]:
     return write_package(plan, target, actor="", created_at="", progress=lambda *_a: None, cancelled=threading.Event())
+
+
+@pytest.mark.parametrize("extracted", [True, False])
+def test_progress_counts_the_snapshot_with_committed_wal_pages(tmp_path: Path, extracted: bool) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "rapidtriage-run-summary.json").write_bytes(b"{}")
+    db = run / "rapidtriage-case.db"
+    target = _usb(tmp_path) / "a.rapidcase"
+    seen = []
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        apply_schema(connection)
+        connection.commit()
+        plan = plan_export({"case": {"case_number": "1"}, "evidence": []}, [RunToSend("r", run, "E-1")], [], extracted=extracted)
+        write_package(plan, target, actor="", created_at="", progress=lambda _, done, total: seen.append((done, total)), cancelled=threading.Event())
+        with zipfile.ZipFile(target) as archive:
+            assert archive.getinfo("runs/1/rapidtriage-case.db").file_size > db.stat().st_size
+    assert all(done <= total for done, total in seen)
+    assert seen[-1][0] == seen[-1][1]
+
+
+def test_export_preserves_files_on_both_sides_of_the_read_limit(tmp_path: Path) -> None:
+    files = {f"a-{n}.bin": b"x" * n for n in (0, 1, send.CHUNK - 1, send.CHUNK, send.CHUNK + 1)}
+    target = _usb(tmp_path) / "a.rapidcase"
+    _write(_plan(tmp_path, files), target)
+    with zipfile.ZipFile(target) as archive:
+        for name, data in files.items():
+            assert archive.read(f"runs/1/{name}") == data
+
+
+def test_a_small_file_growing_after_its_first_read_is_refused(tmp_path: Path) -> None:
+    plan = _plan(tmp_path, {"a.bin": b"a"})
+    usb = _usb(tmp_path)
+
+    def grow(_phase: str, done: int, _total: int) -> None:
+        if done == 1:
+            (tmp_path / "run" / "a.bin").write_bytes(b"ab")
+
+    with pytest.raises(PackageError, match="a.bin"):
+        write_package(plan, usb / "a.rapidcase", actor="", created_at="", progress=grow, cancelled=threading.Event())
+    assert list(usb.iterdir()) == []
+
+
+@pytest.mark.parametrize("extracted", [True, False])
+def test_a_same_size_change_after_planning_cannot_keep_the_old_file_time(tmp_path: Path, extracted: bool) -> None:
+    source = tmp_path / "run" / "preview.json"
+    plan = _plan(tmp_path, {"preview.json": b'{"bounded_preview_hex":"aa"}'})
+    plan.extracted = extracted
+    source.write_bytes(b'{"bounded_preview_hex":"bb"}')
+    os.utime(source, (1_700_000_000,) * 2)
+    usb = _usb(tmp_path)
+    with pytest.raises(PackageError, match="preview.json"):
+        _write(plan, usb / "changed.rapidcase")
+    assert list(usb.iterdir()) == []
+
+
+def test_an_export_cannot_publish_after_its_run_loses_the_folder(sent: Sent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    here, case_id, run_id, _path = sent
+    usb = _usb(tmp_path)
+    job = here.store.get(run_id)  # type: ignore[attr-defined]
+    original = send._Package.finish
+
+    def takeover(package, manifest):
+        monkeypatch.setattr(job, "superseded_by", "replacement")
+        original(package, manifest)
+
+    monkeypatch.setattr(send._Package, "finish", takeover)
+    assert here.post(f"/api/cases/{case_id}/file", json={"path": str(usb / "changed.rapidcase")}).status_code == 202
+    assert run_id in _ended(here, "failed")["error"]  # type: ignore[index]
+    assert list(usb.iterdir()) == []
+
+
+def test_a_same_size_rewrite_during_export_does_not_mix_versions(tmp_path: Path) -> None:
+    source, usb = tmp_path / "run" / "a.bin", _usb(tmp_path)
+    plan = _plan(tmp_path, {"a.bin": b"A" * (2 * send.CHUNK)})
+
+    def rewrite(_phase: str, done: int, _total: int) -> None:
+        if done == send.CHUNK:
+            source.write_bytes(b"B" * (2 * send.CHUNK))
+            os.utime(source, (1_700_000_000,) * 2)
+
+    with pytest.raises(PackageError, match="a.bin"):
+        write_package(plan, usb / "a.rapidcase", actor="", created_at="", progress=rewrite, cancelled=threading.Event())
+    assert source.read_bytes() == b"B" * (2 * send.CHUNK)
+    assert list(usb.iterdir()) == []
 
 
 def test_entries_that_share_their_bytes_are_refused(sent: Sent, pc: Pc, tmp_path: Path) -> None:  # noqa: F811
@@ -233,6 +320,21 @@ def test_a_file_that_was_named_just_before_a_stop_gets_its_entry_in_the_audit(pc
     with closing(sqlite3.connect(again.home / "cases.db")) as connection:  # type: ignore[attr-defined]
         [row] = connection.execute("SELECT params_json FROM audit_event WHERE action = 'case.exported'").fetchall()
     assert json.loads(row[0])["sha256"] == digest
+
+
+def test_a_different_file_of_the_same_size_is_not_recorded_as_exported(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
+    here = pc("sender")
+    case = here.post("/api/cases", json={"case_number": "1"}).json()["case"]["case_id"]
+    target = _usb(tmp_path) / "a.rapidcase"
+    target.write_bytes(b"other")
+    digest = hashlib.sha256(b"first").hexdigest()
+    leaving = {"case_id": case, "actor": "", "params": {"path": str(target), "size_bytes": 5, "sha256": digest}}
+    moves = here.app.state.case_moves  # type: ignore[attr-defined]
+    moves._note_folder("export", target.parent / ".rapidcase-0123456789ab", leaving)
+    again = pc("sender")
+    assert digest not in _ended(again, "failed")["error"]  # type: ignore[index]
+    assert not moves._workspace.intake.export_recorded(case, digest)
+    assert target.read_bytes() == b"other"
 
 
 @pytest.mark.parametrize("with_a_run", [False, True])

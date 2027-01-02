@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -62,7 +63,18 @@ from ..e01.stage_folder import (
 )
 from ..e01.workflow_records import sector_offset_arguments, table_sector_size
 from ..e01_lazy import plan_path_for
-from ..e01_native import ExtractProgress, RawMediaHandle, partition_gap_facts
+from ..e01_native import (
+    ExtractProgress,
+    RawMediaHandle,
+    partition_at,
+    partition_gap_facts,
+)
+from ..e01_native.partitions import (
+    ENCRYPTED_GUESSES,
+    RECOGNIZED_KEY,
+    encryption_note,
+    identify_reported_partitions,
+)
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..extraction_failures import StreamRunner
 from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
@@ -407,7 +419,7 @@ def extract_raw_image_to_directory(
             raise image_error(DiskImageExtractionError(encrypted), ENCRYPTED_VOLUME)
         if parts_problem:
             error = DiskImageExtractionError(f"{parts_problem} 읽을 수 있는 앞부분에는 내장 판독기로 읽을 수 있는 파티션이 없습니다.")
-            raise incomplete_image_error(error, image_parts.problem)
+            raise incomplete_image_error(error, parts_problem)
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
@@ -472,6 +484,15 @@ def extract_raw_image_to_directory(
         extract_dir=extract_dir,
     )
 
+    def check_partitions(table: list[dict[str, object]], notes: list[str]) -> None:
+        if not table:
+            return
+        try:
+            with closing(RawMediaHandle(*readable)) as handle:
+                identify_reported_partitions(handle, table)
+        except OSError as exc:
+            notes.append(f"파티션의 파일 시스템을 다시 확인하지 못했습니다. mmls의 추정값입니다 ({exc}).")
+
     def resume() -> DiskImageExtractionResult:
         resume_warnings = [
             "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use."
@@ -500,6 +521,12 @@ def extract_raw_image_to_directory(
                     command_history=list(checkpoint.get("command_history") or ()),
                 )
             )
+        # WHY: Older mmls checkpoints inferred the partition format from its name.
+        table = [dict(row) for row in checkpoint.get("partition_table") or ()]
+        if mapping_or_empty(checkpoint, "tool_inputs").get("recovery_tool") == "tsk_recover" and any(
+            RECOGNIZED_KEY not in row for row in table
+        ):
+            check_partitions(table, resume_warnings)
         return DiskImageExtractionResult(
             source_path=source_path,
             stage_dir=stage,
@@ -509,7 +536,7 @@ def extract_raw_image_to_directory(
             recovery_mode=str(checkpoint.get("recovery_mode") or "partition-offset"),
             source_integrity=tuple(describe_source_integrity(path) for path in image_paths),
             tool_preflight=tuple(tool_preflight),
-            partition_table=tuple(checkpoint.get("partition_table") or ()),
+            partition_table=tuple(table),
             split_part_warnings=split_part_warnings,
             split_set_profile=split_set_profile,
             recovered_root_manifest=dict(checkpoint.get("recovered_root_manifest") or {}),
@@ -665,14 +692,21 @@ def extract_raw_image_to_directory(
         command, selected_partition_bytes(partition_table, start_sector) or image_bytes, runner=runner
     )
     command_history.append(command_record("read-only-filesystem-recovery", command, recover_result))
+    check_partitions(partition_table, set_aside_notes)
     if recover_result.returncode != 0:
         detail = _command_failure_detail(recover_result)
         if start_sector is None and mmls_result.returncode != 0:
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         failure = f"tsk_recover failed for raw/split image: {detail}"
+        selected = partition_at(partition_table, start_sector or 0) or {}
+        if name := ENCRYPTED_GUESSES.get(str(selected.get("filesystem_guess"))):
+            raise image_error(DiskImageExtractionError(encryption_note(start_sector, name)), ENCRYPTED_VOLUME)
+        if not partition_table and (encrypted := encrypted_start(image_paths, start_sector)):
+            raise image_error(DiskImageExtractionError(encrypted), ENCRYPTED_VOLUME)
         if parts_problem:
-            raise DiskImageExtractionError(f"{parts_problem} 이 상태로는 파일 목록을 읽지 못했습니다({failure}).")
+            error = DiskImageExtractionError(f"{parts_problem} 이 상태로는 파일 목록을 읽지 못했습니다({failure}).")
+            raise incomplete_image_error(error, parts_problem)
         raise DiskImageExtractionError(failure) from damaged_start(image_paths, start_sector)
     volume_offset = (start_sector or 0) * sector_size
     write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))

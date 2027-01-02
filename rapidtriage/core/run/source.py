@@ -56,9 +56,9 @@ def _extraction_stats(image_result: object) -> Mapping[str, object]:
 
 
 def files_left_out(image_result: object) -> int:
-    """Files of the image that are not in its extracted copy, for want of space or over the file limit."""
+    """Files left out by space, file count or Windows path limits."""
     stats = _extraction_stats(image_result)
-    return int(stats.get("disk_space_skips") or 0) + int(stats.get("truncated") or 0)
+    return sum(int(stats.get(key) or 0) for key in ("disk_space_skips", "truncated", "long_path_skips"))
 
 
 def image_incomplete(image_result: object) -> bool:
@@ -75,6 +75,8 @@ def extraction_left_out(image_result: object) -> str | None:
         return REASON_NO_SPACE
     if stats.get("truncated"):
         return REASON_FILE_LIMIT
+    if stats.get("long_path_skips"):
+        return "Windows 경로 길이 제한으로 일부 파일을 꺼내지 못함"
     return REASON_DAMAGED_IMAGE if _holds_damage(image_result) else None
 
 

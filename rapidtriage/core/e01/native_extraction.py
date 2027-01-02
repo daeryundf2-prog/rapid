@@ -353,6 +353,11 @@ def native_coverage_notes(stats: Mapping[str, object]) -> tuple[list[str], list[
 
     missing: list[str] = []
     reading: list[str] = []
+    if count("long_path_skips"):
+        missing.append(
+            f"Windows 경로 길이 제한으로 파일 {count('long_path_skips'):,}개를 분석하지 못했습니다. "
+            "경로가 짧은 새 출력 폴더를 지정하거나 Windows에서 긴 경로를 허용한 뒤 다시 처리하세요."
+        )
     if count("disk_space_skips"):
         missing.append(
             f"출력 드라이브의 남은 공간이 {count('min_free_bytes') / (1 << 30):.0f} GB에 가까워져 증거 이미지의 항목 "

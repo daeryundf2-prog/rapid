@@ -10,6 +10,7 @@ import traceback
 from ..artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV
 from ..core import app_log as _app_log
 from ..core import telemetry as _telemetry
+from ..core.access_times import keep_access_times
 from ..core.e01_lazy import plans_below, remember_evidence, serving_results
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.failures import explain_failure as _explain_failure
@@ -150,6 +151,7 @@ def web_app_main(argv=None) -> int:
 def _run_as_app(command, argv) -> int:
     """Run ``command``; an unhandled error is explained in Korean and its traceback goes to the log file."""
     _use_utf8_streams()
+    keep_access_times()
     _telemetry.activate_for_process()
     _app_log.configure_app_logging()
     try:

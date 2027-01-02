@@ -234,18 +234,20 @@ def _nearest_distance(left: Sequence[int], right: Sequence[int]) -> int:
 
 
 def proximity_summary(text: str, keywords: Sequence[str], *, window: int) -> dict[str, object]:
-    tokens = tokenize_words(text)
-    if not tokens:
-        return {"matched": False, "window": window}
+    wanted: dict[str, list[str]] = {}
     positions: dict[str, list[int]] = {}
-    for keyword in keywords:
-        if not is_simple_word(keyword):
-            continue
-        stems = set(keyword_stems(keyword))
-        folded_keyword = normalize_search_text(keyword)
-        hits = [index for index, token in enumerate(tokens) if token == folded_keyword or token in stems]
-        if hits:
-            positions[keyword] = hits
+    for keyword in dict.fromkeys(keywords):
+        if re.fullmatch(r"\w+", normalize_search_text(keyword)):
+            positions[keyword] = []
+            for stem in keyword_stems(keyword):
+                wanted.setdefault(stem, []).append(keyword)
+    index = 0
+    for index, word in enumerate(re.finditer(r"\w+", normalize_search_text(text)), start=1):
+        for keyword in wanted.get(word[0], ()):
+            positions[keyword].append(index)
+    if not index:
+        return {"matched": False, "window": window}
+    positions = {key: hits for key, hits in positions.items() if hits}
     if len(positions) < 2:
         return {"matched": False, "window": window, "matched_keyword_count": len(positions)}
     nearest: tuple[int, str, str] | None = None
@@ -263,10 +265,6 @@ def proximity_summary(text: str, keywords: Sequence[str], *, window: int) -> dic
         "nearest_keywords": [nearest[1], nearest[2]] if nearest else [],
         "matched_keyword_count": len(positions),
     }
-
-
-def tokenize_words(text: str) -> list[str]:
-    return tokenize_folded_words(normalize_search_text(text))
 
 
 def tokenize_folded_words(folded_text: str) -> list[str]:

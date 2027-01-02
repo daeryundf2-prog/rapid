@@ -13,7 +13,14 @@ from typing import Any
 
 from .fat_extraction import WALKED_FILESYSTEMS, fat_family_filesystem
 from .iso_volume import is_iso
-from .media import EwfSectorReader, NativeImageError, ewf_sector_size, open_image_media
+from .media import (
+    EwfSectorReader,
+    NativeImageError,
+    RawMediaHandle,
+    check_image_outputs,
+    ewf_sector_size,
+    open_image_media,
+)
 from .udf_volume import UDF_RECOGNITION_BYTES, UDF_RECOGNITION_OFFSET, is_udf
 
 GPT_HEADER_SIGNATURE = b"EFI PART"
@@ -137,7 +144,17 @@ def is_large(row: Mapping[str, Any]) -> bool:
 
 def holds_data(row: Mapping[str, Any]) -> bool:
     """Whether a partition that was left out can lack evidence: a large one with a file system, not one of the system itself."""
-    return is_large(row) and row.get("description") not in _OF_THE_SYSTEM and bool(row.get(RECOGNIZED_KEY))
+    kind = row.get("partition_type", row.get("description"))
+    return is_large(row) and kind not in _OF_THE_SYSTEM and bool(row.get(RECOGNIZED_KEY))
+
+
+def identify_reported_partitions(handle: Any, partitions: Sequence[dict[str, object]]) -> None:
+    """Keep the name printed by mmls, but check type and filesystem at the same byte offset, including on 4Kn disks."""
+    types = {row["byte_offset"]: row["description"] for row in native_partition_table(handle)[0]}
+    identify_partition_filesystems(handle, partitions)
+    for row in partitions:
+        if row["byte_offset"] in types:
+            row["partition_type"] = types[row["byte_offset"]]
 
 
 def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, object]]) -> None:
@@ -228,6 +245,7 @@ def dump_boot_sector(image: Path, out_path: Path, *, partition_start_sector: int
         boot = reader.read(512)
     if len(boot) < 512:
         raise NativeImageError("NTFS 부트 섹터를 끝까지 읽지 못했습니다(이미지가 잘림)")
+    check_image_outputs(image, [out_path])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(boot)
     return {
@@ -331,8 +349,15 @@ def _read_gpt_copy(reader: EwfSectorReader, sector_size: int, lba: int, source: 
     reader.seek(entry_lba * sector_size)
     entries = reader.read(entry_count * entry_size)
     checked = header[:16] + bytes(4) + header[20:header_size] if 92 <= header_size <= len(header) else b""
-    valid = zlib.crc32(checked) == header_crc and zlib.crc32(entries) == entries_crc
+    valid = (
+        bool(checked) and entry_count > 0 and len(entries) == entry_count * entry_size
+        and zlib.crc32(checked) == header_crc and zlib.crc32(entries) == entries_crc
+    )
     return GptTable(source, alternate, first_usable, last_usable, entry_count, entry_size, entries, valid)
+
+
+def _protective_mbr(sector0: bytes) -> bool:
+    return any(ptype == MBR_GPT_PROTECTIVE for _slot, ptype, *_rest in _mbr_entries(sector0))
 
 
 def read_gpt(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> GptTable | None:
@@ -342,14 +367,26 @@ def read_gpt(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> GptTa
     partitioned again as MBR can still hold an old one. A primary whose checksums fail is used when the backup
     is no better.
     """
-    primary = _read_gpt_copy(reader, sector_size, 1, "gpt-primary")
+    read_error = None
+    try:
+        primary = _read_gpt_copy(reader, sector_size, 1, "gpt-primary")
+    except OSError as exc:
+        if not _protective_mbr(sector0):
+            if sector0[510:512] == b"\x55\xaa":
+                raise
+            return None
+        primary, read_error = None, exc
     if primary is not None and primary.checksums_valid:
         return primary
-    if primary is None and all(ptype != MBR_GPT_PROTECTIVE for _slot, ptype, *_rest in _mbr_entries(sector0)):
+    if primary is None and not _protective_mbr(sector0):
         return None
     last_lba = reader.seek(0, io.SEEK_END) // sector_size - 1
     backup = _read_gpt_copy(reader, sector_size, last_lba, "gpt-backup") if last_lba > 1 else None
-    return backup if backup is not None and backup.checksums_valid else primary
+    if backup is not None and backup.checksums_valid:
+        return backup
+    if read_error is not None:
+        raise read_error
+    return primary
 
 
 def _gpt_partitions(table: GptTable, sector_size: int) -> list[dict[str, object]]:
@@ -407,10 +444,17 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
     sector0 = reader.read(sector_size)
     parts: list[dict[str, object]] = []
     whole_media, filesystem = True, _volume_filesystem(sector0)
-    if len(sector0) == sector_size and struct.unpack_from("<H", sector0, 510)[0] == MBR_BOOT_SIGNATURE:
-        gpt = read_gpt(reader, sector0, sector_size)
+    has_mbr = len(sector0) >= 512 and struct.unpack_from("<H", sector0, 510)[0] == MBR_BOOT_SIGNATURE
+    gpt = read_gpt(reader, sector0, sector_size) if len(sector0) >= 512 else None
+    if gpt is None and has_mbr and isinstance(handle, RawMediaHandle) and sector_size == 512 and _protective_mbr(sector0):
+        # WHY: a RAW disk can lose the only hint of its 4096-byte sectors with its primary GPT. The backup can still prove the layout.
+        backup = read_gpt(reader, sector0, 4096)
+        if backup is not None and backup.checksums_valid:
+            gpt, sector_size = backup, 4096
+    if has_mbr or (gpt is not None and gpt.checksums_valid):
         parts = _gpt_partitions(gpt, sector_size) if gpt is not None else []
-        parts = parts or _mbr_partitions(reader, sector0, sector_size)
+        if not parts and has_mbr:
+            parts = _mbr_partitions(reader, sector0, sector_size)
         whole_media = bool(filesystem) and not any(
             int(row["byte_offset"]) and _partition_filesystem(reader, row) for row in parts
         )

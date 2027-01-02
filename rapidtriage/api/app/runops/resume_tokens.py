@@ -71,6 +71,7 @@ def _table_state(state: Mapping[str, object]) -> dict[str, object]:
         "table": str(state["table"]),
         "next_row_number": max(1, optional_int_for_api(state.get("next_row_number")) or 1),
         "after_column": str(state.get("after_column") or ""),
+        "rowid": state.get("rowid", ""),
     }
 
 
@@ -100,7 +101,6 @@ def decode_source_search_resume_token(
         "reason": str(state.get("reason") or "resume-token"),
         "scanned_row_count": optional_int_for_api(state.get("scanned_row_count")) or 0,
         "match_count": optional_int_for_api(state.get("match_count")) or 0,
-        "rowid": state.get("rowid", ""),
     }
 
 

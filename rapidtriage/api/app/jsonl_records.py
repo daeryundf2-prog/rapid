@@ -28,6 +28,7 @@ from ...core.artifact_profiles import (
     expand_profile,
     resolve_records_path,
 )
+from ...core.json_stream import iter_jsonl_bytes
 
 LOGGER = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ def iter_jsonl_records(
     index = 0
     position = 0
     with open(path, "rb") as handle:
-        for line_number, line in enumerate(handle, start=1):
+        for line_number, line in enumerate(iter_jsonl_bytes(handle), start=1):
             offset = position
             position += len(line)
             stripped = line.strip()
@@ -80,7 +81,7 @@ def iter_record_range(
     index = start
     with open(records_path, "rb") as handle:
         handle.seek(max(0, start_byte))
-        for line_number, line in enumerate(handle, start=1):
+        for line_number, line in enumerate(iter_jsonl_bytes(handle), start=1):
             if index >= end:
                 return
             stripped = line.strip()
@@ -162,7 +163,7 @@ def iter_records_at(
     target = next(targets)
     index = 0
     with open(records_path, "rb") as handle:
-        for line_number, line in enumerate(handle, start=1):
+        for line_number, line in enumerate(iter_jsonl_bytes(handle), start=1):
             stripped = line.strip()
             if not stripped.startswith(b"{"):
                 continue

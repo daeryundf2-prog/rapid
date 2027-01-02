@@ -54,12 +54,21 @@ def read_control_requests_strict(output_dir: Path) -> list[dict[str, object]]:
         raise ControlFileError(MESSAGE_CONTROL_UNREADABLE.format(exc)) from exc
     try:
         payload = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ControlFileError(MESSAGE_CONTROL_UNREADABLE.format(exc)) from exc
     requests = payload.get("requests") if isinstance(payload, Mapping) else None
     if not isinstance(requests, list):
         raise ControlFileError(MESSAGE_CONTROL_UNREADABLE.format("requests 목록이 없습니다"))
-    return [dict(item) for item in requests if isinstance(item, Mapping)]
+    previous = 0
+    for index, item in enumerate(requests, 1):
+        try:
+            seq = int(str(item["seq"])) if isinstance(item, dict) else 0
+        except (KeyError, ValueError):
+            seq = 0
+        if seq <= previous:
+            raise ControlFileError(MESSAGE_CONTROL_UNREADABLE.format(f"{index}번째 요청의 순번이 올바르지 않습니다"))
+        previous = seq
+    return requests
 
 
 _CONTROL_WRITE_LOCK = threading.Lock()
@@ -118,6 +127,7 @@ def append_control_request(
     *,
     actor: str = "cli",
     by: str | None = None,
+    run_id: str | None = None,
 ) -> dict[str, object]:
     """Append one request to ``rapidtriage-run-control.json`` (atomic replace) and return it.
 
@@ -134,7 +144,7 @@ def append_control_request(
     with _CONTROL_WRITE_LOCK, control_file_lock(output_dir):
         requests = read_control_requests_strict(output_dir)
         request = {
-            "seq": (max((int(item.get("seq") or 0) for item in requests), default=0) + 1),
+            "seq": int(requests[-1]["seq"]) + 1 if requests else 1,
             "action": action,
             "targets": [
                 {key: str(value) for key, value in dict(target).items() if key in {"group", "task"} and value}
@@ -143,6 +153,7 @@ def append_control_request(
             "actor": actor if actor in CONTROL_ACTORS else "cli",
             "host": socket.gethostname(),
             "at": utc_now(),
+            **({"run_id": run_id} if run_id else {}),
             **({"by": by.strip()} if by and by.strip() else {}),
         }
         requests.append(request)
@@ -178,6 +189,7 @@ class RunControlWatcher:
         *,
         poll_seconds: float = CONTROL_POLL_SECONDS,
         since: str | None = None,
+        run_id: str | None = None,
     ) -> None:
         self.output_dir = Path(output_dir)
         self._handler = handler
@@ -185,11 +197,11 @@ class RunControlWatcher:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
-        since_at = parse_utc(since)
+        self._run_id = run_id
+        self._since = parse_utc(since)
         existing = read_control_requests(self.output_dir)
-        if since_at is not None:
-            existing = [item for item in existing if (parse_utc(item.get("at")) or since_at) < since_at]
-        self._last_seq = max((int(item.get("seq") or 0) for item in existing), default=0)
+        self._initial_seq = int(existing[-1]["seq"]) if existing else 0
+        self._last_seq = self._initial_seq if self._since is None else 0
         self._last_stamp: tuple[int, int] | None = None
 
     def start(self) -> None:
@@ -225,6 +237,12 @@ class RunControlWatcher:
                 if seq <= self._last_seq:
                     continue
                 self._last_seq = seq
+                # WHY: A clock change can put a valid request before the job’s queue timestamp.
+                if self._run_id and request.get("run_id"):
+                    if request["run_id"] != self._run_id:
+                        continue
+                elif seq <= self._initial_seq and self._since and (parse_utc(request.get("at")) or self._since) < self._since:
+                    continue
                 try:
                     self._handler(request)
                 except Exception:  # a bad request never kills the run

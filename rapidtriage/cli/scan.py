@@ -15,12 +15,19 @@ from ..core.artifacts import media_hash_audit_files
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.compare import CompareError, compare_many_paths, compare_paths
 from ..core.docs import build_manifest, run_docs_search, write_result
+from ..core.docs.archive_members import split_member_path
 from ..core.e01_lazy import left_without_content
-from ..core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
+from ..core.extract import (
+    DEFAULT_EXTRACT_MANIFEST_NAME,
+    ExtractError,
+    build_destination_relative_path,
+    run_extract,
+)
 from ..core.files import FileScanError, build_known_good_index_payload, run_files_scan
 from ..core.input_root import resolve_input_root
+from ..core.local_paths import output_conflicts
 from ..core.textnorm import normalize_search_text
-from .helpers import print_json, resolved_path
+from .helpers import check_output_paths, checked_audit_path, print_json, resolved_path
 
 
 def _manifest_media_audit(manifest):
@@ -44,8 +51,8 @@ def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
             rule_set=rule_set,
             manifest=manifest,
         )
+        audit_output = checked_audit_path(parser, output, root)
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="docs",
@@ -74,8 +81,8 @@ def handle_manifest(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         output = resolved_path(args.output)
         profile = args.media_hash_profile or "evidence"
         payload = build_manifest(input_root, [], media_hash_profile=profile)
+        audit_output = checked_audit_path(parser, output, root)
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="manifest",
@@ -112,8 +119,8 @@ def handle_files(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
             )
         except FileScanError as exc:
             parser.error(str(exc))
+        audit_output = checked_audit_path(parser, output, root)
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="files",
@@ -142,6 +149,22 @@ def handle_files(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
 
 
 
+def _extract_paths(payload, input_json: Path, output_dir: Path):
+    yield input_json
+    for entry in payload["entries"]:
+        yield Path(entry["original_path"])
+        yield Path(entry["extracted_path"])
+    root = resolve_input_root(payload["root"]) if payload["root"] else None
+    for entry in payload["skipped"]:
+        source = Path(entry["original_path"])
+        if member := split_member_path(source):
+            yield member[0]
+            continue
+        yield source
+        if entry["reason"] != "destination-outside-output-dir":
+            yield output_dir / build_destination_relative_path(source, root)
+
+
 def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         input_json = resolved_path(args.input_json)
         output_dir = resolved_path(args.output_dir)
@@ -150,6 +173,7 @@ def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
             if args.manifest
             else output_dir / DEFAULT_EXTRACT_MANIFEST_NAME
         )
+        audit_output = audit_path_for(manifest_output)
         try:
             payload = run_extract(
                 input_json,
@@ -165,11 +189,12 @@ def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
                 max_extract_size_bytes=args.max_extract_size_bytes,
                 max_file_count=args.max_file_count,
                 overwrite=args.overwrite,
+                report_paths=(manifest_output, audit_output),
             )
         except ExtractError as exc:
             parser.error(str(exc))
+        check_output_paths(parser, (manifest_output, audit_output), _extract_paths(payload, input_json, output_dir))
         write_result(payload, manifest_output)
-        audit_output = audit_path_for(manifest_output)
         write_audit_record(
             audit_output,
             command="extract",
@@ -246,13 +271,17 @@ def handle_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
                 )
         except CompareError as exc:
             parser.error(str(exc))
+        audit_output = checked_audit_path(parser, output, *compare_paths_input)
+        input_names = [str(path) for path in compare_paths_input]
+        for target, protected in ((output, compare_paths_input), (audit_output, [*compare_paths_input, output])):
+            if output_conflicts(target, protected):
+                parser.error(f"비교 결과나 감사 기록이 입력 파일이나 다른 출력과 겹치거나 하드 링크입니다: {target}")
         write_result(payload, output)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="compare",
             options={
-                "paths": [str(path) for path in compare_paths_input],
+                "paths": input_names,
                 "left_label": args.left_label,
                 "right_label": args.right_label,
                 "labels": args.label or [],
@@ -322,7 +351,7 @@ def handle_known_good_index(args: argparse.Namespace, parser: argparse.ArgumentP
 def handle_email_external_parse(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_email_external_parse(
-                source_path=resolved_path(args.source),
+                source_path=Path(args.source),
                 output_dir=resolved_path(args.output_dir),
                 preferred_tool=args.preferred_tool,
                 timeout_seconds=args.timeout_seconds,

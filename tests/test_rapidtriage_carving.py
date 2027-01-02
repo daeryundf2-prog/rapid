@@ -283,6 +283,25 @@ class RapidTriageCarvingTests(unittest.TestCase):
                 run_bounded_carving(root, root / "carve", kinds=["pdf"], extract=True, resume=True)
             self.assertTrue(Path(first["entries"][0]["extracted_path"]).is_file())
 
+    def test_revision_two_keeps_unaffected_extracts_and_rescans_office(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "memo.bin").write_bytes(b"%PDF-1.4\nA\n%%EOF")
+            for kinds in (["pdf"], ["pdf", "xlsx"]):
+                out = root / "-".join(kinds)
+                first = run_bounded_carving(root, out, kinds=kinds, extract=True)
+                checkpoint = Path(first["resume"]["checkpoint_path"])
+                state = json.loads(checkpoint.read_bytes())
+                state["result_revision"] = 2
+                checkpoint.write_text(json.dumps(state), encoding="utf-8")
+                if "xlsx" in kinds:
+                    with self.assertRaisesRegex(CarvingError, "new output directory"):
+                        run_bounded_carving(root, out, kinds=kinds, extract=True, resume=True)
+                else:
+                    second = run_bounded_carving(root, out, kinds=kinds, extract=True, resume=True)
+                    self.assertTrue(second["resume"]["resumed_from_checkpoint"])
+                    self.assertEqual(first["entries"], second["entries"])
+
     def test_old_eml_checkpoint_is_read_again_without_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root, output = Path(tmp_dir) / "case", Path(tmp_dir) / "carve"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -28,7 +29,6 @@ from .row_records import (
 from .values import (
     browser_int,
     chromium_transition_profile,
-    first_existing,
     webkit_micros_to_iso,
 )
 
@@ -510,8 +510,19 @@ def collect_chromium_profile_rows(
     history = profile_dir / "History"
     if history.is_file():
         records.extend(browser_sqlite_rows(context, history, errors, chromium_history_row_reader(context)))
-    cookies = first_existing([profile_dir / "Network" / "Cookies", profile_dir / "Cookies"])
-    if cookies is not None:
+    cookie_id = None
+    for cookies in (profile_dir / "Network" / "Cookies", profile_dir / "Cookies"):
+        try:
+            info = cookies.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            errors.append(browser_parse_error_record(context, cookies, reason="쿠키 파일 정보 확인 실패", error=exc))
+            continue
+        # WHY: Unrelated SQLite files can share ID zero when Windows lacks file IDs.
+        if not stat.S_ISREG(info.st_mode) or (info.st_ino and cookie_id == (info.st_dev, info.st_ino)):
+            continue
+        cookie_id = (info.st_dev, info.st_ino)
         records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
     for name, reader in (
         ("Login Data", chromium_login_reader),

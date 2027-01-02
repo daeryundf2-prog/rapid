@@ -12,6 +12,7 @@ from itertools import islice
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
+from ._shared import read_or_map_source
 from .unified_sidecars import SidecarError, Sidecars
 from .unified_trace import parse_trace
 
@@ -96,7 +97,7 @@ class _Budget:
             size = os.fstat(handle.fileno()).st_size
             if size > MAX_CACHE_FILE_BYTES:
                 raise _Issue("file-size-limit", path)
-            return mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) if size else b""
+            return read_or_map_source(path, handle) if size else b""
 
 
 def _is_store(path: Path) -> bool:

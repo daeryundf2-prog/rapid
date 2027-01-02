@@ -8,7 +8,7 @@ the reason, takes no part in a report, and an examiner who looked at the present
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -35,7 +35,8 @@ from .schema import has_table
 
 ANSWER_TABLE = "earlier_decision_answer"
 CONFIRMED, SET_ASIDE = "confirmed", "set-aside"
-EVIDENCE_CHANGED = "이 판정을 한 뒤에 증거의 파일 구성, 크기, 시각이나 변경 기록이 달라졌습니다"
+EVIDENCE_CHANGED = "이 판정을 한 뒤에 증거가 바뀌었습니다. 파일의 구성, 내용, 크기, 시각, 변경 기록 가운데 달라진 것이 있습니다"
+METHOD_CHANGED = "증거 상태를 비교하는 방식이 달라 이전 판정 때와 같은 증거인지 확인할 수 없습니다"
 UNFINISHED = "끝나지 않은 처리의 결과라 어떤 증거에서 나왔는지 확인할 수 없습니다"
 COPY_NOT_HASHED = "다른 위치의 증거를 다시 처리했는데 모든 파일의 해시를 계산하지 않아 같은 증거인지 확인할 수 없습니다"
 ANALYSED_BEFORE = "증거에 변경 기록이 생겼고 이 분석은 그 뒤의 처리보다 먼저 했습니다. 지금 증거와 같은 것을 분석했는지 확인할 수 없습니다"
@@ -56,7 +57,13 @@ def why_not_same(before: EvidenceState, now: EvidenceState) -> str:
     for state in (now, before):
         if not state.digest:
             return state.reason
-    return EVIDENCE_CHANGED if before.digest != now.digest else ""
+    if before.digest == now.digest:
+        return ""
+    if before.files_method == now.files_method:
+        return EVIDENCE_CHANGED
+    if before.files_method or not now.legacy_digest:
+        return METHOD_CHANGED
+    return "" if before.digest == now.legacy_digest else EVIDENCE_CHANGED
 
 
 def why_not_same_runs(before: Mapping[str, object], now: Mapping[str, object], present_outputs_id: str) -> str:
@@ -79,6 +86,25 @@ def why_not_same_runs(before: Mapping[str, object], now: Mapping[str, object], p
 def import_evidence(connection: sqlite3.Connection, case_id: str, source_id: int) -> EvidenceState:
     receipt = import_receipt(connection, case_id, source_id)
     return EvidenceState.recorded(receipt[0].get("evidence_state") if receipt is not None else None)
+
+
+def with_legacy_digest(
+    connection: sqlite3.Connection, case_id: str, evidence: EvidenceState, compute: Callable[[], str], *, bookmarks: bool
+) -> EvidenceState:
+    """``evidence`` with its ``legacy_digest`` when the case holds decisions and an import that can be compared by nothing else.
+
+    WHY: performance: ``compute`` reads the whole evidence, so the digest recorded for the same evidence is used again."""
+    earlier = [
+        import_evidence(connection, case_id, int(row[0]))
+        for row in connection.execute("SELECT id FROM evidence_source WHERE case_id = ? AND adapter_name = 'run-output-import' ORDER BY id", (case_id,))
+    ]
+    decided = bookmarks or any(
+        has_table(connection, table) and connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in ("review_mark", "case_memory_source")
+    )
+    if not decided or not evidence.digest or not any(state.digest and not state.files_method for state in earlier):
+        return evidence
+    known = next((state.legacy_digest for state in earlier if state.legacy_digest and state.digest == evidence.digest and state.files_method == evidence.files_method), "")
+    return evidence._replace(legacy_digest=known or compute())
 
 
 def replaced_imports(connection: sqlite3.Connection, case_id: str, present: int | None = None) -> dict[int, int]:

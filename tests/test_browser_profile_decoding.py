@@ -8,6 +8,7 @@ Every expected time is worked out from the epoch in the format description, not 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import struct
 import tempfile
@@ -23,6 +24,8 @@ from rapidtriage.artifacts.windows.browser import (
     cloud_sync,
     cookies,
     firefox,
+    review,
+    timeline,
     values,
 )
 from rapidtriage.artifacts.windows.browser.chromium_history import (
@@ -49,6 +52,32 @@ class _Temp(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
         return path
+
+
+class BrowserTimelineTests(unittest.TestCase):
+    def test_missing_evidence_does_not_earn_timeline_credit_but_link_zero_does(self) -> None:
+        for stamp, transition, present in ((None, "", False), (INSTANT, "broken", False), (INSTANT, 0, True)):
+            with self.subTest(transition=transition):
+                rows = [{"timestamp": stamp, "transition": transition}]
+                checks = review.browser_validation_checks(
+                    history_rows=rows, download_rows=[], storage_inventory=[], conversation_rows=[], unified_timeline=rows,
+                )
+                earned = review.timeline_accuracy_checks({"unified_timeline": rows}, checks)
+                self.assertEqual("timestamp normalization" in earned, stamp is not None)
+                self.assertEqual(checks["visit_transition_metadata_present"], present)
+                self.assertEqual("transition semantics" in earned, present)
+
+    def test_depth_counts_dated_and_undated_entries_like_the_integrity_profile(self) -> None:
+        rows = [{"timestamp": INSTANT, "timeline_type": "visit"}, {"timestamp": None, "timeline_type": "download"}]
+        integrity = timeline.browser_timeline_integrity_profile(rows)
+        depth = timeline.build_browser_timeline_depth_manifest(
+            browser="chrome", profile="Default", user="sample", source_path=Path("History"), source_hashes={},
+            history_rows=rows[:1], download_rows=rows[1:], unified_timeline=rows, timeline_integrity_profile=integrity, citation_manifest={},
+        )
+        self.assertEqual(integrity["timestamped_count"], 1)
+        self.assertEqual(depth["timeline_scope"]["timestamp_source_count"], 1)
+        self.assertEqual(depth["integrity"]["timestamp_count"], 1)
+        self.assertEqual(depth["integrity"]["missing_timestamp_count"], 1)
 
 
 class EpochTests(unittest.TestCase):
@@ -343,12 +372,91 @@ class BookmarkAndExtensionTests(_Temp):
                 self.assertEqual((row.details["version"], Path(row.details["manifest_path"]).parent.name), (newest, newest))
 
 
+class CookieStoreTests(_Temp):
+    def test_unavailable_cookie_file_ids_and_stat_errors_do_not_hide_profile_rows(self) -> None:
+        legacy, current = self.root / "Cookies", self.root / "Network" / "Cookies"
+        current.parent.mkdir()
+        for path, name in ((legacy, "old"), (current, "new")):
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript(f"CREATE TABLE cookies(name, host_key); INSERT INTO cookies VALUES ('{name}', 'example.test');")
+        with closing(sqlite3.connect(self.root / "Login Data")) as db:
+            db.executescript("CREATE TABLE logins(id); INSERT INTO logins VALUES (1);")
+        original = Path.stat
+
+        def stat(path, **kwargs):
+            info = original(path, **kwargs)
+            if path not in (legacy, current):
+                return info
+            if path == blocked:
+                raise PermissionError("sharing violation")
+            return os.stat_result((info.st_mode, 0, *info[2:]))
+
+        for blocked in (None, legacy, current):
+            with self.subTest(blocked=blocked), patch.object(Path, "stat", stat):
+                rows = chromium_profile.collect_chromium_profile_rows(
+                    provider="browser", user="sample", browser="chrome", profile="Default", profile_dir=self.root
+                )
+                self.assertEqual([r.details["name"] for r in rows if r.artifact_type == "browser-cookie"],
+                                 [name for path, name in ((current, "new"), (legacy, "old")) if path != blocked])
+                self.assertEqual([r.artifact_type for r in rows if r.artifact_type != "browser-cookie"],
+                                 ["browser-login"] + (["browser-parse-error"] if blocked else []))
+
+    def test_legacy_store_survives_a_separate_or_damaged_network_store(self) -> None:
+        legacy, current = self.root / "Cookies", self.root / "Network" / "Cookies"
+        current.parent.mkdir()
+        for path, name in ((legacy, "old"), (current, "new")):
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE cookies(name, host_key)")
+                db.execute("INSERT INTO cookies VALUES (?, 'example.test')", (name,))
+                db.commit()
+
+        def rows():
+            return chromium_profile.collect_chromium_profile_rows(
+                provider="browser", user="sample", browser="chrome", profile="Default", profile_dir=self.root
+            )
+
+        self.assertEqual([(r.details["name"], Path(r.path)) for r in rows()], [("new", current.resolve()), ("old", legacy.resolve())])
+        current.write_bytes(b"damaged")
+        self.assertCountEqual([r.artifact_type for r in rows()], ["browser-cookie", "browser-parse-error"])
+        current.unlink()
+        current.hardlink_to(legacy)
+        self.assertEqual([r.details["name"] for r in rows()], ["old"])
+
+
 class WebDataTests(unittest.TestCase):
     def rows(self, script: str, reader) -> list[dict]:
         with closing(sqlite3.connect(":memory:")) as db:
             db.row_factory = sqlite3.Row
             db.executescript(script)
             return [record.details for record in reader(CONTEXT)(db, Path("Web Data"))]
+
+    def test_unknown_login_fields_are_distinct_from_zero_and_false(self) -> None:
+        rows = self.rows(
+            """CREATE TABLE logins(times_used, blacklisted_by_user);
+               INSERT INTO logins VALUES ('broken', '0'), (0, 'broken'), (NULL, NULL);""",
+            chromium_autofill.chromium_login_reader,
+        )
+        self.assertEqual(
+            [(r["times_used"], r["blacklisted_by_user"], r["password_stored"]) for r in rows],
+            [(None, False, None), (0, None, None), (None, None, None)],
+        )
+        rows = self.rows(
+            "CREATE TABLE logins(password_value); INSERT INTO logins VALUES (NULL), (zeroblob(0)), (zeroblob(4));",
+            chromium_autofill.chromium_login_reader,
+        )
+        self.assertEqual([r["password_stored"] for r in rows], [None, False, True])
+
+    def test_unknown_form_usage_and_card_presence_stay_unknown(self) -> None:
+        form, card = self.rows(
+            """CREATE TABLE autofill(name, count);
+               INSERT INTO autofill VALUES ('q', 'broken');
+               CREATE TABLE credit_cards(guid, use_count);
+               INSERT INTO credit_cards VALUES ('local', -1);""",
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertIsNone(form["use_count"])
+        self.assertIsNone(card["use_count"])
+        self.assertIsNone(card["card_number_stored"])
 
     def test_autofill_profiles_before_the_addresses_table(self) -> None:
         """autofill_table.h (schema below 113): ``autofill_profiles`` holds one address per row and its
@@ -365,6 +473,17 @@ class WebDataTests(unittest.TestCase):
         self.assertEqual((row["timestamp"], row["use_date"], row["use_count"]), (INSTANT, "2023-11-14T22:14:20+00:00", 3))
         self.assertEqual([item["field_name"] for item in row["address_fields"]], ["company_name", "street_address", "city", "zipcode", "country_code"])
         self.assertEqual((row["guid"], row["source_table"]), ("g-1", "autofill_profiles"))
+
+    def test_current_address_table_does_not_hide_legacy_profile_rows(self) -> None:
+        rows = self.rows(
+            """CREATE TABLE addresses(guid, date_modified);
+               CREATE TABLE autofill_profiles(guid, date_modified);
+               INSERT INTO addresses VALUES ('new', 1700000001);
+               INSERT INTO autofill_profiles VALUES ('old', 1700000000);""",
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertEqual([(r["source_table"], r["guid"]) for r in rows], [("addresses", "new"), ("autofill_profiles", "old")])
+        self.assertEqual(rows[1]["timestamp"], INSTANT)
 
     def test_address_tokens_stay_with_their_own_guid(self) -> None:
         """field_types.h: 3 NAME_FIRST, 9 EMAIL_ADDRESS, 33 CITY, 35 ZIP. Empty tokens carry no value."""
@@ -402,6 +521,18 @@ class WebDataTests(unittest.TestCase):
             [(79, "ADDRESS_HOME_SORTING_CODE"), (81, "ADDRESS_HOME_DEPENDENT_LOCALITY"), (82, "TYPE_82")],
         )
 
+    def test_invalid_card_suffix_cannot_leak_through_the_mask(self) -> None:
+        rows = self.rows(
+            """CREATE TABLE credit_cards(guid);
+               INSERT INTO credit_cards VALUES ('local');
+               CREATE TABLE masked_credit_cards(id, last_four);
+               INSERT INTO masked_credit_cards VALUES ('local', '123456789'), ('server', 'text'), ('ok', '0005');""",
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertNotIn("123456789", json.dumps(rows))
+        self.assertEqual([r["card_number_masked"] for r in rows], ["****", "****", "**** **** **** 0005"])
+        self.assertEqual([r["unread_fields"] for r in rows[:2]], [["last_four"], ["last_four"]])
+
     def test_google_account_cards_are_rows_without_a_local_card(self) -> None:
         """payments_autofill_table.cc: a server card is a ``masked_credit_cards`` row (id, last four, expiry) with its use
         in ``server_card_metadata``; ``credit_cards`` holds only cards saved on the device. ``use_date`` is
@@ -427,6 +558,20 @@ class WebDataTests(unittest.TestCase):
                 )
                 self.assertNotIn("Sample Person", json.dumps(first, ensure_ascii=False))
                 self.assertEqual((second["guid"], second["card_number_masked"], second["use_count"], second["use_date"]), ("server-2", "****", None, None))
+
+    def test_edge_fields_need_an_unambiguous_id_before_attaching_a_site(self) -> None:
+        rows = self.rows(
+            """CREATE TABLE autofill_edge_field_values(field_id, count);
+               CREATE TABLE autofill_edge_field_client_info(field_id, label, domain_value);
+               INSERT INTO autofill_edge_field_values VALUES(0, 3), (NULL, 1), (2, 4);
+               INSERT INTO autofill_edge_field_client_info VALUES
+                   (0, 'zero', 'first.test'), (NULL, 'missing', 'other.test'), (2, 'one', 'a.test'), (2, 'two', 'b.test');""",
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertEqual(
+            [(r["field_id"], r["field_name"], r["domain"]) for r in rows],
+            [("0", "zero", "first.test"), ("", "", ""), ("2", "", "")],
+        )
 
     def test_edge_flagged_value_never_reaches_the_row(self) -> None:
         """``is_masked`` marks a value Edge itself hides; the row may say it exists, not what it is."""
@@ -618,6 +763,72 @@ class CloudSyncDatabaseTests(_Temp):
 
 
 class LegacyChromiumDownloadTests(_Temp):
+    def test_only_a_unique_visit_at_the_recorded_time_supplies_transition_and_duration(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(f"""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+                INSERT INTO urls VALUES(1, 'https://a.test/', '', 2, {WEBKIT_US}),
+                                       (2, 'https://b.test/', '', 2, {WEBKIT_US}),
+                                       (3, 'https://c.test/', '', 2, {WEBKIT_US});
+                INSERT INTO visits VALUES(1, 1, {WEBKIT_US - 1}, 1, 123),
+                                         (2, 2, {WEBKIT_US}, 1, 456), (3, 2, {WEBKIT_US}, 8, 789),
+                                         (4, 3, {WEBKIT_US}, 0, 321), (5, 3, {WEBKIT_US + 1}, 1, 654);
+            """)
+        history, _ = extract_chromium_history_and_downloads(path)
+        self.assertEqual(
+            [(r["source_row_id"], r["transition_core"], r["visit_duration_micros"]) for r in history],
+            [(1, "", None), (2, "", None), (3, "LINK", 321)],
+        )
+
+    def test_two_invalid_timestamps_cannot_confirm_a_visit(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+                INSERT INTO urls VALUES(1, 'https://a.test/', '', 1, 'broken'),
+                                       (2, 'https://b.test/', '', 1, 9223372036854775807);
+                INSERT INTO visits VALUES(1, 1, 'broken', 1, 33), (2, 2, 9223372036854775807, 1, 55);
+            """)
+            db.row_factory = sqlite3.Row
+            rows = chromium_history.chromium_history_row_reader(CONTEXT)(db, path)
+        visits = [r.details for r in rows if r.artifact_type == "browser-visit"]
+        self.assertEqual([r["visit_duration_micros"] for r in visits], [55, 33])
+        history, _ = extract_chromium_history_and_downloads(path)
+        self.assertEqual(
+            [(r["last_visited_at"], r["transition"], r["transition_core"], r["visit_duration_micros"]) for r in history],
+            [(None, "", "", None)] * 2,
+        )
+
+    def test_partial_url_table_does_not_hide_downloads_visits_or_searches(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(f"""
+                CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT, start_time INTEGER);
+                INSERT INTO downloads VALUES(5, '자료.zip', {WEBKIT_US});
+            """)
+            history, downloads = extract_chromium_history_and_downloads(path)
+            self.assertEqual((history, downloads[0]["target_path"]), ([], "자료.zip"))
+            reader = chromium_history.chromium_history_row_reader(CONTEXT)
+            db.row_factory = sqlite3.Row
+            self.assertEqual([r.artifact_type for r in reader(db, path)], ["browser-download"])
+            db.executescript(f"""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                INSERT INTO urls VALUES(1, 'https://example.test/', '제목', 1);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER);
+                INSERT INTO visits VALUES(41, 1, {WEBKIT_US}, 1);
+                CREATE TABLE keyword_search_terms(url_id INTEGER, term TEXT);
+                INSERT INTO keyword_search_terms VALUES(1, '검색어');
+            """)
+            rows = {r.artifact_type: r.details for r in reader(db, path)}
+        self.assertEqual(rows["browser-visit"]["timestamp"], INSTANT)
+        self.assertEqual((rows["browser-search"]["term"], rows["browser-search"]["timestamp"]), ("검색어", None))
+        self.assertEqual(rows["browser-download"]["target_path"], "자료.zip")
+        history, downloads = extract_chromium_history_and_downloads(path)
+        self.assertEqual((history[0]["last_visited_at"], downloads[0]["source_row_id"]), (None, 5))
+
     def test_top_sites_before_schema_version_4(self) -> None:
         """top_sites_database.cc of 65.0.3325.181 (kVersionNumber 3): the table is ``thumbnails``, last_updated and last_forced are
         base::Time, a forced thumbnail has rank -1. The public LoneWolf image holds 16 such rows."""

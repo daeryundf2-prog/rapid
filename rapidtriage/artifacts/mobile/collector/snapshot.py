@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
+from ..constants import CSV_SUFFIXES
 from ..loaders import csv_encoding, load_rows
 
 
@@ -67,17 +68,17 @@ def _open_export(path: Path, target: Path) -> Iterator[tuple[BinaryIO, tuple[int
 
 
 class _ExportSnapshot:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, hint: Path) -> None:
         self.path = path
         # WHY: A run-scoped evidence path can cache its resolved target even after the link changes.
         self.target = Path(path).resolve()
         with _open_export(path, self.target) as (stream, self.version):
             reader = _HashingReader(stream)
-            is_csv = path.suffix.lower() == ".csv"
-            encoding = csv_encoding(stream) if is_csv else "utf-8-sig"
+            is_csv = path.suffix.lower() in CSV_SUFFIXES
+            self.read_errors: list[str] = []
+            encoding = csv_encoding(stream, errors=self.read_errors) if is_csv else "utf-8-sig"
             with io.TextIOWrapper(io.BufferedReader(reader), encoding=encoding, errors="replace", newline="" if is_csv else None) as text:
-                self.read_errors: list[str] = []
-                self.rows = load_rows(path, stream=text, errors=self.read_errors)
+                self.rows = load_rows(path, stream=text, errors=self.read_errors, hint=hint)
                 # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
                 for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):
                     pass

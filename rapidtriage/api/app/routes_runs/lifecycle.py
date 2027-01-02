@@ -36,7 +36,7 @@ from ..models import (
     RunOutputCheckRequest,
     RunRetryRequest,
 )
-from ..routes_cases.case_runs import case_link_of, link_retry_to_case
+from ..routes_cases.case_runs import case_link_of, link_retry_to_case, snapshot_writer
 from ..run_inputs import check_retry_paths, run_output_check, run_request_from_body
 from ..run_problems import problem_level_counts
 from ..run_wait import RunWaits
@@ -93,6 +93,24 @@ def compact_run_progress(progress: Mapping[str, object] | None) -> dict[str, obj
     }
 
 
+def _folder_fields(job: RunJob, store: RunJobStore) -> dict[str, object]:
+    """List and detail must not advertise another run's files."""
+    if job.superseded_by:
+        return {
+            "case_db_available": False,
+            "cross_case_eligible": False,
+            "cross_case_ineligible_reason": store.superseded_message(job.superseded_by),
+            "search_index_available": False,
+        }
+    fields = cross_case_eligibility(job)
+    fields["search_index_available"] = search_index_available(job)
+    if job.summary is not None or job.started_at:
+        direct_read = direct_read_stats_payload(job)
+        if direct_read is not None and (job.summary is not None or run_progress_payload(job) is not None):
+            fields["direct_read"] = direct_read
+    return fields
+
+
 def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: RunWaits, workspace: CaseWorkspace) -> None:
     """Create, import, list, read, remove, cancel and retry runs."""
     counted: dict[str, tuple[object, str | None, dict[str, int]]] = {}
@@ -141,6 +159,8 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
         summary_path = checked_run_summary_path(request.output_dir, label="가져올 처리 작업 출력 폴더")
         try:
             job = store.import_completed_run(summary_path, owner=server_actor())
+        except (RunOutputDirBusy, RunControlConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         # WHY: an imported run's on-demand E01 tree reads its evidence from the image only while a
@@ -160,18 +180,13 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
             if access is not None and job.run_id not in access.listed_runs:
                 continue
             row = job.to_dict()
-            # Cross-case dialog filter (plan P1 §3.2 cross-case): one stat, no DB open.
-            row.update(cross_case_eligibility(job))
-            row["search_index_available"] = search_index_available(job)
+            row.update(_folder_fields(job, store))
             if job.summary is not None:
                 row["problem_counts"] = problem_counts(job)
             if job.status in PROGRESS_RUN_STATUSES:
                 # Compact live progress for the run card (full payload on
                 # GET /api/runs/{run_id}); finished runs skip the file read.
                 row["progress"] = compact_run_progress(run_progress_payload(job))
-            direct_read = direct_read_stats_payload(job)
-            if direct_read is not None:
-                row["direct_read"] = direct_read
             runs.append(row)
         return {"runs": runs}
 
@@ -182,12 +197,8 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
         # Live per-provider progress (rapidtriage-run-progress.json); null
         # until the run has written it.
         job = get_job(store, run_id, allow_unconfined_import=True)
-        payload["progress"] = run_progress_payload(job)
-        payload.update(cross_case_eligibility(job))
-        payload["search_index_available"] = search_index_available(job)
-        direct_read = direct_read_stats_payload(job)
-        if direct_read is not None:
-            payload["direct_read"] = direct_read
+        payload["progress"] = run_progress_payload(job, store)
+        payload.update(_folder_fields(job, store))
         return payload
 
 
@@ -225,14 +236,21 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
         409 (Korean) while another queued/running run writes into the target folder. The retry of a
         run linked to a case is linked to the same case and evidence item."""
         resume = bool(body.resume) if body is not None else False
+        previous = get_job(store, run_id, allow_superseded=True)
         checked_request = check_retry_paths(
-            get_job(store, run_id),
+            previous,
             resume=resume,
             lookup=lambda previous_id: next((item for item in store.list() if item.run_id == previous_id), None),
         )
         linked = case_link_of(store, workspace, run_id)
+        prepare_output = None
+        if resume and previous.preparation_pending:
+            snapshot = linked.get("snapshot") if linked else None
+            if not isinstance(snapshot, dict) or not snapshot.get("case") or not snapshot.get("evidence"):
+                raise HTTPException(status_code=409, detail="이어서 실행할 사건의 처리 기록을 확인할 수 없습니다")
+            prepare_output = snapshot_writer(snapshot)
         try:
-            job = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request)
+            job = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request, prepare_output=prepare_output)
         except KeyError:
             raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except ValueError as exc:

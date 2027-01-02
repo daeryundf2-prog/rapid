@@ -1,4 +1,4 @@
-"""SQL conditions on the indexed times of unknown zone (``ts_wall``: ISO text, or ``YYYYMMDD`` for a day)."""
+"""SQL conditions on wall clocks and days. An optional @offset follows the date so range scans still use its prefix."""
 
 from __future__ import annotations
 
@@ -51,8 +51,11 @@ def _spans(window: Window, form: _Form, *, undecided: bool) -> tuple[list[object
     """``[first, behind the last)`` text of the clocks that can match ``window``, and of those that match for certain.
 
     A clock matches when it lies inside in every zone, with ``undecided`` when it does in at least one."""
-    first, last = (-WALL_CLOCK_MAX_WEST, WALL_CLOCK_MAX_EAST) if undecided else (WALL_CLOCK_MAX_EAST, -WALL_CLOCK_MAX_WEST)
+    west, east = -WALL_CLOCK_MAX_WEST, WALL_CLOCK_MAX_EAST
+    # WHY: The timestamp offset can move a boundary date into or out of the requested range.
+    first, last = (west, east) if undecided or form.unit == _DAY else (east, west)
     outer = [_text(window.low, first - form.unit, form, "0"), _text(window.high, last + form.unit, form, ":")]
+    first, last = (west, east) if undecided and form.unit != _DAY else (east, west)
     sure = [_text(window.low, first + form.unit, form, "0"), _text(window.high, last - form.unit, form, ":")]
     return outer, sure
 
@@ -92,8 +95,8 @@ def _range(column: str, form: _Form) -> str:
     return f"({column} > '' AND {column} >= ? AND {column} < ? AND {form.guard.format(column=column)})"
 
 
-def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, list[object]]:
-    """How many indexed clocks only their zone decides about, counted up to ``limit``; they lie at the limits of a window."""
+def boundary_sql(windows: Sequence[Window]) -> tuple[str, list[object]]:
+    """Indexed ranges containing the clocks that a change of zone can move across a window boundary."""
     parts: list[str] = []
     params: list[object] = []
     for window in windows:
@@ -104,5 +107,4 @@ def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, lis
             for low, high in limits:
                 parts.append(_range("ts_wall", form))
                 params.extend([low, high])
-    where = f"{any_of(parts)} AND sx_wall(ts_wall, ?) IS NULL"
-    return f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {where} LIMIT ?)", [*params, json.dumps(windows), limit]
+    return any_of(parts), params

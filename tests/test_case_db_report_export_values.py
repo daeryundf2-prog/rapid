@@ -55,6 +55,21 @@ def test_items_left_out_by_the_limit_are_counted(tmp_path: Path) -> None:
     assert "- Items left out by the item limit: 1" in export["report_generation_package"]["markdown_document"]
 
 
+def test_all_reviewed_items_omits_cleared_and_assignment_only_marks(tmp_path: Path) -> None:
+    database = _case(tmp_path, ["검토.txt", "취소.txt", "배정.txt"])
+    _mark(database, 1, note="검토 메모")
+    _mark(database, 2, status="relevant", note="취소한 메모", include_in_report=True)
+    _mark(database, 2, undo=1)
+    _mark(database, 3, assignee="검토팀")
+
+    export = database.export_reviewed_items(case_id="C-1", include_all=True, max_items=1)
+
+    assert [item["title"] for item in export["items"]] == ["검토.txt"]
+    assert export["summary"]["selected_item_count"] == 1
+    assert export["summary"]["omitted_item_count"] == 0
+    assert len(database.list_review_marks("C-1")) == 3
+
+
 def test_sections_of_one_export_describe_one_moment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     database = _case(tmp_path, ["a.txt"])
     _mark(database, 1, status="relevant", include_in_report=True)

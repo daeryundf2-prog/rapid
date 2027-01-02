@@ -49,8 +49,8 @@ def _with_shown_messages(group: dict[str, Any]) -> dict[str, Any]:
 
 def build_plan_response(store: RunJobStore, run_id: str) -> dict[str, Any]:
     """Plan root + ``run_id``/``run_status``/``live``/``stale``/``heartbeat_at``/``elapsed_ms``."""
-    job = get_job(store, run_id)
-    progress = run_progress_payload(job)
+    job = get_job(store, run_id, allow_superseded=True)
+    progress = run_progress_payload(job, store)
     plan = progress.get("plan") if isinstance(progress, dict) else None
     superseded_by = progress.get("superseded_by") if isinstance(progress, dict) else None
     if superseded_by:

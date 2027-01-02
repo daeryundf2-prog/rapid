@@ -221,11 +221,12 @@ def check_run_output(
     read_image_on_demand: bool = False,
     measure_space: bool = True,
     place: str | None = None,
+    fingerprint_root: Path | None = None,
 ) -> OutputCheck:
     """Check the folder a run of ``source`` would write to; nothing is left behind and nothing is written in evidence.
 
-    ``measure_space=False`` (the start of a run) skips the free-space warning, which has to
-    measure the source. ``place`` names the folder in the message when its own name is not known yet.
+    At run start (``measure_space=False``), require the evidence comparison to finish and skip
+    the free-space estimate. ``place`` names the folder when its own name is not known yet.
     """
 
     def check() -> OutputCheck:
@@ -236,9 +237,11 @@ def check_run_output(
         if problem is not None:
             return blocked(output_dir, problem)
         notes: list[str] = []
-        problem = other_evidence_problem(source, output_dir, notes)
+        problem = other_evidence_problem(source, output_dir, notes, fingerprint_root=fingerprint_root)
         if problem is not None:
             return blocked(output_dir, problem)
+        if notes:
+            return OutputCheck(str(output_dir), None, None, False, WARN if measure_space else BLOCK, " ".join(notes))
         if source.is_file() and path_within(str(output_dir), str(source.parent)):
             notes.append("증거 이미지가 있는 폴더 안입니다. 증거 디스크에 쓰지 않도록 다른 폴더를 권합니다.")
         folder, problem = _existing_folder(output_dir)

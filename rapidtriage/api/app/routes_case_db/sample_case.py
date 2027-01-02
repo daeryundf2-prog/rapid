@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
-from ....core.jobs import RunJobStore
+from ....core.jobs import RunControlConflict, RunJobStore, RunOutputDirBusy
 from ....core.local_paths import ANALYSIS_OUTPUT_ROOTS_ENV, configured_root_entries
 from ....core.run import RunModeError
 from ....core.sample_case import (
@@ -34,6 +34,10 @@ def create_sample_run(store: RunJobStore, request: SampleCaseRunRequest) -> dict
     else:
         output_dir = Path.home() / ".rapidtriage" / "sample-case"
     try:
+        busy = store.busy_output_dir_job(output_dir / "run-output")
+        if busy:
+            raise RunOutputDirBusy(busy)
+        store.check_output_replacement(output_dir / "run-output")
         sample_payload = run_sample_workflow(
             output_dir,
             mode=request.mode,
@@ -46,6 +50,8 @@ def create_sample_run(store: RunJobStore, request: SampleCaseRunRequest) -> dict
             "sample": sample_payload,
             "run": job.to_dict(include_summary=True),
         }
+    except (RunOutputDirBusy, RunControlConflict) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (SampleCaseError, RunModeError, OSError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

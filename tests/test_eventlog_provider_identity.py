@@ -38,6 +38,26 @@ class ProviderIdentityTests(unittest.TestCase):
                 self.assertEqual(other["message_rendering"]["status"], "no-template-available")
                 self.assertEqual(other["event_category"], "event")
 
+    def test_session_inputs_keep_the_provider_of_forwarded_logons(self):
+        from rapidtriage.artifacts.windows.eventlog.logon_sessions import (
+            build_logon_session_records,
+            logon_session_input_record,
+        )
+
+        guid = "{54849625-5478-4994-A5BA-3E3B0328C30D}"
+        inputs = []
+        for name, identity, channel, user in (
+            ("-", guid, "ForwardedEvents", "forwarded"),
+            ("-", "-", "Security", "local"),
+            ("Microsoft Windows security auditing.", "", "Security", "display"),
+            ("MicrosoftWindowsSecurityAuditing", guid, "Security", "other"),
+            ("", "{00000000-0000-0000-0000-000000000001}", "Security", "unknown"),
+        ):
+            details = self.export(EventID=4624, Channel=channel, ProviderName=name, ProviderGuid=identity, TargetUserName=user)
+            inputs.append(logon_session_input_record(eventlog.event_record(Path("events.json"), "eventlog-event", details)))
+        sessions = build_logon_session_records(Path("."), inputs)
+        self.assertEqual([row.details["user_name"] for row in sessions], ["forwarded", "local", "display"])
+
     def test_catalog_family_alias_requires_the_registered_provider(self):
         catalog = {"defender": {"1116": {"message": "catalog detection"}}}
         fields = {"EventID": 1116, "Channel": "Application"}

@@ -480,7 +480,7 @@ def icloud_product_family(*, service: str, artifact_type: str, source_path: str)
         return "icloud-photos"
     if "drive" in lowered or artifact_type == "cloud-file":
         return "icloud-drive"
-    if "mail" in lowered or artifact_type == "cloud-mail":
+    if artifact_type == "cloud-mail" or (artifact_type != "cloud-account" and "mail" in lowered):
         return "icloud-mail"
     if "device" in lowered:
         return "device-association"

@@ -32,7 +32,16 @@ from pathlib import Path
 
 from ... import __version__
 from ..doctor import default_app_data_dir
-from .schema import EVENTS, FORBIDDEN_NAME_WORDS, SCHEMA_VERSION, clean_props
+from ..json_safe import unique_json_object
+from .schema import (
+    EVENTS,
+    FORBIDDEN_NAME_WORDS,
+    SCHEMA_VERSION,
+    VERSION,
+    clean_props,
+    clean_value,
+    latency_bucket,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +54,7 @@ EVENT_FILE_GLOB = "events-*.jsonl"
 _OFF_VALUES = frozenset({"0", "off", "false", "no", "disabled"})
 _SESSION_ID = re.compile(r"[A-Za-z0-9\-]{8,64}")
 _HID = re.compile(r"[0-9a-f]{16}")
+_EVENT_TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?[0-5]\d)", re.ASCII)
 _PATH_LIKE = re.compile(r"[\\/]|^[A-Za-z]:|^~")
 
 #: ``X-RapidTriage-Session`` of the API request being served (set by the app middleware).
@@ -68,13 +78,15 @@ def activate_for_process() -> None:
 def read_settings(directory: Path | None = None) -> dict[str, object]:
     path = (directory or telemetry_dir()) / SETTINGS_FILE
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
+        if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+            raise ValueError("expected a boolean recording setting")
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         LOGGER.warning("telemetry settings unreadable (%s); recording stays off", type(exc).__name__)
         return {"enabled": False, "unreadable": True}
-    return payload if isinstance(payload, dict) else {}
+    return payload
 
 
 def write_settings(*, enabled: bool, directory: Path | None = None) -> Path:
@@ -174,7 +186,7 @@ def privacy_violations(record: Mapping[str, object]) -> list[str]:
     problems: list[str] = []
     props = record.get("props")
     for key, value in (props.items() if isinstance(props, Mapping) else ()):
-        if FORBIDDEN_NAME_WORDS & set(str(key).lower().split("_")):
+        if not FORBIDDEN_NAME_WORDS.isdisjoint(str(key).lower().split("_")):
             problems.append(f"forbidden property name {key}")
         if isinstance(value, str) and _PATH_LIKE.search(value):
             problems.append(f"path-like value in {key}")
@@ -252,15 +264,72 @@ def record(
     return True
 
 
-def iter_events(directory: Path | None = None) -> Iterator[dict[str, object]]:
+_EVENT_DECODER = json.JSONDecoder(object_pairs_hook=unique_json_object)
+
+
+def _parse_event(line: bytes) -> dict[str, object]:
+    item = _EVENT_DECODER.decode(line.decode("utf-8"))
+    if not isinstance(item, dict) or not isinstance(item.get("event"), str) or not item["event"]:
+        raise ValueError("invalid event")
+    stamp = item.get("ts")
+    if not isinstance(stamp, str) or not _EVENT_TIME.fullmatch(stamp):
+        raise ValueError("expected a timestamp with an offset")
+    dt.datetime.fromisoformat(stamp)
+    for key in ("install_hid", "session_id", "case_hid", "run_hid"):
+        if item.get(key) is not None and not isinstance(item[key], str):
+            raise ValueError("invalid event id")
+    props = item.get("props", {})
+    if not isinstance(props, dict):
+        raise ValueError("invalid event properties")
+    for value in props.values():
+        if isinstance(value, (dict, list, float)) or (type(value) is int and not 0 <= value <= sys.float_info.max):
+            raise ValueError("invalid property value")
+    # WHY: Early schema v1 logs stored milliseconds locally. Only latency buckets may leave the machine.
+    if item["event"] in ("search_results_returned", "timeline_entered") and "latency_ms" in props:
+        if item.get("schema_version") != 1 or type(props["latency_ms"]) is not int or "latency_bucket" in props:
+            raise ValueError("invalid legacy latency")
+        props["latency_bucket"] = latency_bucket(props.pop("latency_ms"))
+    return item
+
+
+def valid_export_record(item: Mapping[str, object]) -> bool:
+    """Only the envelope and property shapes the recorder can write belong in a bundle."""
+    if item.keys() != {"ts", "schema_version", "event", "install_hid", "session_id", "case_hid", "run_hid", "app_version", "os", "props"}:
+        return False
+    session = item["session_id"]
+    version = item["app_version"]
+    if (
+        type(item["schema_version"]) is not int or item["schema_version"] != SCHEMA_VERSION
+        or not item["install_hid"] or item["os"] not in ("windows", "macos", "linux", "other")
+        or not isinstance(version, str) or not VERSION.fullmatch(version)
+        or (session is not None and not _SESSION_ID.fullmatch(session))
+    ):
+        return False
+    specs = EVENTS.get(item["event"])
+    if specs is None:
+        return False
+    for key, value in item["props"].items():
+        spec = specs.get(key)
+        if spec is None or value is None:
+            return False
+        if spec.kind == "hid":
+            if not isinstance(value, str) or not _HID.fullmatch(value):
+                return False
+        elif clean_value(spec, value) != value:
+            return False
+    return not privacy_violations(item)
+
+
+def iter_events(directory: Path | None = None, *, strict: bool = False) -> Iterator[dict[str, object]]:
     """Every parsed record of the local log, oldest file first (unparseable lines are skipped with a warning)."""
     for path in sorted((directory or telemetry_dir()).glob(EVENT_FILE_GLOB)):
-        with path.open(encoding="utf-8") as handle:
+        with path.open("rb") as handle:
             for number, line in enumerate(handle, start=1):
                 try:
-                    item = json.loads(line)
-                except json.JSONDecodeError:
-                    LOGGER.warning("telemetry log %s line %d is not JSON; skipped", path.name, number)
+                    item = _parse_event(line)
+                except (ValueError, RecursionError) as exc:
+                    if strict:
+                        raise ValueError(f"invalid telemetry record at line {number}") from exc
+                    LOGGER.warning("telemetry log %s line %d is invalid; skipped", path.name, number)
                     continue
-                if isinstance(item, dict):
-                    yield item
+                yield item

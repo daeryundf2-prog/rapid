@@ -12,6 +12,8 @@ from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import (
     Budget,
     QueryRequest,
+    SearchOptions,
+    run_count,
     run_hashes,
     run_query,
 )
@@ -42,6 +44,87 @@ class IndexedRowsCase(unittest.TestCase):
 
 
 class IndexedTextTests(IndexedRowsCase):
+    def test_only_unresolved_exclusions_mark_the_returned_rows(self) -> None:
+        tail = " 가" * 900
+        self.build([
+            {"artifact_type": "decision", "details": {"message": "승인 완료" + tail + "반려"}},
+            {"artifact_type": "decision", "details": {"message": "승인 완료 반려" + tail}},
+            {"artifact_type": "decision", "details": {"message": "승인 완료"}},
+            {"details": {"message": "powershell hidden" + tail}},
+        ])
+        cases = [
+            ("-반려", [0, 2, 3], [0, 3], False),
+            ("-반려 -malware", [0, 2, 3], [0, 3], False),
+            ("승인 -반려", [0, 2], [0], False),
+            ('"승인 완료" AND NOT "반려"', [0, 2], [0], False),
+            ("type:decision -(반려 OR malware)", [0, 2], [0], False),
+            ("(승인 OR powershell) -re:/반./", [0, 2, 3], [0, 3], False),
+            ("powershell -malware", [3], [3], False),
+            ("승인 OR -반려", [0, 1, 2, 3], [3], False),
+            ("type:decision (승인 OR -반려)", [0, 1, 2], [], True),
+            ("type:decision 승인", [0, 1, 2], [], True),
+            ("type:decision NOT NOT 승인", [0, 1, 2], [], True),
+            ("type:decision -승인", [], [], True),
+            ("type:decision -re:/승. 완료/", [], [], True),
+            ("type:decision 미확인", [], [], False),
+            ("type:decision (미확인 AND -승인)", [], [], True),
+            ("-type:decision powershell", [3], [], True),
+        ]
+        counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, *_ in cases], SearchOptions(), offset=0, budget=Budget(15))
+        for (q, expected, flagged, exact), item in zip(cases, counts["items"], strict=True):
+            with self.subTest(q=q):
+                self.assertEqual((item["count"], item["count_exact"]), (len(expected), exact))
+                for full in (False, True):
+                    result = self.query(q, aggregates=full)
+                    self.assertEqual([row["locator"] for row in result["rows"]], [f"/artifacts/{i}" for i in expected])
+                    marks = [row["locator"] for row in result["rows"] if row["flags"]["exclusion_unverified"]]
+                    self.assertEqual(marks, [f"/artifacts/{i}" for i in flagged])
+                    notices = [text for text in item["warnings"] if "제외어" in text]
+                    self.assertEqual([text for text in result["query"]["parsed"]["warnings"] if "제외어" in text], notices)
+                    self.assertEqual(len(notices), int(bool(flagged)))
+                    if notices:
+                        self.assertIn(f"{len(flagged)}건", notices[0])
+                    if full:
+                        self.assertEqual(result["page"]["total_exact"], exact)
+                        self.assertEqual(result["facets"]["exact"], exact)
+                    else:
+                        self.assertEqual(result["truncated"], not exact)
+
+    def test_exclusion_count_is_for_the_result_across_pages(self) -> None:
+        self.build([{"details": {"message": "powershell hidden " + "z" * 1300}}] * 10)
+        for full in (False, True):
+            page = self.query("powershell -malware", aggregates=full, limit=3)
+            seen = []
+            while True:
+                self.assertTrue(any("10건" in note and "제외어" in note for note in page["query"]["parsed"]["warnings"]))
+                seen.extend(row["locator"] for row in page["rows"] if row["flags"]["exclusion_unverified"])
+                if not (cursor := page["page"]["next_cursor"]):
+                    break
+                page = self.query("powershell -malware", aggregates=full, limit=3, cursor=cursor)
+            self.assertEqual(seen, [f"/artifacts/{i}" for i in range(10)])
+
+    def test_exclusion_on_an_index_without_the_truncation_summary(self) -> None:
+        self.build([{"details": {"message": "승인" + " 가" * 900}}])
+        meta = index_meta(self.index)
+        del meta["summary"]["truncated_by_domain"]
+        result = run_query(self.index, meta, QueryRequest("승인 -반려"), budget=Budget(15))
+        self.assertTrue(result["rows"][0]["flags"]["exclusion_unverified"])
+        self.assertFalse(result["page"]["total_exact"])
+
+    def test_interrupted_negative_keeps_checked_rows_inside_the_last_batch(self) -> None:
+        from rapidtriage.core.search_index.engine.budget import Interrupted
+        from rapidtriage.core.search_index.regex_guard import GuardedRegex, RowTimeout
+
+        self.build([{"details": {"message": "검토용"}}] * 5)
+        outcomes = [None, (0, 1), RowTimeout(), None, Interrupted("시간 한도")]
+        with mock.patch.object(GuardedRegex, "search", side_effect=outcomes):
+            result = self.query("검토용 NOT re:/제./")
+        self.assertFalse(result["page"]["total_exact"])
+        self.assertEqual(
+            [(row["locator"], row["flags"]["exclusion_unverified"]) for row in result["rows"]],
+            [("/artifacts/0", False), ("/artifacts/2", True), ("/artifacts/3", False)],
+        )
+
     def test_text_behind_a_nul_character_is_searchable(self) -> None:
         self.build([{"details": {"message": "앞부분\x00숨은단어 뒤"}}, {"details": {"message": "무관"}}])
         for keyword in ("앞부분", "숨은단어", "hidden OR 숨은단어"):
@@ -194,6 +277,65 @@ class HashLookupTests(IndexedRowsCase):
 
 
 class IncrementalTests(IndexedRowsCase):
+    def test_cut_text_and_uncertain_clock_cannot_rule_each_other_out(self) -> None:
+        self.build([{"details": {"message": "정상자료"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"path": "통지.png", "details": {"text": "가" * 35000 + "끝표시", "timestamp": "2025-05-28"}},
+        ])
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        cases = [
+            ("in:analysis 끝표시 time:2025-05-28", False),
+            ("in:analysis NOT 끝표시 afterhours:true", False),
+            ("in:analysis 끝표시 time:2024-05-28", True),
+            ("in:files 끝표시 afterhours:true", True),
+        ]
+        counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, _ in cases],
+                           SearchOptions(), offset=0, budget=Budget(15))
+        for (q, exact), item in zip(cases, counts["items"], strict=True):
+            with self.subTest(q=q):
+                page = self.query(q)["page"]
+                self.assertEqual((page["total"], page["total_exact"]), (0, exact))
+                self.assertEqual((item["count"], item["count_exact"]), (0, exact))
+                self.assertEqual(self.query(q, aggregates=False)["truncated"], not exact)
+
+    def test_cut_ocr_does_not_lower_totals_outside_its_scope(self) -> None:
+        self.build([{"details": {"message": "정상자료"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"artifact_type": "ocr-batch-row", "path": "통지.png", "details": {"text": "가" * 35000 + "끝표시"}},
+        ])
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        terms = [
+            ("in:docs 끝표시", 0, True),
+            ("type:sample-row 정상자료", 1, True),
+            ("(in:docs OR in:artifacts) 정상자료", 1, True),
+            ("in:media NOT (끝표시 AND in:docs)", 1, True),
+            ("in:analysis 끝표시", 0, False),
+            ("in:media NOT 끝표시", 1, False),
+            ("in:docs OR 끝표시", 0, False),
+        ]
+        counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, _, _ in terms],
+                           SearchOptions(), offset=0, budget=Budget(15))
+        for (q, count, exact), item in zip(terms, counts["items"], strict=True):
+            with self.subTest(q=q):
+                page = self.query(q)["page"]
+                self.assertEqual((page["total"], page["total_exact"]), (count, exact))
+                self.assertEqual((item["count"], item["count_exact"]), (count, exact))
+                self.assertEqual(any("잘린 행" in text for text in item["warnings"]), not exact)
+
+    def test_ocr_text_keeps_its_searchable_tail_after_refresh(self) -> None:
+        self.build([{"details": {"message": "첨부"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        text = "가" * 31000 + "통지완료"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"artifact_type": "ocr-batch-row", "path": "통지.png", "details": {"text": text, "text_length": len(text)}},
+        ])
+        for mode in ("full", "incremental"):
+            build_search_index(self.run_dir, self.summary, mode=mode, analysis_ids=[analysis_id])
+            self.assertEqual(self.found("통지완료"), [0])
+            self.assertTrue(self.query("통지완료")["page"]["total_exact"])
+
     def test_indexing_an_analysis_again_does_not_count_its_cuts_twice(self) -> None:
         self.build([{"details": {"message": "가" * 2000}}])
         analysis_id = "20251018T000000-ffffffff"

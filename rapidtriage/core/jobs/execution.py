@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..local_paths import one_spelling
@@ -23,12 +23,14 @@ def progress_belongs_to_job(progress: Mapping[str, object] | None, job: RunJob) 
     """``True`` when the progress file was started by ``job`` (not an earlier run in the same folder)."""
     if not isinstance(progress, Mapping):
         return False
+    if progress.get("run_id"):
+        return progress["run_id"] == job.run_id
     started = parse_utc(progress.get("started_at"))
     created = parse_utc(job.created_at)
     return started is None or created is None or started >= created
 
 
-def job_progress_view(job: RunJob) -> dict[str, object] | None:
+def job_progress_view(job: RunJob, superseded_message: Callable[[str], str] = SUPERSEDED_MESSAGE.format) -> dict[str, object] | None:
     """Run progress of ``job`` as served (``load_run_progress_view``).
 
     A run whose output directory was taken over by a resumed retry
@@ -41,14 +43,18 @@ def job_progress_view(job: RunJob) -> dict[str, object] | None:
             "command": "run-progress",
             "status": job.status,
             "superseded_by": job.superseded_by,
-            "message": SUPERSEDED_MESSAGE.format(job.superseded_by),
+            "message": superseded_message(job.superseded_by),
             "live": False,
             "stale": False,
             "plan": None,
         }
+    if job.retry_of_run_id and job.request.resume and not job.started_at:
+        return None
     output_dir = job.output_dir()
     progress = load_run_progress_view(output_dir) if output_dir is not None else None
-    if job.status in ACTIVE_JOB_STATUSES and not progress_belongs_to_job(progress, job):
+    # WHY: An import has its own catalog ID, distinct from the writer in the progress artifact.
+    check_owner = job.status in ACTIVE_JOB_STATUSES or (job.origin == "web" and progress and progress.get("run_id"))
+    if check_owner and not progress_belongs_to_job(progress, job):
         return None
     return progress
 
@@ -67,6 +73,7 @@ def execute_run_request(
     run_id: str | None = None,
     actor: str = "web",
     control_since: str | None = None,
+    on_output_claimed: Callable[[Path], None] | None = None,
 ) -> dict[str, object]:
     root = Path(request.approved_root) if request.approved_root else Path(request.root).expanduser().resolve()
     output_dir = (
@@ -107,6 +114,7 @@ def execute_run_request(
         memory_residue=request.memory_residue,
         actor=actor,
         control_since=control_since,
+        on_output_claimed=on_output_claimed,
         run_id=run_id,
     )
 
