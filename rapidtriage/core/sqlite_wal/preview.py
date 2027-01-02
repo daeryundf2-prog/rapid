@@ -27,7 +27,6 @@ from .trusted_diff import (
 )
 from .trusted_tools import sqlite_trusted_tool_profile
 from .wal_frames import (
-    annotate_wal_records_with_schema,
     missing_wal_info,
     parse_sqlite_wal_file,
     sqlite_wal_deleted_record_candidate_count,
@@ -65,13 +64,12 @@ def build_sqlite_wal_preview(
     wal_path = analysis_database_path.with_name(analysis_database_path.name + "-wal")
     shm_path = analysis_database_path.with_name(analysis_database_path.name + "-shm")
     database_header_profile = sqlite_database_header_profile(analysis_database_path)
+    schema_profile = sqlite_schema_profile(analysis_database_path)
     wal_info = (
-        parse_sqlite_wal_file(wal_path, max_frames=max_frames, header_profile=database_header_profile)
+        parse_sqlite_wal_file(wal_path, max_frames=max_frames, header_profile=database_header_profile, schema_profile=schema_profile)
         if wal_path.is_file()
         else missing_wal_info(wal_path)
     )
-    schema_profile = sqlite_schema_profile(analysis_database_path)
-    wal_info = annotate_wal_records_with_schema(wal_info, schema_profile)
     freelist_profile = sqlite_freelist_profile(analysis_database_path, database_header_profile)
     trusted_tool_profile = sqlite_trusted_tool_profile(
         database_path=analysis_database_path,
