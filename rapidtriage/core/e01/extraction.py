@@ -78,9 +78,9 @@ from .segments import (
 from .stage_folder import (
     OtherPartitionError,
     claim_extraction_folder,
-    clear_for_the_other_way,
     earlier_output,
     holds_extracted_files,
+    prepared_the_chosen_way,
     refuse_former_default,
     refuse_other_partition,
     stage_listing,
@@ -134,9 +134,16 @@ def extract_e01_to_directory(
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     extract_dir = resolve_e01_extract_dir(stage, checkpoint)
     source_signature = e01_source_signature(source_path, source_state)
-    if clear_for_the_other_way(stage, extract_dir, checkpoint, source_signature, partition_start_sector):
-        checkpoint = {}
-        extract_dir = resolve_e01_extract_dir(stage, checkpoint)
+
+    def prepare_again() -> E01ExtractionResult:
+        return extract_e01_to_directory(
+            e01_path, stage_dir, partition_start_sector=partition_start_sector, engine=engine, runner=runner,
+            tool_resolver=tool_resolver, stream_runner=stream_runner, on_progress=on_progress, source_state=source_state,
+        )
+
+    anew = prepared_the_chosen_way(stage, extract_dir, checkpoint, source_signature, partition_start_sector, prepare_again)
+    if anew is not None:
+        return anew
     on_demand = plan_path_for(extract_dir).is_file()
     if on_demand:
         # WHY: evidence: an unfinished run read this image on demand. Copying three million files out instead, without a word, took the
@@ -153,10 +160,7 @@ def extract_e01_to_directory(
         other_partition=partition_start_sector not in (earlier_request, earlier_selection),
     )
     if set_aside:
-        result = extract_e01_to_directory(
-            e01_path, stage_dir, partition_start_sector=partition_start_sector, engine=engine, runner=runner,
-            tool_resolver=tool_resolver, stream_runner=stream_runner, on_progress=on_progress, source_state=source_state,
-        )
+        result = prepare_again()
         return replace(result, warnings=(*set_aside, *result.warnings))
     stage.mkdir(parents=True, exist_ok=True)
     mount_dir.mkdir(parents=True, exist_ok=True)

@@ -36,7 +36,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from itertools import islice
+from itertools import islice, zip_longest
 from multiprocessing.connection import Connection, Listener
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -52,9 +52,8 @@ from .ewf_chunks import EwfDamageError, structure_digest
 from .extraction_failures.stage_files import (
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
-    E01_STAGE_STATUS_NAME,
-    RAW_IMAGE_STAGE_STATUS_NAME,
 )
+from .local_paths import lexically_within, names_remote_or_device, path_within
 from .native_engines import E01_MATERIALIZE_ENV, PYTHON
 from .source_paths import recorded_path
 from .sqlite_files import sqlite_file_uri
@@ -78,6 +77,7 @@ _FILE_PATH_FLOOR = 260
 _KEY_ENV = "RAPIDTRIAGE_ON_DEMAND_KEY"
 _CREATE_THREADS = 8
 _READ_CHUNK = 8 << 20
+_BLOCK_BYTES = 4096
 AHEAD_BYTES = 512 << 20
 AHEAD_FILE_BYTES = 16 << 20
 _AHEAD_FILES = 4000
@@ -109,13 +109,59 @@ _IMAGE_CHANGED = (
     "원본 이미지에서 읽은 내용이 처리할 때 기록한 해시와 다릅니다. 이미지가 바뀌었거나 읽기에 실패했습니다. "
     "이 내용은 쓰지 않았습니다."
 )
+_IN_EVIDENCE = (
+    "이 결과 폴더는 증거로 지정한 폴더({folder}) 안에 있습니다. 증거를 바꾸지 않으려고 이미지에서 파일을 꺼내지 않았습니다. "
+    "결과 폴더를 증거 밖으로 옮긴 뒤 여십시오."
+)
+_FOREIGN_CONTENT = "결과 폴더의 파일이 원본 이미지의 내용과 다릅니다. 이미지에 없는 내용을 지우지 않으려고 이 결과의 파일을 열지 않았습니다: {name}"
+_LEFT_EMPTY = (
+    "처리 결과의 자리 파일이라 원본 내용이 아니라 빈 값(0)이 들어 있습니다. 내용을 내주지 않았습니다. "
+    "그 결과를 콘솔에서 열거나, 명령에 그 결과 폴더를 지정하거나, 원본 이미지를 쓰십시오."
+)
 _LOG = logging.getLogger(__name__)
+
+
+def remember_evidence(path: str | os.PathLike[str]) -> None:
+    """From now on this process changes nothing below ``path``, which was given as evidence, whatever lies in it."""
+    _evidence_folders.add(os.path.abspath(path))
+    if not names_remote_or_device(os.fspath(path)):
+        _evidence_folders.add(os.path.realpath(path))
+    for server in _reading_below(path):
+        # WHY: evidence: the files that this process filled for a look go back now, before anything reads them as evidence, and not meanwhile.
+        if server.reviewing:
+            stop_lazy_tree(server.extract_dir)
+            serve_when_needed(server.extract_dir)
+
+
+def _evidence_around(extract_dir: Path) -> str:
+    places = {os.path.abspath(extract_dir), os.path.realpath(extract_dir)}
+    return next((folder for folder in sorted(_evidence_folders) if any(lexically_within(place, folder) for place in places)), "")
+
+
+def _refuse_in_evidence(extract_dir: Path) -> None:
+    """Every process that writes into a tree, and the tree itself, is made after this."""
+    if folder := _evidence_around(extract_dir):
+        raise OSError(errno.EIO, _IN_EVIDENCE.format(folder=folder), os.fspath(extract_dir))
+
+
+def _reading_below(folder: str | os.PathLike[str]) -> list[_Server]:
+    with _SERVERS_LOCK:
+        running = [server for server in _SERVERS.values() if server.process.poll() is None]
+    return [server for server in running if path_within(os.fspath(server.extract_dir), os.fspath(folder))]
+
+
+def processed_below(folder: Path) -> Path | None:
+    """A tree below ``folder`` that a run of this process is made from at the moment."""
+    return next((server.extract_dir for server in _reading_below(folder) if not server.reviewing), None)
 
 
 def plan_path_for(extract_dir: Path) -> Path:
     return extract_dir.parent / PLAN_FILE_NAME
 
 
+STAGE_FOLDERS = ("_e01", "_disk_image")
+"""Where a run keeps what it took out of its image, below its output folder. A plan anywhere else is evidence, or a copy of it."""
+_evidence_folders: set[str] = set()
 _NOT_CHOSEN = "이미지에서 바로 읽기를 고르지 않음"
 _replacing: contextvars.ContextVar[bool] = contextvars.ContextVar("rapidtriage_replaces_image_files", default=False)
 _asked: contextvars.ContextVar[bool] = contextvars.ContextVar("rapidtriage_read_image_on_demand", default=False)
@@ -161,6 +207,8 @@ def lazy_materialization_choice(extract_dir: Path) -> tuple[bool, str]:
         return False, _NOT_CHOSEN
     if problem := _cannot_serve():
         return False, problem
+    if _evidence_around(extract_dir):
+        return False, "결과 폴더가 증거로 지정한 폴더 안에 있음"
     if extract_dir.exists() and any(extract_dir.iterdir()):
         return False, "꺼낸 파일의 폴더가 비어 있지 않음"
     extract_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -530,39 +578,39 @@ class OnDemandTree:
         return os.path.join(self._root, *entry.relpath.split("/"))
 
     def _empty_all(self) -> None:
-        # WHY: provenance: a file filled before a crash or power cut may hold zeros where its data never reached the disk,
-        # and nothing on it says so. After an unclean end every filled file of the plan is emptied.
-        busy = []
+        # WHY: provenance: a file filled before a crash or power cut may hold zeros where its data never reached the disk, and nothing on
+        # it says so. WHY: evidence: nothing is emptied that the image does not hold, whatever folder this process was started for.
         for folder, _folders, names in os.walk(self._root):
             for name in names:
                 path = os.path.join(folder, name)
-                if os.lstat(path).st_reparse_tag == placeholder_files.PLACEHOLDER_TAG:
+                if getattr(os.lstat(path), "st_reparse_tag", 0) == placeholder_files.PLACEHOLDER_TAG:
                     continue
                 entry = _planned_entry(self._plan, os.path.relpath(path, self._root).replace(os.sep, "/"))
                 if entry is None:
                     continue
-                try:
-                    self._empty(entry)
-                except PermissionError:
-                    busy.append(entry)
-        for entry in busy:
-            # WHY: provenance: when the last server alone ended, a collector may still read the file, and waiting for it held up every other
-            # file; what it reads is what the image holds then.
-            if self._as_in_image(entry):
-                self._filled[entry.relpath] = _Filled(entry, there=True, used=time.monotonic())
-                self._filled_bytes += entry.size
-            else:
-                self._empty(entry, self._opened(placeholder_files.open_alone, entry))
+                if self._is_whole(entry):
+                    self._filled[entry.relpath] = _Filled(entry, there=True, used=time.monotonic())
+                    self._filled_bytes += entry.size
+                else:
+                    self._empty(entry, self._opened(placeholder_files.open_alone, entry))
 
-    def _as_in_image(self, entry: PlanEntry) -> bool:
-        try:
-            with open(self._path(entry), "rb") as stream:
-                return all(stream.read(len(chunk)) == chunk for chunk in self._content(entry))
-        except Exception:
-            _LOG.warning("%s was not compared with the image", entry.relpath, exc_info=True)
-            return False
+    def _is_whole(self, entry: PlanEntry) -> bool:
+        """Whether a file that was left filled holds what the image does; ``OSError`` when it holds anything else than that and zeros."""
+        whole = True
+        with self._opened(lambda path: open(path, "rb"), entry) as stream:
+            for chunk in self._content(entry):
+                left = stream.read(len(chunk))
+                if left == chunk:
+                    continue
+                whole = False
+                for found, wanted in zip_longest(_blocks(left), _blocks(chunk), fillvalue=b""):
+                    if found != wanted[: len(found)] and found.strip(b"\0"):
+                        raise OSError(errno.EIO, _FOREIGN_CONTENT.format(name=entry.relpath))
+            if stream.read(1):
+                raise OSError(errno.EIO, _FOREIGN_CONTENT.format(name=entry.relpath))
+        return whole
 
-    def _opened(self, opener: Callable[[str], placeholder_files.Handle], entry: PlanEntry) -> placeholder_files.Handle:
+    def _opened(self, opener: Callable[[str], Any], entry: PlanEntry) -> Any:
         """``opener`` on the file, tried again while a virus scanner or a backup refuses to share it."""
         deadline = time.monotonic() + (0 if entry.relpath in self._kept_shut else _BUSY_SECONDS)
         while True:
@@ -868,6 +916,7 @@ class _Server:
 
     def __init__(self, extract_dir: Path, *, reviewing: bool) -> None:
         """``reviewing``: the server shows files of a finished run, ends when it is idle and adds nothing to the results."""
+        _refuse_in_evidence(extract_dir)
         package_root = os.fspath(Path(__file__).resolve().parents[2])
         self.extract_dir = extract_dir
         self.reviewing = reviewing
@@ -935,6 +984,7 @@ def project_catalog_tree(
         "partition_size": int(partition_size),
         "mft_copy": None if mft_path is None else os.path.relpath(mft_path, extract_dir.parent),
     }
+    _refuse_in_evidence(extract_dir)
     planned = _lay_out(extract_dir, meta, catalog_path, catalog)
     with _SERVERS_LOCK:
         _Server(extract_dir, reviewing=False).serve()
@@ -969,12 +1019,15 @@ def serve_when_needed(extract_dir: Path) -> bool:
 
 def _served_beside(plan: Path) -> Path:
     """The tree a plan describes: it stays beside its plan when the run folder is moved or renamed."""
-    return plan.parent / recorded_path(str(read_plan_meta(plan)["extract_dir"])).name
+    name = recorded_path(str(read_plan_meta(plan)["extract_dir"])).name
+    if name not in TREE_NAMES:
+        raise ValueError(f"no extraction folder: {name}")
+    return plan.parent / name
 
 
 def on_demand_problem(path: Path) -> str:
     """Why the bytes of an on-demand evidence file cannot be read here, in Korean; empty for any other file."""
-    tree = next((folder for folder in path.parents if folder.name in TREE_NAMES and plan_path_for(folder).is_file()), None)
+    tree = on_demand_open.tree_root(path)
     if tree is None or path.is_dir():
         return ""
     try:
@@ -990,50 +1043,58 @@ def on_demand_problem(path: Path) -> str:
         return _IMAGE_MOVED.format(image=missing) if missing else exc.strerror or str(exc)
 
 
-def tree_of(path: Path) -> Path | None:
-    """The on-demand tree of an earlier run that ``path`` is, or lies in.
-
-    WHY: security: only the outermost extraction counts; what lies in it is evidence, also a plan that a Rapid on the examined PC wrote."""
-    for folder in reversed((path, *path.parents)):
-        if folder.name in TREE_NAMES:
-            if plan_path_for(folder).is_file():
-                return folder
-            if any((folder.parent / name).is_file() for name in (E01_STAGE_STATUS_NAME, RAW_IMAGE_STAGE_STATUS_NAME)):
-                return None
-    return None
-
-
 @contextlib.contextmanager
-def serving_opened_trees() -> Iterator[None]:
-    """Serve the tree of every evidence file that this process opens meanwhile, in whatever way a command came to its path."""
-    known: dict[str, bool] = {}
-
-    def find(path: str) -> bool:
-        folder = os.path.dirname(path)
-        if folder not in known:
-            tree = tree_of(Path(folder))
-            known[folder] = tree is not None and serve_when_needed(tree)
-            return known[folder]
-        # WHY: provenance: its tree is attached already, under another spelling than that of this path.
-        return False
-
-    on_demand_open.find_trees(find)
+def serving_results(output_dir: Path | None) -> Iterator[None]:
+    """Serve the trees of the run folder that a command was given as a result, for as long as the command runs."""
+    plans = [] if output_dir is None else plans_below(output_dir)
+    if output_dir is not None:
+        ensure_lazy_trees_below(output_dir)
     try:
         yield
     finally:
-        on_demand_open.find_trees(None)
+        for plan in plans:
+            with contextlib.suppress(OSError, sqlite3.Error, ValueError, KeyError):
+                stop_lazy_tree(_served_beside(plan))
 
 
-def serve_now(path: Path) -> None:
-    """Serve the tree that a command names itself, for the processes that it starts too; ``OSError`` with the reason in Korean."""
-    tree = tree_of(path)
-    if tree is not None and serve_when_needed(tree):
-        ensure_lazy_tree(tree, reviewing=True)
+def left_without_content(path: Path) -> str:
+    """Why the bytes of ``path`` must not be taken for evidence, or an empty text: a reader of an image that was cut off left zeros in it.
+
+    Only looks. WHY: evidence: the names beside the file say what it could be; that it lacks what the plan lists and holds zeros says it is."""
+    for folder in path.parents:
+        plan = plan_path_for(folder)
+        if folder.name not in TREE_NAMES or not plan.is_file() or on_demand_open.tree_root(path) is not None:
+            continue
+        try:
+            # WHY: evidence: without "immutable", SQLite may write beside a database.
+            with contextlib.closing(sqlite3.connect(sqlite_file_uri(plan, "mode=ro&immutable=1"), uri=True)) as con:
+                entry = _planned_entry(con, path.relative_to(folder).as_posix())
+            if entry is not None and not entry.is_dir and _lacks_content(path, entry):
+                note = _LEFT_EMPTY
+                on_demand_open.note_refused(path, note)
+                return note
+        except (OSError, sqlite3.Error, TypeError):
+            continue
+    return ""
+
+
+def _lacks_content(path: Path, entry: PlanEntry) -> bool:
+    digest, zeros, left = hashlib.sha256(), False, entry.digest_length
+    with path.open("rb") as stream:
+        while chunk := stream.read(min(_READ_CHUNK, left)):
+            digest.update(chunk)
+            left -= len(chunk)
+            zeros = zeros or any(not piece.strip(b"\0") for piece in _blocks(chunk))
+    return zeros and digest.digest() != entry.digest
+
+
+def _blocks(data: bytes) -> Iterator[bytes]:
+    return (data[start : start + _BLOCK_BYTES] for start in range(0, len(data), _BLOCK_BYTES))
 
 
 def plans_below(output_dir: Path) -> list[Path]:
     """The plans of the on-demand trees in the results of a run."""
-    return [*output_dir.glob(PLAN_FILE_NAME), *output_dir.glob(f"*/{PLAN_FILE_NAME}")]
+    return [plan for stage in STAGE_FOLDERS if (plan := output_dir / stage / PLAN_FILE_NAME).is_file()]
 
 
 def trees_unreadable(output_dir: Path) -> str:
@@ -1166,7 +1227,8 @@ def main(extract_dir: Path, pipe: str, *, reviewing: bool) -> int:
     except Exception as exc:
         # WHY: the parent copies the evidence or reports the reason; a traceback in the server log alone would hide it.
         _LOG.exception("the on-demand tree is not served")
-        _say({"problem": getattr(exc, "strerror", None) or f"{type(exc).__name__}: {exc}"})
+        missing = missing_segment(meta)
+        _say({"problem": _IMAGE_MOVED.format(image=missing) if missing else getattr(exc, "strerror", None) or f"{type(exc).__name__}: {exc}"})
         return 1
     threading.Thread(target=_listen, args=(listener, tree), name="rapidtriage-lazy-tree-listener", daemon=True).start()
     _say({})

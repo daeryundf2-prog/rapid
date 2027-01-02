@@ -12,7 +12,12 @@ from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
 from .. import collection_index, on_demand_open, telemetry
 from ..approved_inputs import FileIdentity
-from ..e01_lazy import finish_run_reading, reading_images_on_demand
+from ..e01_lazy import (
+    finish_run_reading,
+    processed_below,
+    reading_images_on_demand,
+    remember_evidence,
+)
 from ..evidence_state import LIVE, OUTPUT_INSIDE, EvidenceState, evidence_state
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
@@ -203,6 +208,12 @@ def run_triage_mode(
     )
     if output_check.level == BLOCK:
         raise OutputFolderRefused(output_check.message)
+    remember_evidence(source_path)
+    if source_path.is_dir() and (tree := processed_below(source_path)) is not None:
+        raise OutputFolderRefused(
+            f"증거 폴더 안에서 다른 처리 작업이 결과를 만들고 있어 처리하지 않았습니다: {tree}. 처리하는 동안 증거가 바뀌기 때문입니다. "
+            "그 작업이 끝난 뒤 다시 하세요."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     with _claimed_output_dir(output_dir):
         # A resumed run reuses stage outputs (manifest/docs/files/timeline/...)

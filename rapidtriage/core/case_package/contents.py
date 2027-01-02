@@ -18,6 +18,7 @@ from ..e01_lazy import (
     FILLED_FILE_NAME,
     PLAN_FILE_NAME,
     SERVER_LOG_NAME,
+    STAGE_FOLDERS,
     STATS_FILE_NAME,
 )
 from ..evidence_text import plain_text
@@ -152,7 +153,7 @@ def only_for_one_pc(inside: str) -> bool:
     WHY: format: the plan of an image that is read on demand names files of that PC, and a program is started for it.
     WHY: evidence: the program looks for them at these places only; a file with such a name anywhere else is evidence."""
     *folders, name = one_spelling(inside).split("/")
-    return not folders and name in (RUN_LOCK_NAME, RECEIVED_NAME, RECEIVED_FILES_NAME) or len(folders) < 2 and name in (
+    return not folders and name in (RUN_LOCK_NAME, RECEIVED_NAME, RECEIVED_FILES_NAME) or folders in ([stage] for stage in STAGE_FOLDERS) and name in (
         PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME, FILLED_FILE_NAME,
     )
 

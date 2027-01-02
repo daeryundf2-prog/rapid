@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
+import sqlite3
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
@@ -13,7 +15,7 @@ from fastapi import Depends, FastAPI
 from .... import __version__
 from ....core.case_access_policy import CASE_ACCESS_ENV
 from ....core.case_db import CaseDatabase, open_case_database
-from ....core.e01_lazy import ensure_lazy_trees_below
+from ....core.e01_lazy import ensure_lazy_trees_below, plans_below, remember_evidence
 from ....core.jobs import RunJobStore, default_job_store
 from ..analyses import ANALYSIS_RUNNER, TERMINAL_HOOKS, AnalysisOwner
 from ..body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
@@ -25,6 +27,7 @@ from ..download_log import DownloadLog
 from ..evidence_response import DEFAULT_RESPONSE, install_evidence_errors
 from ..helpers import (
     job_output_dir,
+    remember_source,
     resolve_case_db_path,
     run_output_dir_or_none,
     server_actor,
@@ -67,9 +70,30 @@ from .middleware import (
 )
 from .validation_errors import _install_validation_errors
 
+LOGGER = logging.getLogger(__name__)
+
+
+def _serve_results(store: RunJobStore, case_workspace: CaseWorkspace) -> None:
+    """Let the console read the on-demand trees of its runs. What was given as evidence is known first, so that nothing is written there."""
+    jobs = store.list()
+    for job in jobs:
+        remember_source(job)
+    try:
+        for place in case_workspace.evidence_places():
+            remember_evidence(place)
+    except sqlite3.Error as exc:
+        LOGGER.warning("the list of cases could not be read: %s", exc)
+        if any(plans_below(output_dir) for job in jobs if (output_dir := job_output_dir(job)) is not None):
+            store.add_notice("사건 목록을 읽을 수 없어, 이미지에서 꺼내지 않고 처리한 결과의 파일을 열지 않습니다. 사건 목록을 쓰는 다른 프로그램을 닫고 Rapid를 다시 시작하세요.")
+        return
+    for job in jobs:
+        output_dir = job_output_dir(job)
+        if output_dir is not None and output_dir.is_dir():
+            ensure_lazy_trees_below(output_dir)
+
 
 def _lifespan(
-    store: RunJobStore, analysis_owner: AnalysisOwner, run_waits: RunWaits, case_moves: CaseMoves
+    store: RunJobStore, case_workspace: CaseWorkspace, analysis_owner: AnalysisOwner, run_waits: RunWaits, case_moves: CaseMoves
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     """The app's startup and shutdown work."""
 
@@ -80,10 +104,8 @@ def _lifespan(
         loop = asyncio.get_running_loop()
         restore_signals = chain_stop_signals(lambda: loop.call_soon_threadsafe(run_waits.release_all))
         # WHY: on-demand E01 trees read evidence from the image only while a provider serves them; restart one per earlier run.
+        _serve_results(store, case_workspace)
         for job in store.list():
-            output_dir = job_output_dir(job)
-            if output_dir is not None and output_dir.is_dir():
-                ensure_lazy_trees_below(output_dir)
             served = run_output_dir_or_none(job)
             for folder in remove_interrupted_copies(served) if served is not None else ():
                 store.add_notice(
@@ -181,7 +203,7 @@ def create_app(
     api = FastAPI(
         title="rapidtriage local API",
         version=__version__,
-        lifespan=_lifespan(store, analysis_owner, run_waits, case_moves),
+        lifespan=_lifespan(store, case_workspace, analysis_owner, run_waits, case_moves),
         telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False},
         **DEFAULT_RESPONSE,
     )

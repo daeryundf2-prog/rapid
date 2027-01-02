@@ -156,7 +156,9 @@ class RecoveredManifestTests(unittest.TestCase):
 
             full = digests()
             write_plan(e01_lazy.plan_path_for(tree), plan_entries([], [_row("a.txt", b"xyz"), _row("b.txt", b"another size")]), {})
-            planned = digests()
+            self.assertEqual(digests(), full)
+            with mock.patch("rapidtriage.core.e01.recovered_root.is_tree", return_value=True):
+                planned = digests()
         self.assertEqual(planned, {"a.txt": hashlib.sha256(b"xyz").hexdigest(), "b.txt": full["b.txt"]})
 
 

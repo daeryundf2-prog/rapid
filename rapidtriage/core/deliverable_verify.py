@@ -37,6 +37,7 @@ from .e01_lazy import (
     FILLED_FILE_NAME,
     PLAN_FILE_NAME,
     SERVER_LOG_NAME,
+    STAGE_FOLDERS,
     STATS_FILE_NAME,
     TREE_NAMES,
 )
@@ -399,7 +400,7 @@ def _read_run_folder(check: _Verification) -> None:
         if check.files.size(name) is not None:
             check.records.setdefault(name, "")
             check.notes.append(f"{name}: 이 파일의 해시는 감사 기록에 없어 바뀌었는지 확인할 수 없습니다")
-    for plan in [name for name in check.files.names() if name.rpartition("/")[2] == PLAN_FILE_NAME and name.count("/") <= 1]:
+    for plan in [name for stage in STAGE_FOLDERS if check.files.size(name := f"{stage}/{PLAN_FILE_NAME}") is not None]:
         # WHY: provenance: the process that reads the image writes these whenever someone looks at a file, so the audit has no hash of them.
         for name in (plan.removesuffix(PLAN_FILE_NAME) + own for own in (STATS_FILE_NAME, SERVER_LOG_NAME, FILLED_FILE_NAME)):
             if check.files.size(name) is not None:
@@ -420,9 +421,9 @@ def _read_received(check: _Verification) -> None:
         return
     files = {str(name): str(digest) for name, digest in mapping(listed.get("files")).items()}
     absent = [name for name in check.expected if name not in files and check.files.size(name) is None]
-    on_demand = tuple(
-        f"{name.removesuffix(PLAN_FILE_NAME)}{tree}/" for name in absent if name.rpartition("/")[2] == PLAN_FILE_NAME for tree in TREE_NAMES
-    )
+    on_demand = tuple(f"{stage}/{tree}/" for stage in STAGE_FOLDERS if f"{stage}/{PLAN_FILE_NAME}" in absent for tree in TREE_NAMES)
+    if on_demand and not any(name.startswith(on_demand) for name in files):
+        check.add(on_demand[0], "unverified", "이미지에서 꺼낸 파일을 빼고 내보낸 사건이라 그 파일은 확인할 수 없습니다")
     for name, digest in files.items():
         if name not in check.expected and name.startswith(on_demand) or name in check.expected and program_database(name):
             # WHY: provenance: the clocks of the two PCs may differ; the case file is newer than the audit in it all the same.
@@ -430,7 +431,7 @@ def _read_received(check: _Verification) -> None:
     stayed = []
     for name in absent:
         del check.expected[name]
-        if only_for_one_pc(name) or name.rpartition("/")[2] == E01_CATALOG_FILE_NAME:
+        if only_for_one_pc(name) or name in [f"{stage}/{E01_CATALOG_FILE_NAME}" for stage in STAGE_FOLDERS]:
             check.notes.append(f"{name}: 보낸 PC에서만 쓰는 기록이라 사건 파일에 담기지 않습니다")
         else:
             stayed.append(name)

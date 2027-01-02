@@ -205,6 +205,10 @@ class OnDemandTreeTests(unittest.TestCase):
 
     def test_an_unreadable_file_says_which_image_is_missing(self) -> None:
         wanted = self.tree / "docs" / "a.txt"
+        self.assertEqual(e01_lazy.on_demand_problem(wanted), "")
+        served = mock.patch.object(e01_lazy.on_demand_open, "tree_root", return_value=self.tree)
+        served.start()
+        self.addCleanup(served.stop)
         self.assertNotIn(str(self.image), e01_lazy.on_demand_problem(wanted))
         self.image.unlink()
         self.assertIn(str(self.image), e01_lazy.on_demand_problem(wanted))

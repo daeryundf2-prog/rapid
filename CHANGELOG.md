@@ -10,7 +10,8 @@
   takes less space by about the size of the files in the image, and the run takes somewhat longer. The content of a file can be seen later
   only while the image is there, and the output folder cannot be copied with Explorer; 사건 내보내기 puts the content into the case file. The
   files are copied out all the same into a FAT32 or exFAT drive, for a split raw image, for an image with a part that cannot be read, for a FAT,
-  exFAT or UDF volume and without the Rust engine; the report says why.
+  exFAT or UDF volume and without the Rust engine; the report says why. Nothing is ever written below a folder that was given as evidence:
+  when the output folder of such a run lies in one, the files in it do not open until it is moved out.
 - Such a run that was cut off goes on with the files where they are. When the image, the chosen partition or the prepared list does not fit
   any more, it stops and says why, and deletes nothing. A run with `--overwrite` prepares the image anew when the other way is chosen.
 - A file that the image does not give while such a run reads it is named in 처리 문제 and in the report, and the run ends as partly done.

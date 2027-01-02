@@ -11,7 +11,8 @@ from itertools import islice
 from pathlib import Path
 
 from ..audit import compute_sha256
-from ..e01_lazy import TreePlan, plan_path_for
+from ..e01_lazy import TreePlan
+from ..on_demand_open import is_tree
 from ..read_ahead import read_ahead
 from .contract import DIRECT_IMAGE_HASH_LIMIT_BYTES
 
@@ -59,7 +60,7 @@ def build_recovered_root_manifest(
     max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES,
 ) -> dict[str, object]:
     entries: list[dict[str, object]] = []
-    plan = TreePlan(root) if plan_path_for(root).is_file() else None
+    plan = TreePlan(root) if is_tree(root) else None
     total_size = 0
     counts: Counter[str] = Counter()
 

@@ -99,8 +99,7 @@ class CatalogBackedIndexTests(unittest.TestCase):
         # WHY: forcing the executor's ``_scan_file`` loop (never the native scan module) means
         # ``count_reads`` sees every byte-read open the index itself performs.
         patches = [patch.dict(os.environ, {COLLECT_ENGINE_ENV: "python"})]
-        if not on_demand:
-            patches.append(patch.object(collect.index, "plan_path_for", lambda folder: folder / "no plan"))
+        patches.append(patch.object(collect.index, "is_tree", lambda folder: on_demand and Path(folder) == self.extract_dir))
         if count_reads is not None:
             real_scan_file = collect._scan_file
 

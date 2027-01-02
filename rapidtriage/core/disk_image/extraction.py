@@ -52,9 +52,9 @@ from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
 from ..e01.stage_folder import (
     claim_extraction_folder,
-    clear_for_the_other_way,
     earlier_output,
     holds_extracted_files,
+    prepared_the_chosen_way,
     refuse_former_default,
     refuse_other_partition,
     set_aside_earlier_output,
@@ -423,13 +423,23 @@ def extract_raw_image_to_directory(
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
     signed = tuple(signed_paths or image_paths)
+
+    def prepare_again() -> DiskImageExtractionResult:
+        return extract_raw_image_to_directory(
+            image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
+            partition_start_sector=partition_start_sector, on_progress=on_progress, signed_paths=signed_paths,
+            source_state=source_state, media_note=media_note,
+        )
+
     try:
-        clear_for_the_other_way(
+        anew = prepared_the_chosen_way(
             stage, stage / "filesystem", load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_STATUS_NAME),
-            raw_image_source_signature(signed, source_state), partition_start_sector,
+            raw_image_source_signature(signed, source_state), partition_start_sector, prepare_again,
         )
     except E01ExtractionError as exc:
         raise DiskImageExtractionError(str(exc)) from exc
+    if anew is not None:
+        return anew
     on_demand = plan_path_for(stage / "filesystem").is_file()
     if on_demand:
         # WHY: evidence: as for an E01 image, a run that read this image on demand goes on in the same way or says why it cannot.
@@ -446,11 +456,7 @@ def extract_raw_image_to_directory(
         stage, signed, partition_start_sector=partition_start_sector, source_state=source_state
     )
     if set_aside:
-        result = extract_raw_image_to_directory(
-            image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
-            partition_start_sector=partition_start_sector, on_progress=on_progress, signed_paths=signed_paths,
-            source_state=source_state, media_note=media_note,
-        )
+        result = prepare_again()
         return replace(result, warnings=(*set_aside, *result.warnings))
     extract_dir = stage / "filesystem"
     stage.mkdir(parents=True, exist_ok=True)
