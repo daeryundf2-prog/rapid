@@ -18,6 +18,8 @@
   `<name>.rapidcase`, on request with the original images, and shows the SHA-256 of the file. 사건 파일 가져오기 on the first screen takes
   it in as a case of its own once every file has the SHA-256 that the case file records; otherwise nothing is added. The case file has no
   password and says so. Evidence folders stay behind, and the place of evidence that did not go along is named again on the other PC.
+  Without 증거에서 꺼낸 파일 no copy of the evidence goes along, from the files of an image to those that were extracted or recovered, and both PCs
+  say how many stayed behind. Text read from documents and mail and photos in a report are results and go along.
 - Rows ticked in a list are exported from one dialog as XLSX, CSV, HTML or JSON, on request with the original files in one ZIP. Each row
   says where its file was, its size, times and what they are the times of, whether it was deleted, and its hashes: those recorded by the run
   apart from those computed at the export, with a warning when they differ. The dialog replaces 추출. Copies are not written into a folder that overlaps the evidence, and those

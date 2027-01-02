@@ -55,6 +55,7 @@ from .contents import (
     remove_folder,
     stop_if,
 )
+from .copies import is_evidence_copy, unknown_folder
 from .databases import database_problem, is_database
 from .images import image_notes, stale_hash
 
@@ -103,6 +104,7 @@ class ExportPlan:
     databases: list[Member] = field(default_factory=list)
     left_out: list[dict[str, str]] = field(default_factory=list)
     extracted_bytes: int = 0
+    extracted_count: int = 0
 
     @property
     def size(self) -> int:
@@ -176,14 +178,21 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
             raise _unreadable(f"runs/{number}/{RUN_SUMMARY_NAME}", exc) from exc
         except ValueError as exc:
             raise PackageError(f"처리 작업 {run.run_id}의 요약 파일이 손상되어 담을 수 없습니다") from exc
+        unknown: set[str] = set()
         for name, entry in _files(run.folder, f"runs/{number}", plan.left_out):
             inside = name.split("/", 2)[2]
             found = entry.stat(follow_symlinks=False)
             size = found.st_size
-            if taken_out and (inside + "/").startswith(taken_out + "/"):
+            in_image = bool(taken_out) and (inside + "/").startswith(taken_out + "/")
+            if in_image or is_evidence_copy(inside):
                 plan.extracted_bytes += size
-                if extracted:
-                    add(plan.members, name, entry.path, found)
+                plan.extracted_count += 1
+                if not extracted:
+                    if not in_image and (folder := unknown_folder(inside)):
+                        unknown.add(f"runs/{number}/{folder}")
+                    continue
+            if in_image:
+                add(plan.members, name, entry.path, found)
                 continue
             if only_for_one_pc(inside):
                 if "/" in inside or not inside.startswith((RUN_LOCK_NAME, RECEIVED_NAME)):
@@ -207,6 +216,7 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
             except OSError as exc:
                 raise _unreadable(name, exc) from exc
             add(plan.databases if size and own_database else plan.members, name, entry.path, found)
+        plan.left_out += [left_out(name, "증거의 사본일 수 있는 모르는 폴더") for name in sorted(unknown)]
     for number, image in enumerate(images, start=1):
         for part in image.parts:
             add(plan.members, f"images/{number}/{part.name}", part, part.stat())
@@ -344,6 +354,7 @@ def write_package(
         packed = {member.name for member in members}
         head = {
             "kind": KIND, "format": FORMAT, "version": __version__, "created_at": created_at, "actor": actor, "extracted_files": plan.extracted,
+            "copies_left_out": {"files": 0 if plan.extracted else plan.extracted_count, "size": 0 if plan.extracted else plan.extracted_bytes},
             "case_number": str(plan.case["case"]["case_number"]),  # type: ignore[index]
             "evidence": len(plan.case["evidence"]),  # type: ignore[arg-type]
             "runs": [{"folder": f"runs/{number}", "run_id": run.run_id, "evidence": run.evidence, "earlier": list(run.earlier)} for number, run in enumerate(plan.runs, start=1)],
