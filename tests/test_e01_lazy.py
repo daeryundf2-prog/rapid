@@ -98,6 +98,33 @@ class PlanEntryTests(unittest.TestCase):
             files = [entry.relpath for entry in plan_entries([], catalog, extract_dir=Path(root)) if not entry.is_dir]
         self.assertEqual(files, [f"{folder}/{folder}/ok.txt"])
 
+    def test_long_paths_are_reported_as_missing_from_the_copy_only(self) -> None:
+        from rapidtriage.artifacts.windows.evidence_presence import EvidenceTree
+        from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
+        from rapidtriage.core.e01.native_extraction import native_coverage_notes
+        from rapidtriage.core.run.source import extraction_left_out, files_left_out
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "fs"
+            (tree / "자료/하위/기록").mkdir(parents=True)
+            path = "자료/하위/기록/" + "긴경로/" * 62 + "계약서.hwp"
+            names = ["ok.txt", path, "_deleted_mft/42-" + "📁" * 120 + ".log"]
+            catalog = tree.parent / "catalog.jsonl"
+            catalog.write_text("".join(json.dumps(_row(name, b"x").fields) + "\n" for name in names), encoding="utf-8")
+            report = {"stats": {"errors": 0, "deleted_read_errors": 0, "short_files": 0}}
+            with mock.patch.object(e01_lazy, "_long_paths_blocked", return_value=True), mock.patch.object(e01_lazy, "create_placeholders"):
+                placed = e01_lazy._lay_out(tree, {}, catalog, {"folders": [], "report": report, "mft_bytes": None})
+            stats = placed["report"]["stats"]
+            self.assertEqual((stats["files"], stats["errors"], stats["deleted_read_errors"]), (1, 2, 1))
+            self.assertIn("파일 2개", native_coverage_notes(stats)[0][0])
+            result = SimpleNamespace(recovered_root_manifest={"native_extraction_stats": stats})
+            self.assertEqual(files_left_out(result), 2)
+            self.assertIn("경로", extraction_left_out(result))
+            (tree.parent / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps(vars(result)), encoding="utf-8")
+            evidence = EvidenceTree(tree, system_volume=False)
+            self.assertIsNone(evidence.recorded_path("C:\\" + path.replace("/", "\\")).state)
+            self.assertIs(evidence.recorded_path(r"C:\자료\하위\기록\없음.txt").state, False)
+
 
 class SameNameTests(unittest.TestCase):
     """Two evidence files never become one place in the tree."""

@@ -49,9 +49,13 @@ from .e01_extract_engine import (
     load_extract_extension,
 )
 from .ewf_chunks import EwfDamageError, structure_digest
+from .extraction_failures.recovery import extraction_path_too_long
 from .extraction_failures.stage_files import (
+    DELETED_SWEEP_DIR,
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
+    WINDOWS_MAX_DIR_PATH,
+    windows_path_length,
 )
 from .local_paths import lexically_within, names_remote_or_device, path_within
 from .native_engines import E01_MATERIALIZE_ENV, PYTHON
@@ -70,10 +74,6 @@ _STOP_WAIT_SECONDS = 600
 """A hard disk empties about 100 files a second when their directory entries are no longer in memory."""
 PLAN_VERSION = "e01-lazy-tree-v4"
 _FILETIME_UNIX_EPOCH_TICKS = 116_444_736_000_000_000
-# WHY: the same NTFS output floors as the Rust extraction (engines/rust/crates/rapid-extract/src/names.rs):
-# without the Windows long-path opt-in, mkdir fails from 248 characters and open from MAX_PATH.
-_DIR_PATH_FLOOR = 248
-_FILE_PATH_FLOOR = 260
 _KEY_ENV = "RAPIDTRIAGE_ON_DEMAND_KEY"
 _CREATE_THREADS = 8
 _READ_CHUNK = 8 << 20
@@ -292,11 +292,6 @@ def _long_paths_blocked() -> bool:
     return not ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled() if sys.platform == "win32" else False
 
 
-def _path_length(extract_dir: Path, relpath: str) -> int:
-    absolute = os.path.abspath(os.path.join(extract_dir, *relpath.split("/")))
-    return len(absolute.encode("utf-16-le")) // 2
-
-
 class PlanEntry(NamedTuple):
     """A planned file or folder, with what the catalog pass found in it.
 
@@ -344,18 +339,18 @@ def catalog_rows(catalog_path: Path) -> Iterator[CatalogRow]:
             position += len(line)
 
 
-def plan_entries(folders: Iterable[str], catalog: Iterable[CatalogRow], *, extract_dir: Path | None = None) -> Iterator[PlanEntry]:
+def plan_entries(
+    folders: Iterable[str], catalog: Iterable[CatalogRow], *, extract_dir: Path | None = None, counts: Counter[str] | None = None,
+) -> Iterator[PlanEntry]:
     """The folders, then the files of the catalog rows; a file that could not be read is left out, as in a full extraction.
 
     A record whose runs end before its declared size yields only the bytes the catalog pass read. Under ``extract_dir`` on
     Windows without the long-path opt-in, a folder from 248 or a file from 260 characters is left out too: a full extraction
     cannot create it either.
     """
-    limited_root = extract_dir if extract_dir is not None and _long_paths_blocked() else None
-
-    def refused(relpath: str, floor: int) -> bool:
-        return limited_root is not None and _path_length(limited_root, relpath) >= floor
-
+    limited_root = extract_dir.absolute() if extract_dir is not None and _long_paths_blocked() else None
+    if counts is None:
+        counts = Counter()
     known = {""}
 
     def folder_and_parents(relpath: str) -> Iterator[PlanEntry]:
@@ -365,14 +360,24 @@ def plan_entries(folders: Iterable[str], catalog: Iterable[CatalogRow], *, extra
             yield PlanEntry(relpath, True, 0)
 
     for relpath in folders:
-        if not refused(relpath, _DIR_PATH_FLOOR):
+        if limited_root is None or windows_path_length(os.path.join(limited_root, relpath)) < WINDOWS_MAX_DIR_PATH:
             yield from folder_and_parents(relpath)
     for row, head_offset, head_stored in catalog:
         relpath = str(row["path"])
-        parent = posixpath.dirname(relpath)
-        if row.get("error") is not None or refused(relpath, _FILE_PATH_FLOOR) or (parent and refused(parent, _DIR_PATH_FLOOR)):
+        failed = row.get("error") is not None
+        if failed or (limited_root is not None and extraction_path_too_long(limited_root, relpath)):
+            deleted = relpath.startswith(DELETED_SWEEP_DIR + "/")
+            counts["errors"] += 1
+            counts["deleted_read_errors"] += deleted
+            if not failed:
+                counts["long_path_skips"] += 1
+                if not deleted:
+                    units = windows_path_length(relpath)
+                    counts["shortest_skipped_path_units"] = min(units, counts.get("shortest_skipped_path_units", units))
             continue
-        yield from folder_and_parents(parent)
+        if "declared_size" in row:
+            counts["short_files"] += 1
+        yield from folder_and_parents(posixpath.dirname(relpath))
         size = int(row["size"])
         entry = PlanEntry(
             relpath, False, size, _ticks_to_ns(row.get("accessed_ticks")), _ticks_to_ns(row.get("modified_ticks")),
@@ -1183,23 +1188,13 @@ def _say(answer: Mapping[str, object]) -> None:
 
 def _lay_out(extract_dir: Path, meta: Mapping[str, object], catalog_path: Path, catalog: Mapping[str, Any]) -> dict[str, object]:
     """Write the plan and the placeholders of a tree; what the tree holds."""
-    from .e01_native import DELETED_SWEEP_DIR
-
     started = time.monotonic()
     plan_path = plan_path_for(extract_dir)
     read: Counter[str] = Counter()
 
-    def counted(rows: Iterable[CatalogRow]) -> Iterator[CatalogRow]:
-        for row in rows:
-            if row.fields.get("error") is not None:
-                read["errors"] += 1
-                read["deleted_read_errors"] += str(row.fields["path"]).startswith(DELETED_SWEEP_DIR + "/")
-            read["short_files"] += "declared_size" in row.fields
-            yield row
-
     rows = catalog_rows(catalog_path)
     try:
-        write_plan(plan_path, plan_entries(catalog["folders"], counted(rows), extract_dir=extract_dir), meta)
+        write_plan(plan_path, plan_entries(catalog["folders"], rows, extract_dir=extract_dir, counts=read), meta)
         planned_at = time.monotonic()
         create_placeholders(plan_path, extract_dir)
     except (sqlite3.IntegrityError, FileExistsError) as exc:
@@ -1219,7 +1214,7 @@ def _lay_out(extract_dir: Path, meta: Mapping[str, object], catalog_path: Path, 
     report = catalog["report"]
     stats = {**report["stats"], "files": files, "bytes": size, "deleted_files": deleted}
     for name, count in read.items():
-        stats[name] += count
+        stats[name] = stats.get(name, 0) + count
     seconds = {"plan": round(planned_at - started, 1), "placeholders": round(placed_at - planned_at, 1)}
     return {"entries": planned, "mft_bytes": catalog["mft_bytes"], "seconds": seconds, "report": {**report, "stats": stats}}
 
