@@ -247,7 +247,7 @@ class EmailClientsProvider:
         if status is not None:
             # Only Mozilla's status flags say whether a message is live; without them the state stays empty.
             deleted = "deleted-or-recovered-candidate" if status & MOZ_EXPUNGED else (deleted or "live")
-        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=raw)  # type: ignore[arg-type]
+        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=raw, truncated=truncated)  # type: ignore[arg-type]
         if status is not None:
             message["read_state"] = "읽음" if status & MOZ_READ else "읽지 않음"
             message["x_mozilla_status"] = f"{status:04x}"
@@ -263,12 +263,13 @@ class EmailClientsProvider:
             run.message_ids.add(message_id)
         return records
 
-    def _note_cut_end(self, run: _ClientRun, path: Path, records: list[ArtifactRecord], *, whole_headers: bool = True) -> None:
+    def _note_cut_end(self, run: _ClientRun, path: Path, records: list[ArtifactRecord], *, whole_headers: bool | None = True) -> None:
         """Name ``path`` when the last message in it stops before its end, and how many others do."""
         messages = [record for record in records if record.artifact_type == "email-message"]
         last = messages[-1] if messages else None
-        cut = last is not None and (bool(last.details.get("message_incomplete")) or not whole_headers)
-        if others := sum(bool(record.details.get("message_incomplete")) for record in messages) - bool(cut and last.details.get("message_incomplete")):
+        cut = whole_headers is not None and last is not None and (bool(last.details.get("message_incomplete")) or not whole_headers)
+        if others := sum(1 for record in messages if record.details.get("message_incomplete")
+                         and not record.details.get("message_bytes_truncated") and not (cut and record is last)):
             self.collection_notes.append(incomplete_mail_note(path, others))
         if cut:
             run.errors.extend(
@@ -379,8 +380,9 @@ class EmailClientsProvider:
             record.details["source_sha256"] = sha256
             record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
             self._add(run, record)
-        if complete and produced and produced[-1].details["source_index"] == index and not message.truncated:
-            self._note_cut_end(run, path, produced, whole_headers=headers_end(message.raw))
+        if complete and produced:
+            at_end = produced[-1].details["source_index"] == index and not message.truncated
+            self._note_cut_end(run, path, produced, whole_headers=headers_end(message.raw) if at_end else None)
         run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
                             "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete and all_parsed})
 

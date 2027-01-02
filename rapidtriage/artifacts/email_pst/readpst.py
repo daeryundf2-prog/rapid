@@ -62,8 +62,13 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list
     return attachments
 
 
-def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes | None = None) -> dict[str, object]:
-    from ..email.message_parts import attachment_limit_fields, incomplete_fields
+def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes | None = None, truncated: bool = False) -> dict[str, object]:
+    from ..email.message_parts import (
+        INCOMPLETE_ATTACHMENT,
+        INCOMPLETE_MESSAGE,
+        attachment_limit_fields,
+        incomplete_fields,
+    )
 
     body, charset, html = "", "", False
     try:
@@ -75,6 +80,9 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
     except (LookupError, ValueError, AttributeError):
         body = ""
     attachments = mime_attachments(message, raw=raw)
+    # A file-only message has no closing MIME delimiter to reveal a cut at a byte limit.
+    if truncated and attachments and not message.is_multipart():
+        attachments[0].update(INCOMPLETE_ATTACHMENT)
     date_text = header_text(message, "Date")
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
     parsed = parse_mail_date(date_text) if date_text else None
@@ -102,6 +110,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
         "attachments": attachments,
         **attachment_limit_fields(message, attachments, limit=MESSAGE_ATTACHMENT_LIMIT),
         **incomplete_fields(message, attachments, raw),
+        **(INCOMPLETE_MESSAGE if truncated else {}),
         "deleted_state": deleted,
         **body_fields(str(body), html=html),
         **({"body_unknown_charsets": [charset]} if charset else {}),

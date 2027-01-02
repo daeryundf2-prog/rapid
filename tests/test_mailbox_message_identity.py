@@ -110,3 +110,24 @@ class MailboxIdentityTests(unittest.TestCase):
                 self.assertEqual(next(iter(collect_mbox(self.path))).details["attachments"][0]["sha256"], digest)
                 preview = build_email_preview(self.path, ".mbox")["email"]["messages"]
                 self.assertEqual(preview[0]["attachments"][0]["sha256"], digest)
+
+    def test_file_only_message_has_the_same_hash_in_client_and_export_samples(self):
+        from rapidtriage.artifacts.email_external import parse_external_email_export
+
+        root = self.path.parent
+        store = root / "Users/kim/AppData/Roaming/Thunderbird/Profiles/x.default/Mail/Local Folders/Inbox"
+        store.parent.mkdir(parents=True)
+        envelope = b"From - Mon Jan 15 10:30:00 2024\n"
+        header = b"Subject: file\nContent-Type: application/octet-stream; name=a.bin\n"
+        second = envelope + b"Subject: next\n\nbody\n"
+        for newline in (b"\n", b"\r\n"):
+            for length, tail in ((b"", b"\n" + second), (b"Content-Length: 3\n", b"\n\n" + second), (b"Content-Length: 3\n", b"\n")):
+                with self.subTest(newline=newline, length=length, tail=tail):
+                    raw = (envelope + header + length + b"\nabc" + tail).replace(b"\n", newline)
+                    self.path.write_bytes(raw)
+                    store.write_bytes(raw)
+                    client = next(r.details for r in EmailClientsProvider().collect(root) if r.artifact_type == "email-attachment")
+                    sample = parse_external_email_export(self.path, {"relative_path": self.path.name})[0]["attachments"][0]
+                    for entry in (client, sample):
+                        self.assertEqual((entry["size"], entry["sha256"]), (3, hashlib.sha256(b"abc").hexdigest()))
+                    self.assertEqual(b"".join(file_attachment(self.path, 1, 1).blocks()), b"abc")

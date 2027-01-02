@@ -71,3 +71,47 @@ class ThunderbirdMboxTests(unittest.TestCase):
                 self.assertEqual(messages[1]["deleted_state"], "deleted-or-recovered-candidate")
                 attachment, = [r.details for r in rows if r.artifact_type == "email-attachment"]
                 self.assertEqual((attachment["message_subject"], attachment["source_index"]), ("deleted", 1))
+
+    def test_time_range_and_subject_in_body_are_not_a_new_message(self) -> None:
+        body = "Agenda\nFrom 09:00 to 10:00 in 2024\nSubject: tea\n\nSee you"
+        self.box.write_bytes(fx.mbox(fx._message("First", "one@example.org", body=body)))
+        message, = [r.details for r in EmailClientsProvider().collect(self.root) if r.artifact_type == "email-message"]
+        self.assertEqual(message["body_preview"], " ".join(body.split()))
+
+    def test_cut_file_only_message_marks_the_hash_as_partial(self) -> None:
+        header = b"Subject: file\nContent-Type: application/octet-stream; name=a.bin\n\n"
+        self.box.write_bytes(fx.mbox(header + b"abcdef"))
+        limited = partial(iter_mbox_messages, message_limit=len(header) + 3)
+        with patch("rapidtriage.artifacts.email_clients.provider.iter_mbox_messages", limited):
+            rows = list(EmailClientsProvider().collect(self.root))
+        message, = [r.details for r in rows if r.artifact_type == "email-message"]
+        attachment, = [r.details for r in rows if r.artifact_type == "email-attachment"]
+        self.assertEqual((message["message_incomplete"], message["incomplete_attachment_count"]), (True, 1))
+        for entry in (message["attachments"][0], attachment):
+            self.assertEqual(entry["sha256"], hashlib.sha256(b"abc").hexdigest())
+            self.assertEqual(entry["hash_scope"], "available-part")
+        self.assertFalse(any(r.artifact_type == "collection-error" for r in rows))
+
+    def test_unreadable_last_message_does_not_hide_an_earlier_cut(self) -> None:
+        cut = b"Subject: first\nContent-Type: multipart/mixed; boundary=B\n\n--B\nContent-Type: text/plain\n\nabc\n"
+        broken = b"Subject: broken\nContent-Disposition: attachment; filename*=utf-8\x00''hi\n\nbad\n"
+        self.box.write_bytes(fx.mbox(cut, broken))
+        provider = EmailClientsProvider()
+        rows = list(provider.collect(self.root))
+        self.assertEqual([r.details["source_index"] for r in rows if r.details.get("parser_error")], [1])
+        self.assertTrue(any("메일 1통" in note for note in provider.collection_notes))
+
+    def test_read_budget_at_or_inside_the_next_envelope_preserves_the_first_file(self) -> None:
+        envelope = b"From - Mon Jan 15 10:30:00 2024\r\n"
+        first = b"Subject: first\r\nContent-Type: application/octet-stream; name=a.bin\r\n\r\nabc"
+        data = envelope + first + b"\r\n" + envelope + b"Subject: next\r\n\r\nbody"
+        self.box.write_bytes(data)
+        end = data.index(envelope, 1)
+        for limit in (end, end + 4, len(data)):
+            with self.subTest(limit=limit):
+                digest = hashlib.sha256()
+                messages = list(iter_mbox_messages(self.box, read_limit=limit, digest=digest))
+                self.assertEqual(len(messages), 2 if limit == len(data) else 1)
+                self.assertEqual(messages[0].raw, first)
+                self.assertFalse(messages[0].truncated)
+                self.assertEqual(digest.digest(), hashlib.sha256(data[:limit]).digest())

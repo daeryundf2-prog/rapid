@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import email
 import hashlib
+import io
 import json
 import os
 import re
@@ -19,6 +20,7 @@ from ..core.link_safe_walk import lstat_is_link
 from ..core.local_paths import path_within
 from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
+from ._mbox import MboxReader
 from ._walk import sorted_evidence_files
 from .email import (
     EMAIL_FORMAT_PROFILES,
@@ -587,16 +589,12 @@ def parse_external_email_export(path: Path, export_row: dict[str, object]) -> li
 
 def parse_external_mbox_samples(path: Path, export_row: dict[str, object]) -> list[dict[str, object]]:
     try:
-        data = path.read_bytes()[:EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES]
+        with path.open("rb") as handle:
+            data = handle.read(EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES)
     except OSError:
         return []
-    samples: list[dict[str, object]] = []
-    chunks = re.split(rb"(?m)^From [^\n]+\n", data)
-    for chunk in chunks[:EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES]:
-        if not chunk.strip():
-            continue
-        samples.append(external_email_message_sample(path, export_row, len(samples) + 1, chunk))
-    return samples
+    reader = MboxReader(io.BytesIO(data), message_limit=EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES, max_bytes=len(data))
+    return [external_email_message_sample(path, export_row, index, message.raw) for index, message in enumerate(reader, 1)]
 
 
 def external_email_message_sample(path: Path, export_row: dict[str, object], index: int, data: bytes) -> dict[str, object]:

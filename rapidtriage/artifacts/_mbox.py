@@ -24,6 +24,14 @@ _MAIL_HEADER = re.compile(
     rb"(?:return-path|received|delivered-to|from|to|cc|subject|date|message-id|mime-version|content-type|reply-to|sender|status|x-[\w-]+):",
     re.IGNORECASE,
 )
+# Without a blank line, require the envelope date to look like a date, not a time range in prose.
+_DATED_ENVELOPE = re.compile(
+    rb"From \S+\s+(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?"
+    rb"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+"
+    rb"\d{1,2}:\d{2}(?::\d{2})?\s+(?:[A-Z]{1,5}\s+|[+-]\d{4}\s+)?\d{4}\b",
+    re.IGNORECASE,
+)
+_CONTENT_LENGTH = re.compile(rb"Content-Length:\s*(\d{1,15})\s*", re.IGNORECASE)
 _CLOCK = re.compile(rb"\b\d{1,2}:\d{2}(?::\d{2})?\b")
 _YEAR = re.compile(rb"\b\d{4}\b")
 
@@ -91,15 +99,16 @@ class MboxBoundaries:
         """Lines inside the declared lengths that start a message with its own header."""
 
     def separator(self, line: bytes, offset: int, following: bytes = b"", *, require_dated_header: bool = False) -> bool:
+        if not self.in_headers and not line.startswith(b"From "):
+            return False
         if offset < self.body_end:
             if mbox_separator(line, following) and _MAIL_HEADER.match(following):
                 self.enclosed += 1
             return False
         if mbox_separator(line, following):
-            if require_dated_header:
-                parts = line.split(maxsplit=2)
-                if len(parts) < 3 or not _CLOCK.search(parts[2]) or not _YEAR.search(parts[2]) or not _MAIL_HEADER.match(following):
-                    return False
+            if require_dated_header and offset != self.body_end and not (_DATED_ENVELOPE.match(line) and _MAIL_HEADER.match(following)):
+                self.body_end = 0
+                return False
             self.in_headers = True
             self.length = None
             return True
@@ -110,9 +119,19 @@ class MboxBoundaries:
                     end = offset + len(line) + self.length
                     if self._valid_boundary(end):
                         self.body_end = end
-            elif match := re.fullmatch(rb"(?i)Content-Length:\s*(\d{1,15})\s*", line):
+            elif match := _CONTENT_LENGTH.fullmatch(line):
                 self.length = int(match[1])
         return False
+
+    def message_size(self, offset: int, size: int, previous: bytes, separator: bytes) -> int:
+        """Exclude the separator, retaining exactly the body bytes of a verified Content-Length."""
+        start = offset - size
+        if self.body_end > start:
+            return self.body_end - start
+        if not separator or not size:
+            return size
+        width = 2 if previous.endswith(b"\r\n") and separator.endswith(b"\r\n") else 1
+        return max(0, size - width)
 
     def _valid_boundary(self, end: int) -> bool:
         stream = self.stream
@@ -193,24 +212,27 @@ class MboxReader:
         size = start = offset = 0
         boundaries = MboxBoundaries(self._handle, ends=self._ends)
         tail = b""
+        selected = self._selected()
         for line, following in lines_with_next(self._handle):
             if (not offset or tail.endswith(b"\n")) and boundaries.separator(line, offset, following):
                 if size:
-                    # A verified Content-Length can include the final line break in the attachment.
-                    width = 2 if tail == b"\r\n" and line.endswith(b"\r\n") else 1
-                    end = max(offset - width, boundaries.body_end)
-                    yield from self._finish(kept, start, end - start, boundaries.enclosed)
+                    size = boundaries.message_size(offset, size, tail, line)
+                    yield from self._finish(kept, start, size, boundaries.enclosed)
+                    selected = self._selected()
                 kept.clear()
                 size = boundaries.enclosed = 0
             elif size or line.strip():
                 if not size:
                     start = offset
-                if self._selected() and len(kept) < self._max_bytes:
-                    kept.extend(line[: self._max_bytes - len(kept)])
                 size += len(line)
+                if selected and size <= self._max_bytes:
+                    kept.extend(line)
+                elif selected and len(kept) < self._max_bytes:
+                    kept.extend(line[: self._max_bytes - len(kept)])
             offset += len(line)
-            tail = line[-2:] if len(line) >= 2 else tail[-1:] + line
+            tail = line if len(line) > 1 else tail[-1:] + line
         if size:
+            size = boundaries.message_size(offset, size, tail, b"")
             yield from self._finish(kept, start, size, boundaries.enclosed)
 
     def _selected(self) -> bool:
