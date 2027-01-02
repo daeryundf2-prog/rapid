@@ -98,12 +98,11 @@ def _extract_office_open_xml_text(
             office = _OfficeText(flat, flat, [])
             if warnings is not None:
                 warnings.append("읽기 한도를 넘어 일부만 표시함")
-        if unreadable:
-            if not office.search and not flat:
-                raise next(iter(unreadable.values()))
-            if warnings is not None:
-                warnings.append(f"읽지 못한 문서 부분 {len(unreadable)}개")
-        side, side_words, side_flat = _side_text(archive, kind, **limits)
+        if unreadable and not office.search and not flat:
+            raise next(iter(unreadable.values()))
+        side, side_words, side_flat = _side_text(archive, kind, unreadable, warnings, **limits)
+        if unreadable and warnings is not None:
+            warnings.append(f"읽지 못한 문서 부분 {len(unreadable)}개")
     if side:
         flat = f"{flat} {side_flat}".strip()
         office = _OfficeText(f"{office.preview}\n\n{side}".strip(), f"{office.search}\n\n{side_words}".strip(), [*office.readings, side_words])
@@ -136,7 +135,8 @@ _SIDE_CUT_NOTE = "머리글, 각주, 메모가 아주 많아 앞부분만 읽었
 
 
 def _side_text(
-    archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int,
+    archive: zipfile.ZipFile, kind: str, unreadable: dict[zipfile.ZipInfo, Exception], warnings: list[str] | None,
+    *, max_member_bytes: int, max_total_bytes: int, max_member_count: int,
 ) -> tuple[str, str, str]:
     """What stands beside the body, as it is shown under Korean names and as it is searched: headers, notes and comments.
 
@@ -163,7 +163,8 @@ def _side_text(
                 root = safe_xml_fromstring(archive.read(name))
             except collection_index.ChangedDuringCollectionError:
                 raise
-            except Exception:
+            except Exception as exc:
+                unreadable[archive.getinfo(name)] = exc.with_traceback(None)
                 continue
             for preview, words, original in _side_lines(root, kind):
                 if preview not in found and room > 0:
@@ -175,6 +176,8 @@ def _side_text(
             flat.append("\n".join(original for _, original in found.values()))
     if cut or room <= 0:
         shown.append(_SIDE_CUT_NOTE)
+        if warnings is not None:
+            warnings.append("읽기 한도를 넘어 일부만 표시함")
     return "\n\n".join(shown), "\n\n".join(searched), "\n\n".join(flat)
 
 

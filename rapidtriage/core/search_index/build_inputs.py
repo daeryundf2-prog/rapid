@@ -24,6 +24,7 @@ from ..artifact_profiles import (
     resolve_records_path,
 )
 from ..case_db.run_attribution import attributed_evidence_source_id
+from ..doc_text import CUT_SHORT_NOTE, UNREAD_PART_NOTE
 from ..docs import (
     MAX_EXTRACT_TEXT_BYTES,
     OFFICE_SEARCH_TEXT_KINDS,
@@ -282,6 +283,7 @@ def partial_document_text(reason: object) -> bool:
     """Saved candidates keep the reader's reason even when a readable section gave them status ok."""
     return isinstance(reason, str) and any(note in reason for note in (
         "읽지 못한 문서 부분", "읽지 못한 구역", "읽기 한도를 넘어 일부만", "참조한 공유 문자열을 읽지 못한",
+        CUT_SHORT_NOTE, UNREAD_PART_NOTE, "glyph-only:", "본문 대신 미리보기(PrvText)",
     ))
 
 
@@ -295,11 +297,14 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
         partial = False
-        if SAME_FORMAT_KINDS.get(kind, kind) in {"xlsx", "cell", "pptx", "show", "docx", "hwpx"}:
+        if SAME_FORMAT_KINDS.get(kind, kind) in {"xlsx", "cell", "pptx", "show", "docx", "hwpx", "hwp", "pdf"}:
             result = extract_document_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
-            if result.status not in {"ok", "no-text"}:
+            # An encrypted HWP can still supply its preview. An unreadable file without
+            # any text must not displace a saved body with an apparently complete blank.
+            if not result.text and result.status != "no-text":
                 return None
-            text, partial = result.text, partial_document_text(result.reason)
+            text = result.text
+            partial = result.status not in {"ok", "no-text"} or partial_document_text(result.reason)
         else:
             text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
         return text[:DOCUMENT_TEXT_MAX_CHARS], partial or len(text) > DOCUMENT_TEXT_MAX_CHARS

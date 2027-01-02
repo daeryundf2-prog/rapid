@@ -172,8 +172,6 @@ def _index_documents(
             kind = str(row.get("kind") or "")
             status = row.get("text_status")
             incomplete = ""
-            if loaded is not None and partial_document_text(row.get("text_reason")):
-                incomplete = "doc-body-partial"
             if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, row, summary)):
                 admitted = source_allowed is None or source_allowed(path)
                 loaded = extract_document_body(locate(path), kind) if admitted else None
@@ -184,8 +182,10 @@ def _index_documents(
                     incomplete = LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP
                 elif loaded is None:
                     incomplete = DOC_BODY_UNAVAILABLE_SKIP if admitted else OUTSIDE_ROOTS_DOC_SKIP
-            elif loaded is None and status in ("error", "cancelled", "too-large", "encrypted", "binary-rejected", "unsupported"):
-                incomplete = "doc-body-not-extracted"
+            elif status in ("error", "cancelled", "too-large", "encrypted", "binary-rejected", "unsupported"):
+                incomplete = "doc-body-partial" if loaded is not None else "doc-body-not-extracted"
+            elif partial_document_text(row.get("text_reason")):
+                incomplete = "doc-body-partial"
             body, body_cut = loaded if loaded is not None else (None, False)
             doc = flatten_doc(ctx, index, row, body, body_cut=body_cut)
             if incomplete:

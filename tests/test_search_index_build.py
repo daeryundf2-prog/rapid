@@ -702,6 +702,57 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual([Path(row["path"]).name for row in result["rows"]], [notice.name])
         self.assertFalse(result["page"]["total_exact"])
 
+    def test_readable_fragments_do_not_prove_absence_in_a_rebuilt_or_cached_body(self) -> None:
+        from rapidtriage.core.docs import extract_document_text
+        from tests.test_documents_found_by_their_words import docx
+        from tests.test_office_binary_text_decoding import hwp
+        from tests.test_pdf_cid_fonts import build_pdf
+
+        root = self.fixture["evidence"]
+        word = docx(root / "letter.docx", "Surviving", header1="</broken>")
+        preview = root / "preview.hwp"
+        preview.write_bytes(hwp({}, flags=2, preview="Surviving"))
+        page = root / "page.pdf"
+        page.write_bytes(build_pdf(b"BT (Surviving) Tj ET", {}, fonts=b"").replace(b"/Contents 4 0 R", b"/Contents [4 0 R 99 0 R]"))
+        intact = docx(root / "complete.docx", "Surviving")
+        rows, texts = [], []
+        for source in (word, preview, page, intact):
+            kind = source.suffix[1:]
+            result = extract_document_text(source, kind)
+            self.assertIn("Surviving", result.text)
+            rows.append(dict(path=str(source), kind=kind, text_status=result.status, text_reason=result.reason))
+            texts.append((str(source), result.text, result.not_indexed))
+        Path(self.summary["outputs"]["docs"]).write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        case = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(case).import_run_output(self.summary, case_id="mixed", hash_files=False, document_texts=texts)
+        for mode in ("cached", "legacy"):
+            if mode == "legacy":
+                with closing(sqlite3.connect(case)) as db, db:
+                    db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
+            build_search_index(self.run_dir, self.summary)
+            meta = index_meta(self.index)
+            with self.subTest(mode=mode):
+                for suffix, expected in ((" NOT MissingWord", {intact}), ("", {word, preview, page, intact})):
+                    q = "in:docs Surviving" + suffix
+                    result = run_query(self.index, meta, QueryRequest(q), budget=Budget(15))
+                    self.assertEqual({Path(row["path"]).name for row in result["rows"]}, {path.name for path in expected})
+                    self.assertFalse(result["page"]["total_exact"])
+                    item, = run_count(self.index, meta, [{"q": q}], SearchOptions(), offset=0, budget=Budget(15))["items"]
+                    self.assertEqual((item["count"], item["count_exact"]), (len(expected), False))
+
+    def test_failed_legacy_hwp_refresh_keeps_the_recorded_body_and_discloses_it(self) -> None:
+        path = self.fixture["evidence"] / "letter.hwp"
+        path.write_bytes(b"broken")
+        row = dict(path=str(path), kind="hwp", text_status="ok")
+        Path(self.summary["outputs"]["docs"]).write_text(json.dumps({"candidates": [row]}), encoding="utf-8")
+        case = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(case).import_run_output(self.summary, case_id="legacy", hash_files=False, document_texts=[(str(path), "SavedBody", None)])
+        with closing(sqlite3.connect(case)) as db, db:
+            db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
+        summary = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%SavedBody%' AND truncated=1"), 1)
+        self.assertEqual(summary["skipped"].get("doc-body-legacy-office-text-unextracted"), 1)
+
     def test_partial_sheet_in_the_case_database_cannot_prove_a_negative_match(self) -> None:
         path = self.fixture["evidence"] / "ledger.xlsx"
         docs = Path(self.summary["outputs"]["docs"])
