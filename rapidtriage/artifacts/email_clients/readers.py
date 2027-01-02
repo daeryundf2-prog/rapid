@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import sys
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
@@ -141,8 +142,10 @@ def _gloda_texts(connection: sqlite3.Connection, table: str, messages: list[dict
     select = ", ".join(["docid", *wanted]) + body
     ids = [row["id"] for row in messages if row.get("id") is not None]
     texts = {}
-    for start in range(0, len(ids), 500):
-        batch = ids[start : start + 500]
+    # Each batch scans the entire text table when docid has no index. Leave one parameter for LIMIT.
+    batch_size = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 1 if sys.version_info >= (3, 11) else 998
+    for start in range(0, len(ids), batch_size):
+        batch = ids[start : start + batch_size]
         markers = ", ".join("?" for _ in batch)
         cursor = connection.execute(f'SELECT {select} FROM "{table}" WHERE docid IN ({markers}) LIMIT ?', (*batch, len(batch)))
         names = [str(item[0]).lower() for item in cursor.description or ()]

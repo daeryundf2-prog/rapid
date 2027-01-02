@@ -384,6 +384,16 @@ class EmailClientTests(unittest.TestCase):
         self.assertEqual(message["deleted_state"], "deleted-or-recovered-candidate")
         self.assertEqual((message["subject"], message["body_preview"], message["body_length"]), ("Lunch", "abc", 3))
 
+    def test_gloda_respects_the_sqlite_parameter_limit(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.execute("CREATE TABLE texts (docid INTEGER, c0body TEXT)")
+            connection.executemany("INSERT INTO texts VALUES (?, ?)", ((i, str(i)) for i in range(1002)))
+            if hasattr(connection, "setlimit"):
+                connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 32)
+            rows = [{"id": i} for i in range(1001, 0, -1)]
+            texts = email_clients_module.readers._gloda_texts(connection, "texts", rows)
+        self.assertEqual({key: row["c0body"] for key, row in texts.items()}, {str(i): str(i) for i in range(1, 1002)})
+
     def test_windows_mail_and_live_mail(self) -> None:
         fx.windows_mail(self.home)
         fx.live_mail(self.home)
