@@ -18,6 +18,7 @@ from ..helpers import (
     source_record_id,
     source_validation_checks,
 )
+from ..loaders import RecoveredCsvRow
 from ..normalize import normalize_mobile_row
 from ..times import ExportTimes
 from ..vendor import (
@@ -67,6 +68,8 @@ def collect_mobile_export(
         detected_type_counts[artifact_type] = detected_type_counts.get(artifact_type, 0) + 1
         emitted += 1
         details = normalize_mobile_row(artifact_type, normalized, hint_path, times, table)
+        if isinstance(row, RecoveredCsvRow):
+            details.update(csv_recovered_line=row.line, parser_confidence="low")
         normalized_details.append(
             {
                 "artifact_type": artifact_type,

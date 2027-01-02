@@ -236,9 +236,9 @@ def _table_kind(path: Path) -> str:
             _, encoding = detect_and_decode_text(stream.read(_HEAD_BYTES), final=False)
             stream.seek(0)
             with io.TextIOWrapper(stream, encoding=encoding, errors="replace", newline="") as text:
-                # A damaged first record can identify a phone table. Only the strict reader publishes rows.
+                # Use the same record boundaries as collection, even when the first quote is broken.
                 remaining = _HEAD_BYTES
-                for row in csv_rows(text, strict=False):
+                for row in csv_rows(text):
                     rows.append(row)
                     if len(rows) == 1 and (table := phone_table(path.name, rows, alone=True)):
                         return table.kind

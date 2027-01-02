@@ -4,7 +4,8 @@ import codecs
 import csv
 import io
 import json
-from collections.abc import Iterable, Mapping
+from collections import deque
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from pathlib import Path
 from typing import BinaryIO, TextIO
@@ -58,9 +59,76 @@ def csv_encoding(stream: BinaryIO, *, errors: list[str] | None = None) -> str:
         stream.seek(0)
 
 
+class RecoveredCsvRow(dict[str, object]):
+    """An estimated record. Keep its line number separate from the supplied column names."""
+
+    def __init__(self, row: dict[str, object], line: int) -> None:
+        super().__init__(row)
+        self.line = line
+
+
+def _loose_csv_record(lines: list[str]) -> list[str]:
+    try:
+        # The last physical line ending delimits the recovered record, even with an open quote.
+        return next(csv.reader([*lines[:-1], lines[-1].rstrip("\r\n")]), [])
+    except csv.Error:  # The field size limit applies to both readers.
+        return []
+
+
+def _csv_records(lines: Iterable[str], errors: list[str] | None, strict: bool) -> Iterator[tuple[list[str], int]]:
+    """Retry only the failed record. The evidence stream is hashed on read and cannot be rewound."""
+    source = iter(lines)
+    pending: deque[str] = deque()
+    record: list[str] = []
+
+    def capture() -> Iterator[str]:
+        while True:
+            line = pending.popleft() if pending else next(source, None)
+            if line is None:
+                return
+            record.append(line)
+            yield line
+
+    reader = csv.reader(capture(), strict=strict)
+    number = 1
+    width = 0
+    while True:
+        record.clear()
+        recovered = 0
+        try:
+            cells = next(reader)
+        except StopIteration:
+            return
+        except csv.Error as exc:
+            if not strict:
+                raise
+            recovered = number
+            # A lax reader can return the remainder of the file as one field. Restart at the
+            # next plausible row, letting the strict reader handle its quoted continuations.
+            cells = _loose_csv_record(record)
+            merged = len(record) - 1
+            for index in range(1, len(record)):
+                candidate = _loose_csv_record([record[index]])
+                if candidate and len(candidate) == (width or len(cells)):
+                    pending.extendleft(reversed(record[index:]))
+                    del record[index:]
+                    cells = _loose_csv_record(record)
+                    break
+            # An unmatched quote exhausts the capture iterator before raising.
+            reader = csv.reader(capture(), strict=True)
+            if errors is not None:
+                action = "read permissively" if cells else "skipped"
+                errors.append(f"csv: line {number}: {exc}; {action}; {merged} additional row(s) possibly merged")
+        number += len(record)
+        if not width:
+            width = len(cells)
+        if cells:
+            yield cells, recovered
+
+
 def csv_rows(lines: Iterable[str], *, errors: list[str] | None = None, strict: bool = True) -> Iterable[dict[str, object]]:
-    reader = csv.DictReader(lines, restkey=CSV_EXTRA_FIELDS_KEY, strict=strict)
-    fields = list(reader.fieldnames or [])
+    records = _csv_records(lines, errors, strict)
+    fields, header_error = next(records, ([], 0))
     positions: dict[str, list[int]] = {}
     for index, field in enumerate(fields):
         positions.setdefault(normalize_key(field), []).append(index)
@@ -86,15 +154,18 @@ def csv_rows(lines: Iterable[str], *, errors: list[str] | None = None, strict: b
             padding = [fields[i] for i in indices]
         elif key != reserved:
             duplicates[first] = [fields[i] for i in indices]
-    reader.fieldnames = fields
-    for row in reader:
+    for cells, recovered in records:
+        row: dict[str, object] = dict.fromkeys(fields)
+        row.update(zip(fields, cells))
+        if len(cells) > len(fields):
+            row[CSV_EXTRA_FIELDS_KEY] = cells[len(fields):]
         if padding and errors is not None and any((row[k] or "").strip() for k in padding):
             columns = ", ".join(str(i + 1) for i in positions[""])
             errors.append(f"csv: data under unnamed headings at column(s) {columns}")
             padding = []
         for field, labels in duplicates.items():
             row[field] = next((row[k] for k in labels if (row[k] or "").strip()), row[labels[0]])
-        yield row
+        yield RecoveredCsvRow(row, recovered or header_error) if recovered or header_error else row
 
 
 def load_rows(

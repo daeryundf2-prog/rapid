@@ -260,7 +260,7 @@ class ExportLoadingTests(_Temp):
         for name, data, count in (
             ("a.json", f"[{row}, {row[:-9]}", 1),
             ("a.jsonl", f"{row}\n{row[:-9]}\n{row}", 2),
-            ("a.csv", "sender,text\nKim,hi\nLee," + "x" * 2_000 + "\n" + "Kim,later\n" * 200_000, 1),
+            ("a.csv", "sender,text\nKim,hi\nLee," + "x" * 2_000 + "\n" + (" " * 990 + "\n") * 2_000 + "Kim,later\n", 2),
         ):
             with self.subTest(name):
                 messages, report = collect(name, data)
@@ -443,7 +443,7 @@ class ExportLoadingTests(_Temp):
         summary = result["summary"]
         self.assertEqual((summary["collection_status"], summary["parser_error_count"]), ("unreadable-partial", 2))
         types = [r["artifact_type"] for r in result["artifacts"]]
-        self.assertEqual((types.count("mobile-message"), types.count("android-backup-member")), (1, 1))
+        self.assertEqual((types.count("mobile-message"), types.count("android-backup-member")), (2, 1))
 
     def test_broken_first_message_still_identifies_a_damaged_phone_table(self) -> None:
         from rapidtriage.core.artifacts import run_artifact_collection
@@ -451,16 +451,47 @@ class ExportLoadingTests(_Temp):
         self.write("문자.csv", '전화번호,날짜,내용\n01000000001,2026-03-10,"앞\n01000000002,2026-03-11,뒤\n')
         result = run_artifact_collection(self.root, kind="mobile-export", use_cache=False)
         self.assertEqual(result["summary"]["collection_status"], "unreadable-partial")
-        self.assertEqual([r["artifact_type"] for r in result["artifacts"]], ["collection-error"])
+        messages = [r["details"] for r in result["artifacts"] if r["artifact_type"] == "mobile-message"]
+        self.assertEqual([row["message_text"] for row in messages], ["앞", "뒤"])
+        self.assertEqual(messages[0]["parser_confidence"], "low")
+        self.assertNotIn("csv_recovered_line", messages[1])
 
     def test_unclosed_csv_quote_does_not_join_different_messages(self) -> None:
         path = self.write("messages.csv", 'sender,text\n가,"하나\n계속"\n나,"둘\n다,셋\n')
         records = list(collect_mobile_export(path))
-        messages = [r.details["message_text"] for r in records if r.artifact_type == "mobile-message"]
-        self.assertEqual(messages, ["하나\n계속"])
+        messages = [r.details for r in records if r.artifact_type == "mobile-message"]
+        self.assertEqual([r["message_text"] for r in messages], ["하나\n계속", "둘", "셋"])
+        self.assertEqual([r.get("csv_recovered_line") for r in messages], [None, 4, None])
         source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
         self.assertEqual(source["coverage_status"], "partial")
-        self.assertTrue(source["source_read_errors"])
+        self.assertRegex(source["source_read_errors"][0], r"line 4:.*1 additional row")
+        self.assertEqual(source["source_hashes"]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_csv_recovery_preserves_a_long_tail_and_strict_multiline_records(self) -> None:
+        for broken, merged in (('"그가 "내일" 보낸다"', 0), ('"끝나지 않음', 4970)):
+            with self.subTest(broken=broken):
+                text = "sender,text\r\n" + "".join(f"{i},{broken if i == 30 else i}\r\n" for i in range(1, 5001))
+                errors: list[str] = []
+                rows = list(loaders.csv_rows(iter(io.StringIO(text, newline="")), errors=errors))
+                self.assertEqual([r["sender"] for r in rows], [str(i) for i in range(1, 5001)])
+                self.assertEqual(rows[-1]["text"], "5000")
+                self.assertEqual(len(errors), 1)
+                self.assertRegex(errors[0], rf"line 31:.* {merged} additional row")
+        text = 'sender,text\na,"bad\nb,"real\nmessage"\nc,ok\n'
+        rows = loaders.load_rows(self.write("sms.csv", text))
+        self.assertEqual(rows[1:], [{"sender": "b", "text": "real\nmessage"}, {"sender": "c", "text": "ok"}])
+
+    def test_broken_call_name_keeps_the_following_call(self) -> None:
+        data = '이름,전화번호,날짜,종류\r\n"김"사장,01012345678,2024-05-01,수신\r\n박,01023456789,2024-05-02,발신\r\n'
+        records = list(collect_mobile_export(self.write("통화내역.csv", data.encode("cp949"))))
+        calls = [r.details for r in records if r.artifact_type == "mobile-call"]
+        self.assertEqual([r["phone_number"] for r in calls], ["01012345678", "01023456789"])
+        self.assertEqual(calls[0]["parser_confidence"], "low")
+        self.assertNotIn("csv_recovered_line", calls[1])
+        self.assertNotIn("csv_recovered_line", calls[0]["raw"])
+        source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+        self.assertEqual(source["coverage_status"], "partial")
+        self.assertIn("line 2", source["source_read_errors"][0])
 
     def test_a_csv_that_breaks_keeps_the_rows_before_it(self) -> None:
         path = self.write("sms.csv", "sender,text,date\na,hi,1700000000\nb," + "x" * 2_000 + ",1700000000\n")
