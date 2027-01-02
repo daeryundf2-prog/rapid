@@ -103,7 +103,7 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
 
     Compared with what the earlier run recorded: the volume serial number differs and so does a recorded file. Without a
     serial number, a mounted volume that holds none of the recorded files is another one; a folder with new files is the
-    same evidence, changed. ``notes`` receives a sentence when files with another time could not all be compared."""
+    same evidence, changed. ``notes`` receives a sentence when the files could not all be compared."""
     record = output_dir / _FINGERPRINT_NAME
     if not record.is_file() or not source.is_dir():
         return False
@@ -123,55 +123,59 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
     if serial == recorded_serial if known else not os.path.ismount(source):
         return False
     other_times: list[tuple[int, Path, str]] = []
-    without_hash = 0
+    same_times: list[tuple[int, Path, str]] = []
     for row in files:
         path = source / str(row.get("relative_path_exact") or row["relative_path"])
         try:
             found = os.stat(path)
         except (OSError, ValueError):
             found = None
-        if not known and found is not None:
-            return False
-        if known and (found is None or found.st_size != row["size_bytes"]):
+        if not known:
+            if found is not None:
+                return False
+            continue
+        if found is None or found.st_size != row["size_bytes"]:
             return True
-        if known and found.st_mtime_ns != int(row["mtime_ns"]):
-            if row.get("sha256"):
-                other_times.append((found.st_size, path, str(row["sha256"])))
-            elif abs(found.st_mtime_ns - int(row["mtime_ns"])) > _COARSEST_FILE_TIME_NS:
-                return True
-            else:
-                without_hash += 1
+        difference = abs(found.st_mtime_ns - int(row["mtime_ns"]))
+        if row.get("sha256"):
+            group = other_times if difference else same_times
+            group.append((found.st_size, path, str(row["sha256"])))
+        elif difference > _COARSEST_FILE_TIME_NS:
+            return True
     if not known:
         return True
-    not_compared = _files_not_compared(other_times)
+    not_compared = _files_not_compared(other_times, same_times)
     if not_compared is None:
         return True
+    without_hash = len(files) - len(other_times) - len(same_times)
     if not_compared or without_hash:
         notes.append(
-            f"볼륨 번호가 이전 처리 때와 다르고, 수정 시각이 달라진 파일 {len(other_times) + without_hash:,}개 중 "
+            f"볼륨 번호가 이전 처리 때와 다르고, 기록한 파일 {len(files):,}개 중 "
             f"{not_compared + without_hash:,}개는 내용을 비교하지 못했습니다. 같은 증거인지 확인하세요."
         )
         LOGGER.warning("evidence %s: %s", source, notes[-1])
     return False
 
 
-def _files_not_compared(files: list[tuple[int, Path, str]]) -> int | None:
-    """``None`` when a file no longer has its recorded hash, else how many files were not read.
-
-    A copy of the same evidence can carry other file times, so the content decides: the largest file that fits the
-    limits, then the others from the smallest."""
-    ordered = sorted(files)
-    fitting = [number for number, (size, _path, _digest) in enumerate(ordered) if size <= _HASHED_BYTES_MAX]
-    if fitting:
-        ordered.insert(0, ordered.pop(fitting[-1]))
+def _files_not_compared(*groups: list[tuple[int, Path, str]]) -> int | None:
+    """Return None on a mismatch. Check changed timestamps first, sharing one limit across groups."""
     left, started = _HASHED_BYTES_MAX, time.monotonic()
-    for number, (size, path, digest) in enumerate(ordered):
-        if size > left or time.monotonic() - started > _HASHING_SECONDS_MAX:
-            return len(ordered) - number
-        left -= size
-        if _sha256(path) != digest:
-            return None
-    return 0
+    skipped = 0
+    for files in groups:
+        ordered = sorted(files)
+        # Start with the largest file that fits, then read from the smallest.
+        for index in reversed(range(len(ordered))):
+            if ordered[index][0] <= left:
+                ordered.insert(0, ordered.pop(index))
+                break
+        for number, (size, path, digest) in enumerate(ordered):
+            if size > left or time.monotonic() - started > _HASHING_SECONDS_MAX:
+                skipped += len(ordered) - number
+                break
+            left -= size
+            if _sha256(path) != digest:
+                return None
+    return skipped
 
 
 def _sha256(path: Path) -> str | None:

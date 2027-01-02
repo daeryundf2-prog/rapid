@@ -91,6 +91,23 @@ class SecondEvidenceTests(OutputFolderCase):
             with mounted, mock.patch(serial, return_value=now), self.assertRaisesRegex(RunModeError, "같은 경로"):
                 run(resume=True)
 
+    def test_a_different_volume_with_matching_names_sizes_and_times_is_checked_by_hash(self) -> None:
+        with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
+            run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        (path,) = self.first.iterdir()
+        stamp = path.stat().st_mtime_ns
+        with mock.patch("rapidtriage.core.run.output_claim.volume_serial", return_value="BBBB0002"):
+            self.assertEqual(check_run_output(self.first, self.output).level, "ok")
+            path.write_bytes("견적서".encode())
+            os.utime(path, ns=(stamp, stamp))
+            with mock.patch("rapidtriage.core.run.output_claim._HASHED_BYTES_MAX", 1), self.assertLogs(
+                "rapidtriage.core.run.output_claim", "WARNING"
+            ):
+                self.assertEqual(check_run_output(self.first, self.output).level, "warn")
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+            with self.assertRaisesRegex(RunModeError, "같은 경로"):
+                run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False, resume=True)
+
     def test_a_copy_of_the_same_evidence_on_a_disk_with_other_file_times_is_accepted(self) -> None:
         serial = "rapidtriage.core.run.output_claim.volume_serial"
         with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
