@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from ..docs.formats import DOCUMENT_TEXT_MAX_CHARS
 from ..docs.mail_text import UNTITLED_MAIL, document_title
 from ..filetime import is_date_only
 from ..timeline.detail_events import iter_artifact_detail_events
@@ -15,7 +16,6 @@ from .row_values import (
     ACTOR_KEYS,
     CONTAINER_KINDS,
     CONTAINER_TYPES,
-    DOCUMENT_TEXT_MAX_CHARS,
     EMPTY_VALUES,
     EVENTLOG_TEXT_MAX_CHARS,
     FILE_SUBJECT_KINDS,

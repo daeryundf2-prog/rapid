@@ -108,3 +108,42 @@ def test_search_keeps_a_status_repeated_between_other_cells(tmp_path: Path, sepa
     result = run_docs_search(tmp_path, ["담당 지급", "담당 미승인 지급"], manifest={})
     assert result["results"][0]["matched_keywords"] == ["담당 미승인 지급"]
     assert extract_document_body(str(path), "xlsx") == ("미승인 담당 미승인 지급", False)
+
+
+def test_mixed_rows_keep_the_final_value_inside_the_search_index_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rapidtriage.core.docs import office_text
+    from rapidtriage.core.search_index import build_inputs
+
+    path = tmp_path / "목록.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/sharedStrings.xml", f"<sst><si><t>{'가' * 1000}</t></si></sst>")
+        rows = "".join(f'<row><c><v>{i}</v></c><c t="s"><v>0</v></c></row>' for i in range(12))
+        tail = '<row><c t="inlineStr"><is><t>마지막</t></is></c></row>'
+        archive.writestr("xl/worksheets/sheet1.xml", f"<worksheet><sheetData>{rows}{tail}</sheetData></worksheet>")
+    monkeypatch.setattr(build_inputs, "DOCUMENT_TEXT_MAX_CHARS", 5000)
+    monkeypatch.setattr(office_text, "DOCUMENT_TEXT_MAX_CHARS", 5000)
+    body, cut = build_inputs.extract_document_body(str(path), "xlsx")
+    assert not cut
+    assert body.startswith("0 " + "가" * 1000)
+    assert body.endswith("11 … 마지막")
+    assert body.count("가" * 1000) == 1
+
+
+def test_index_recovers_a_previously_empty_presentation_with_a_named_slide(tmp_path: Path) -> None:
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    from rapidtriage.core.search_index.build import build_search_index
+    from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
+
+    path = tmp_path / "일정.pptx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("ppt/presentation.xml", '<presentation xmlns:r="urn:r"><sldIdLst><sldId r:id="r1"/></sldIdLst></presentation>')
+        archive.writestr("ppt/_rels/presentation.xml.rels", '<Relationships><Relationship Id="r1" Type="urn:r/slide" Target="slides/표지.xml"/></Relationships>')
+        archive.writestr("ppt/slides/표지.xml", "<sld><p><r><t>오전회의</t></r></p></sld>")
+    docs = tmp_path / "docs.json"
+    docs.write_text(json.dumps({"candidates": [{"path": str(path), "kind": "pptx", "text_status": "no-text"}]}), encoding="utf-8")
+    build_search_index(tmp_path, {"root": str(tmp_path), "outputs": {"docs": str(docs)}})
+    with closing(sqlite3.connect(tmp_path / INDEX_FILE_NAME)) as db:
+        assert db.execute("SELECT count(*) FROM search_doc WHERE collection='docs' AND text LIKE '%오전회의%'").fetchone() == (1,)

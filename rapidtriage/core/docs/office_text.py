@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 import zipfile
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
@@ -16,6 +17,7 @@ from ..doc_text.inflate import ZIP_MEMBER_ERRORS
 from ..safe_xml import safe_xml_fromstring
 from .cell_formats import CellFormats, read_cell_formats
 from .formats import (
+    DOCUMENT_TEXT_MAX_CHARS,
     MAX_EXTRACT_TEXT_BYTES,
     MAX_ZIP_TEXT_MEMBER_BYTES,
     MAX_ZIP_TEXT_MEMBER_COUNT,
@@ -307,8 +309,9 @@ def _office_layout(
     alone: list[str] = []
     nodes: list[str] = []
     remaining = display_budget = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
-    # Reserve space for values still to come before expanding references shared by different rows.
-    repeat_room = remaining - part_bytes
+    # WHY: both the case DB and direct extraction feed the shorter search index. Reserve
+    # space for later values before expanding shared strings, even when the ZIP limit is higher.
+    repeat_room = min(remaining, DOCUMENT_TEXT_MAX_CHARS) - part_bytes
     for label, name in sheets:
         root = safe_xml_fromstring(archive.read(name))
         if kind == "pptx":
@@ -361,7 +364,9 @@ def _office_layout(
     search = "\n\n".join([*sections, *tails])
     readings = [search, "\n\n".join(alone), "\n\n".join(nodes)]
     if display is not None:
-        readings.append("\n\n".join([*display, *tails]))
+        displayed = "\n\n".join([*display, *tails])
+        if displayed != search:
+            readings.append(displayed)
     return _OfficeText("\n\n".join(layouts) if layouts else search, search, readings)
 
 
@@ -513,18 +518,27 @@ def _with_shown(cell: _XlsxCell) -> str:
     return f"{cell.shown} [{cell.value}]" if cell.shown else cell.value
 
 
-def _xlsx_search_values(
-    rows: list[list[_XlsxCell]], room: int, *, preserve_cells: bool,
-) -> tuple[list[str], list[str], int]:
-    """Compact consecutive identical shared rows without losing the value between different neighbours."""
-    values: list[str] = []
-    as_shown: list[str] = []
+def _xlsx_distinct_rows(rows: list[list[_XlsxCell]]) -> Iterator[list[_XlsxCell]]:
+    """Compact consecutive identical rows made entirely of shared strings."""
     previous: tuple[int, ...] = ()
     for row in rows:
         refs = tuple(cell.shared_index for cell in row if cell.shared_index is not None and not cell.cached_formula)
         if len(refs) == len(row) and refs == previous:
             continue
         previous = refs if len(refs) == len(row) else ()
+        yield row
+
+
+def _xlsx_search_values(
+    rows: list[list[_XlsxCell]], room: int, *, preserve_cells: bool,
+) -> tuple[list[str], list[str], int]:
+    """Keep later values searchable when a long shared string would fill the index by itself."""
+    values: list[str] = []
+    as_shown: list[str] = []
+    rows = list(_xlsx_distinct_rows(rows))
+    repeats = Counter(cell.shared_index for row in rows for cell in row if cell.repeated)
+    sheet_room = room
+    for row in rows:
         seen: set[int] = set()
         shown: list[str] = []
         formatted = any(cell.shown for cell in row)
@@ -537,7 +551,7 @@ def _xlsx_search_values(
             value = cell.value
             if cell.repeated:
                 cost = (len(value) + 1) * (int(not compact) + int(formatted))
-                if cost > room:
+                if cost > room or cost * repeats[cell.shared_index] > sheet_room:
                     # A gap must not make the values on its two sides look adjacent.
                     value = "…"
                 else:

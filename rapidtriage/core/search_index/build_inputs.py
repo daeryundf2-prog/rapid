@@ -28,10 +28,11 @@ from ..docs import (
     OFFICE_SEARCH_TEXT_KINDS,
     OFFICE_SEARCH_TEXT_VERSION,
 )
+from ..docs.formats import DOCUMENT_TEXT_MAX_CHARS, SAME_FORMAT_KINDS
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
 from ..textnorm import normalize_nfc
-from .row_values import DOCUMENT_TEXT_MAX_CHARS, MAX_TIMES_PER_ROW, DocTime, doc_time
+from .row_values import MAX_TIMES_PER_ROW, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
 
@@ -242,7 +243,7 @@ class DocumentBodies:
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
     # WHY: evidence: a scanned PDF has no text either; reading each again for every index would find nothing new.
-    if kind not in {"cell", "docx", "xlsx"} or status != "no-text" or not path:
+    if status != "no-text" or not path or SAME_FORMAT_KINDS.get(kind, kind) not in {"cell", "docx", "xlsx", "pptx", "show"}:
         return False
     source = summary.get("source")
     analysis_root = source.get("analysis_root") if isinstance(source, Mapping) else None
