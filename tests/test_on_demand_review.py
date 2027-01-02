@@ -9,6 +9,7 @@ import json
 import os
 import random
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -395,11 +396,15 @@ class EmptiedFilesTests(_CutOffRun):
         emptied: list[str] = []
         names = list(self.contents)
         reader = mock.Mock(read=lambda record, offset, length: image[names[record]][offset : offset + length])
+        plan = sqlite3.connect(e01_lazy.plan_path_for(self.tree))
+        # WHY: format: Windows removes no folder with an open file; the real process ends when it refuses the tree.
+        self.addCleanup(plan.close)
         with mock.patch.object(placeholder_files, "Handle"), mock.patch.object(placeholder_files, "extended_path", os.fspath), mock.patch.object(
+            e01_lazy, "_open_plan", return_value=plan
+        ), mock.patch.object(
             placeholder_files, "open_alone", lambda path: mock.MagicMock(__enter__=lambda _self: path)
         ), mock.patch.object(placeholder_files, "empty", lambda path, _size, _time: emptied.append(Path(path).name)):
             tree = e01_lazy.OnDemandTree(self.tree, lambda: reader)
-        tree._plan.close()
         return sorted(emptied), sorted(Path(name).name for name in tree._filled)
 
     def test_zeros_go_and_whole_files_stay(self) -> None:
