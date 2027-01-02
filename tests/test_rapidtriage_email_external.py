@@ -14,6 +14,7 @@ from unittest.mock import patch
 from rapidtriage.artifacts.email_external import (
     EmailExternalParserError,
     build_email_external_command,
+    email_external_export_review_profile,
     email_external_tool_family,
     parse_external_email_export,
     run_email_external_parse,
@@ -97,6 +98,20 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
             "external-email-export-file",
         )
         self.assertIn("email_external_trusted_diff_ready", payload["commercial_uplift_evidence"]["passed_checks"])
+
+    def test_damaged_export_sample_keeps_neighboring_messages_and_error_location(self) -> None:
+        raw = (b"From a\nSubject: first\n\nhello\n\nFrom b\nSubject: bad\n"
+               b"Content-Disposition: attachment; filename*=utf-8\x00''file\n\nbroken\n\nFrom c\nSubject: last\n\nend")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "export.mbox"
+            path.write_bytes(raw)
+            review = email_external_export_review_profile(
+                source_path=root / "mail.pst", source_hashes={"sha256": "abc"}, suffix="pst", export_dir=root, exports=[{"path": str(path)}])
+        self.assertEqual((review["message_candidate_count"], review["message_error_count"]), (2, 1))
+        self.assertEqual([(m["index"], m["headers"]["subject"]) for m in review["message_samples"]], [(1, "first"), (3, "last")])
+        error, = review["message_errors"]
+        self.assertEqual((error["index"], error["source_offset"]), (2, raw.index(b"Subject: bad")))
 
     def test_export_sample_marks_only_the_file_cut_by_its_read_limit(self) -> None:
         mail = b"Subject: file\nContent-Type: application/pdf; name=f.pdf\n\nABCDEF"

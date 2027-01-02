@@ -20,7 +20,7 @@ from ..core.link_safe_walk import lstat_is_link
 from ..core.local_paths import path_within
 from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
-from ._mbox import MboxReader
+from ._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from ._walk import sorted_evidence_files
 from .email import (
     EMAIL_FORMAT_PROFILES,
@@ -502,6 +502,8 @@ def email_external_export_review_profile(
     exports: list[dict[str, object]],
 ) -> dict[str, object]:
     message_samples: list[dict[str, object]] = []
+    message_errors: list[dict[str, object]] = []
+    error_count = 0
     folder_candidates: set[str] = set()
     attachment_candidate_count = 0
     parsed_export_count = 0
@@ -513,12 +515,15 @@ def email_external_export_review_profile(
         if int(row.get("size_bytes") or 0) > EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES:
             truncated_exports.append(str(row.get("relative_path") or row.get("name") or path.name))
         parsed = parse_external_email_export(path, row)
-        if not parsed:
-            continue
-        parsed_export_count += 1
+        parsed_export_count += any("error_type" not in message for message in parsed)
         for message in parsed:
+            if "error_type" in message:
+                error_count += 1
+                if len(message_errors) < EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES:
+                    message_errors.append(message)
+                continue
             if len(message_samples) >= EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES:
-                break
+                continue
             attachment_candidate_count += int(message.get("attachment_count") or 0)
             message_samples.append(message)
 
@@ -540,6 +545,7 @@ def email_external_export_review_profile(
         "folder_candidate_count": len(folder_candidates),
         "folder_candidates": sorted(folder_candidates)[:100],
         "message_samples": message_samples,
+        **({"message_error_count": error_count, "message_errors": message_errors} if error_count else {}),
         "message_sample_limit": EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES,
         "truncated_export_count": len(truncated_exports),
         "truncated_exports": truncated_exports[:100],
@@ -603,6 +609,21 @@ def parse_external_email_export(path: Path, export_row: dict[str, object]) -> li
 
 def external_email_message_sample(
     path: Path, export_row: dict[str, object], index: int, data: bytes, *, raw_offset: int = 0, truncated: bool = False
+) -> dict[str, object]:
+    try:
+        return _export_sample(path, export_row, index, data, raw_offset, truncated)
+    except MESSAGE_PARSE_ERRORS as exc:
+        return {
+            "index": index,
+            "relative_path": str(export_row.get("relative_path") or path.name),
+            "source_offset": raw_offset,
+            "error_type": type(exc).__name__,
+            "reason_ko": f"{index}번째 메일을 해석하지 못했습니다. 변환된 원문을 확인하세요.",
+        }
+
+
+def _export_sample(
+    path: Path, export_row: dict[str, object], index: int, data: bytes, raw_offset: int, truncated: bool
 ) -> dict[str, object]:
     message = email.message_from_bytes(data, policy=MAIL_POLICY)
     attachments = attachment_summaries(message, raw=data, raw_offset=raw_offset, truncated=truncated)
