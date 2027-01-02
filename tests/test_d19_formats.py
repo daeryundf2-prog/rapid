@@ -11,6 +11,7 @@ import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.execution import WindowsExecutionProvider
 from rapidtriage.artifacts.windows.prefetch import WindowsPrefetchProvider
@@ -22,7 +23,10 @@ from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.case_export import export_case_uco_jsonld
 from tests.test_r3_prefetch_decoding import build_pf
 from tests.test_rapidtriage_case_export import _build_case_db
-from tests.windows_artifact_fixtures import _minimal_ese_database_with_catalog
+from tests.windows_artifact_fixtures import (
+    _minimal_ese_database_with_catalog,
+    build_minimal_ole_jumplist_streams,
+)
 from tests.xpress_huffman_encoder import mam
 
 LNK_CLSID = uuid.UUID("00021401-0000-0000-c000-000000000046").bytes_le
@@ -57,6 +61,43 @@ def custom_destinations(links: list[bytes]) -> bytes:
 class CustomDestinationLinkBoundsTests(unittest.TestCase):
     """D19-1: each link's target comes from its own bytes, never the next link's."""
 
+    def test_denied_automatic_folder_does_not_hide_custom_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recent = root / "Users" / "Lab" / Path(*RECENT_ROOT)
+            denied = recent / "AutomaticDestinations"
+            denied.mkdir(parents=True)
+            custom = recent / "CustomDestinations"
+            custom.mkdir()
+            (custom / "1.customDestinations-ms").write_bytes(custom_destinations([relative_path_link(OTHER_TARGET)]))
+            original = Path.iterdir
+
+            def list_folder(folder: Path):
+                if folder == denied:
+                    raise PermissionError("denied")
+                return original(folder)
+
+            with patch.object(Path, "iterdir", list_folder):
+                rows = list(WindowsRecentFilesProvider().collect(root))
+            self.assertEqual([r.details["target_path"] for r in rows if r.artifact_type == "jumplist-entry"], [OTHER_TARGET])
+            self.assertEqual([Path(r.path) for r in rows if r.details.get("parser_error")], [denied.resolve()])
+
+    def test_jump_list_extension_case_does_not_hide_entries(self) -> None:
+        link = relative_path_link(OTHER_TARGET)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder, data in (
+                ("AutomaticDestinations", build_minimal_ole_jumplist_streams([("1", link)])),
+                ("CustomDestinations", custom_destinations([link])),
+            ):
+                directory = root / "Users" / "Sample" / Path(*RECENT_ROOT) / folder
+                directory.mkdir(parents=True)
+                for index, suffix in enumerate((folder.lower(), folder.upper(), folder)):
+                    (directory / f"{index:016x}.{suffix}-MS").write_bytes(data)
+            entries = [r.details for r in WindowsRecentFilesProvider().collect(root) if r.artifact_type == "jumplist-entry"]
+        self.assertCountEqual([row["jumplist_kind"] for row in entries], ["custom", "automatic"] * 3)
+        self.assertEqual([row["target_path"] for row in entries], [OTHER_TARGET] * 6)
+
     def entries(self, links: list[bytes]) -> list[dict[str, object]]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -78,6 +119,22 @@ class CustomDestinationLinkBoundsTests(unittest.TestCase):
         # The folder link's own embedded paths never include the neighbour's file path.
         for rows, folder_index in ((paired, 0), (reversed_, 1)):
             self.assertNotIn(OTHER_TARGET, rows[folder_index].get("embedded_paths") or [])
+
+    def test_namespace_shortcut_icon_is_not_its_target(self) -> None:
+        from rapidtriage.artifacts.windows.recent_files import (
+            parse_lnk_metadata_from_bytes,
+        )
+
+        icon = r"C:\Tools\Icons.exe"
+        link = bytearray(namespace_link()[:-4])
+        struct.pack_into("<I", link, 20, 0x01 | 0x40 | 0x80)
+        link += struct.pack("<H", len(icon)) + icon.encode("utf-16le") + bytes(4)
+        details = parse_lnk_metadata_from_bytes(bytes(link))
+        self.assertEqual(details["icon_location"], icon)
+        self.assertIn(icon, details["embedded_paths"])
+        self.assertFalse(details["validation_checks"]["has_target_path"])
+        rows = self.entries([bytes(link), relative_path_link(OTHER_TARGET)])
+        self.assertEqual([row["target_path"] for row in rows], ["", OTHER_TARGET])
 
 
 def prefetch_acquisition(root: Path, run_count: int) -> tuple[dict[str, object], dict[str, object]]:

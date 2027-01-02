@@ -367,6 +367,16 @@ class PrefetchRulesReadDecodedFieldsTests(unittest.TestCase):
         only_decoded = self.row({"executable_hint": "DROPPER.EXE", "referenced_files": [{"path": f"{VOLUME}\\USERS\\KIM\\DOWNLOADS\\DROPPER.EXE"}]})
         self.assertTrue(prefetch_executable_path(only_decoded).endswith("DOWNLOADS\\DROPPER.EXE"))
 
+    def test_rules_keep_the_space_in_the_executable_name(self) -> None:
+        path = f"{VOLUME}\\USERS\\KIM\\DOWNLOADS\\CMD.EXE"
+        row = self.row({"executable_hint": " CMD.EXE", "executable_reference_path": "",
+                        "referenced_paths": [path], "last_run_times": [t.isoformat() for t in BURST]})
+        self.assertEqual(prefetch_executable_path(row), "")
+        self.assertIsNone(SuspiciousPath().apply(row, FlagContext()))
+        self.assertIsNotNone(RunCountSpike().apply(row, FlagContext()))
+        legacy = self.row({"executable_hint": " CMD.EXE", "referenced_paths": [path, path.replace("CMD", " CMD")]})
+        self.assertEqual(prefetch_executable_path(legacy), path.replace("CMD", " CMD"))
+
     def test_legacy_rows_and_truncated_header_names_still_resolve(self) -> None:
         legacy = self.row({"executable_hint": "CMD.EXE", "referenced_paths": [f"{VOLUME}\\WINDOWS\\SYSTEM32\\CMD.EXE"]})
         self.assertEqual(prefetch_executable_path(legacy), f"{VOLUME}\\WINDOWS\\SYSTEM32\\CMD.EXE")

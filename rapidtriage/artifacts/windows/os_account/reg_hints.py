@@ -65,7 +65,10 @@ def parse_registry_hints(text: str) -> dict[str, object]:
     ansi = text.startswith("REGEDIT4")
     for raw_line in text.splitlines():
         line = raw_line.strip()
-        if not line:
+        if not line or line.startswith((";", "#")):
+            continue
+        if line.startswith("[-"):
+            current_key = ""
             continue
         if line.startswith("[") and line.endswith("]"):
             current_key = line.strip("[]")
@@ -82,6 +85,8 @@ def parse_registry_hints(text: str) -> dict[str, object]:
             if account_name:
                 account_hint_for_key(hints, current_key)["user_name"] = account_name
             register_structural_key_hint(hints, current_key)
+            continue
+        if not current_key:
             continue
         name, value = parse_reg_value(line, current_key, ansi=ansi)
         if not name:
@@ -188,11 +193,11 @@ def add_structural_value_hint(hints: dict[str, object], key: str, name: str, val
     mounted = mounted_device_from_key(key)
     if mounted:
         device = hints["mounted_devices"].setdefault(mounted["key"], mounted)
-        if lowered_name in {"friendlyname", "deviceDesc".lower(), "mfg"}:
+        if lowered_name in {"friendlyname", "devicedesc", "mfg"}:
             device["friendly_name"] = value
-        if "\\mounteddevices" in key.lower() and name:
-            value_device = mounted_device_from_value_name(key, name)
-            hints["mounted_devices"].setdefault(value_device["key"], value_device)
+    elif key.lower().endswith("\\mounteddevices") and name != "@":
+        value_device = mounted_device_from_value_name(key, name)
+        hints["mounted_devices"].setdefault(value_device["key"], value_device)
     secret_name = lsa_secret_name_from_key(key)
     if secret_name:
         secret = _secret_hint_for_key(hints, key, secret_name)
@@ -351,6 +356,8 @@ def parse_reg_value(line: str, key: str = "", *, ansi: bool = False) -> tuple[st
     raw_name, raw_value = line.split("=", 1)
     name = unescape_reg_string(raw_name.strip().strip('"'))
     value = raw_value.strip()
+    if value == "-":
+        return "", ""
     # reg.exe encodes a SAM Names RID in the default value's registry type.
     if raw_name.strip() == "@" and account_name_from_key(key) and is_sam_user_key(key):
         rid_type = re.fullmatch(r"hex\(([0-9a-f]{1,8})\):", value, re.IGNORECASE)

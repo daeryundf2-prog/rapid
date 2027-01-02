@@ -170,9 +170,7 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
     hints["trace_chain_status"] = decoded["trace_chain_status"]
     hints["referenced_files"] = prefetch_referenced_files(decoded["file_metrics"])
     hints["referenced_file_count"] = len(hints["referenced_files"])
-    # The executable's own entry is picked from *all* decoded paths before the inline list is
-    # capped (a PF can reference far more than MAX_REFERENCED_FILES files).
-    hints["executable_reference_path"] = prefetch_executable_entry(decoded["header_executable_name"], referenced_paths)
+    hints["executable_reference_path"] = decoded["executable_reference_path"]
     cap_list_field(hints, "referenced_files", MAX_REFERENCED_FILES)
     # The row's own record starts at the SCCA header (offset 0 of the file, or
     # of the decompressed stream for MAM files: see source_offset_space).
@@ -409,11 +407,15 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
     filename_offset = read_u32(blob, 0x64)
     filename_size = read_u32(blob, 0x68)
 
-    raw_name = blob[0x10:0x4C].decode("utf-16le", errors="replace")
-    header_name = raw_name.split("\x00", 1)[0].strip()
+    raw_name = blob[0x10:0x4C]
+    for offset in range(0, len(raw_name), 2):
+        if raw_name[offset : offset + 2] == b"\x00\x00":
+            raw_name = raw_name[:offset]
+            break
     result: dict[str, object] = {
-        "header_executable_name": header_name,
-        "header_executable_name_may_be_truncated": len(header_name) >= PREFETCH_HEADER_NAME_CHARS,
+        "header_executable_name": raw_name.decode("utf-16le", errors="replace"),
+        "header_executable_name_may_be_truncated": len(raw_name) >= PREFETCH_HEADER_NAME_CHARS * 2,
+        "executable_reference_path": "",
         "header_prefetch_hash": f"{read_u32(blob, 0x4C):08X}" if len(blob) >= 0x50 else "",
         "run_count": 0,
         "run_count_offset": None,
@@ -469,6 +471,9 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
         result["referenced_paths"] = referenced_prefetch_paths(strings)
         result["referenced_path_source"] = "utf16-string-scan-fallback"
 
+    # A full field can end with half a surrogate pair. Match those units before replacing invalid text for display.
+    name = raw_name.decode("utf-16le", errors="surrogatepass") if len(raw_name) % 2 == 0 else ""
+    result["executable_reference_path"] = prefetch_executable_entry(name, result["referenced_paths"])
     result.update(decode_volume_information(blob, version))
     return result
 
@@ -551,8 +556,12 @@ def prefetch_volume_candidates_from_table(
     candidates = []
     for volume in volumes:
         device_path = str(volume.get("volume_device_path") or "")
-        upper = device_path.upper()
-        samples = [path for path in referenced_paths if upper and path.upper().startswith(upper)]
+        upper = device_path.rstrip("\\").upper()
+        prefix = upper + "\\"
+        samples = [
+            path for path in referenced_paths
+            if upper and ((name := path.upper()).startswith(prefix) or name == upper)
+        ]
         candidates.append(
             {
                 "volume_device_path": device_path,

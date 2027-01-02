@@ -27,13 +27,17 @@ def executable_hint(name: str) -> str:
 def prefetch_executable_entry(name: str, paths: Sequence[object]) -> str:
     """The executable's own path among a Prefetch file's referenced paths (``""`` when absent).
 
-    An exact file-name match wins. The SCCA header keeps 29 characters, so a longer name is a
+    An exact file-name match wins. The SCCA header keeps 29 UTF-16 units, so a longer name is a
     prefix match: among prefix candidates an ``.exe``/``.com``/``.scr`` file is preferred, then
     the first one in load order.
     """
     wanted = str(name or "").lower()
     if not wanted:
         return ""
+    full = len(name.encode("utf-16le", errors="surrogatepass")) >= PREFETCH_HEADER_NAME_CHARS * 2
+    split_pair = full and "\ud800" <= wanted[-1] <= "\udbff"
+    prefix = wanted[:-1] if split_pair else wanted
+    units = wanted.encode("utf-16le", errors="surrogatepass") if split_pair else b""
     prefixed: list[str] = []
     for value in paths:
         text = str(value or "")
@@ -42,8 +46,10 @@ def prefetch_executable_entry(name: str, paths: Sequence[object]) -> str:
         candidate = text.replace("/", "\\").rsplit("\\", 1)[-1].lower()
         if candidate == wanted:
             return text
-        if len(wanted) >= PREFETCH_HEADER_NAME_CHARS and candidate.startswith(wanted):
-            prefixed.append(text)
+        if full and candidate.startswith(prefix):
+            # Only a split surrogate requires comparing part of a character.
+            if not split_pair or candidate[: len(wanted)].encode("utf-16le", errors="surrogatepass").startswith(units):
+                prefixed.append(text)
     preferred = [text for text in prefixed if text.lower().endswith(EXECUTABLE_SUFFIXES)]
     return (preferred or prefixed or [""])[0]
 

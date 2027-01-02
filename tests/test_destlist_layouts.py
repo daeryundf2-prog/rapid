@@ -48,6 +48,40 @@ def parse(entries: list[bytes], *, version: int = 6, declared: int | None = None
 
 
 class DestListLayoutTests(unittest.TestCase):
+    def test_extended_drive_and_share_paths_keep_the_shortcut_and_time(self) -> None:
+        for path, target in (
+            (r"C:\d\1.txt", r"\\?\C:\d\1.txt"),
+            (r"\\?\UNC\server\share\d", r"\\server\share\d"),
+        ):
+            with self.subTest(target=target):
+                entries = parse([entry(1)], streams=("1",))["destlist_entries_all"]
+                entries[0].update(path=path, path_candidate=path)
+                destinations = [{"stream_name": "1", "lnk_offset": 0, "target_path": target, "target_is_directory": True}]
+                enrich_destinations_with_destlist_candidates(destinations, entries)
+                self.assertIn("destlist_entry_citation", destinations[0])
+                (row,) = jumplist_entry_payloads("jumplist-automatic", entries, destinations)
+                self.assertEqual((row["target_path"], row["destlist_path"]), (target, path))
+                self.assertTrue(row["timestamp"])
+                self.assertTrue(row["target_is_directory"])
+
+    def test_stream_number_does_not_give_another_file_the_open_time(self) -> None:
+        entries = parse([entry(1)], streams=("1",))["destlist_entries_all"]
+        for path in (r"C:\other\1.txt", r"\\server\share\1.txt", r"..\else\b.txt"):
+            with self.subTest(path=path):
+                destinations = [{"stream_name": "1", "lnk_offset": 0, "target_path": path}]
+                enrich_destinations_with_destlist_candidates(destinations, entries)
+                rows = jumplist_entry_payloads("jumplist-automatic", entries, destinations)
+                self.assertEqual(len(rows), 2)
+                opened, link = rows
+                self.assertEqual((opened["destlist_path"], opened["timestamp"]), (r"C:\d\1.txt", "2024-01-01T00:00:00+00:00"))
+                self.assertTrue(opened["destlist_path_conflict"])
+                self.assertNotIn("target_path", opened)
+                self.assertEqual((link["target_path"], link["timestamp"]), (path, ""))
+                self.assertNotIn("destlist_entry_citation", destinations[0])
+        same = [{"stream_name": "1", "lnk_offset": 0, "target_path": "c:/D/1.TXT"}]
+        (joined,) = jumplist_entry_payloads("jumplist-automatic", entries, same)
+        self.assertTrue(joined["timestamp"])
+
     def test_only_the_shortcut_at_the_stream_start_gets_the_destlist_time(self) -> None:
         first, second = (build_minimal_lnk(path, datetime(2023, 6, 1, tzinfo=timezone.utc))
                          for path in (r"C:\d\1.txt", r"C:\old\B.txt"))

@@ -7,7 +7,6 @@ import re
 PROVIDER_NAME = "windows-os-account"
 PARSER_VERSION = "windows-os-account-v12"
 USER_PROFILE_ROOT = "Users"
-REGISTRY_EXPORT_EXT = ".reg"
 PROFILE_LIST_KEY = re.compile(
     r"\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\(.*)\Z",
     re.IGNORECASE,
@@ -65,16 +64,15 @@ SAM_BUILTIN_GROUP_SIDS = {
     "Event Log Readers": "S-1-5-32-573",
 }
 BUILTIN_SID_NAMES = {sid: name for name, sid in SAM_BUILTIN_GROUP_SIDS.items()}
+SYSTEM_ACCOUNT_KEY = re.compile(
+    r"\\(?:currentcontrolset|controlset[0-9]{3})\\"
+    r"(?:control\\(?:computername|timezoneinformation|windows)|services|enum\\usbstor)(?:\\|\])"
+)
 ACCOUNT_HINT_KEYS = (
     "Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
     "Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
     "SYSTEM\\Select",
-    "ControlSet001\\Control\\ComputerName",
-    "ControlSet001\\Control\\TimeZoneInformation",
-    "ControlSet001\\Control\\Windows",
-    "CurrentControlSet\\Services",
-    "CurrentControlSet\\Enum\\USBSTOR",
-    "CurrentControlSet\\MountedDevices",
+    "\\MountedDevices]",
     "Policy\\Secrets",
     "Privilege Rights",
     "SAM\\Domains\\Builtin\\Aliases",

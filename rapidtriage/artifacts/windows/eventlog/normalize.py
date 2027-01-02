@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ....core.filetime import event_timestamp_utc_ticks
-from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
+from .constants import EVTX_NATIVE_PARSER, LOGON_SESSION_EVENT_IDS, PARSER_VERSION
 from .messages import render_event_message
 from .provider_identity import (
     PROVIDER_EVENTLOG,
@@ -17,6 +17,7 @@ from .provider_identity import (
     PROVIDER_SYSMON,
     PROVIDER_TERMINAL_LSM,
     PROVIDER_TERMINAL_RCM,
+    SECURITY_LOGON_PROVIDERS,
     recorded_provider_identity,
     resolved_event_provider,
 )
@@ -397,6 +398,8 @@ def resolve_event_identity(
         "by_event_rule": "1",
     }
     security = provider == PROVIDER_SECURITY_AUDITING.casefold() or (channel_only and channel_key == "security")
+    if event_id in LOGON_SESSION_EVENT_IDS and provider in SECURITY_LOGON_PROVIDERS:
+        security = True
     eventlog = provider == PROVIDER_EVENTLOG.casefold()
     if security or eventlog:
         if event_id in {"4778", "4779"}:

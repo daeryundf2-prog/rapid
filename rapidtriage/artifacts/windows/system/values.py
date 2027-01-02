@@ -82,18 +82,19 @@ def decode_text_auto(data: bytes) -> str:
     the BOM. A BOM wins; otherwise NUL bytes interleaved on odd (or even)
     positions mean UTF-16 LE (BE); everything else is UTF-8 with replacement.
     """
-    if data.startswith(b"\xef\xbb\xbf"):
-        return data[3:].decode("utf-8", errors="replace")
-    if data.startswith(b"\xff\xfe"):
-        return data[2:].decode("utf-16-le", errors="replace")
-    if data.startswith(b"\xfe\xff"):
-        return data[2:].decode("utf-16-be", errors="replace")
-    sample = data[:4096]
+    return data.decode(text_encoding(data[:4096]), errors="replace")
+
+
+def text_encoding(sample: bytes) -> str:
+    if sample.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    if sample.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
     if len(sample) >= 4 and sample.count(b"\x00") * 3 >= len(sample):
         odd_nuls = sample[1::2].count(b"\x00")
         even_nuls = sample[0::2].count(b"\x00")
-        return data.decode("utf-16-le" if odd_nuls >= even_nuls else "utf-16-be", errors="replace")
-    return data.decode("utf-8", errors="replace")
+        return "utf-16-le" if odd_nuls >= even_nuls else "utf-16-be"
+    return "utf-8"
 
 
 def read_lines(path: Path, *, limit: int | None) -> list[str]:

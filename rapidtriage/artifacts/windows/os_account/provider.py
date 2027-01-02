@@ -10,14 +10,14 @@ from ....core.files.recorded_times import folder_modified
 from ....core.models import ArtifactRecord
 from ..._coverage import collect_homes, unreadable_path_record
 from ..._shared import file_hashes, hashed_source_or_refusal
-from ..._walk import iter_evidence_paths
+from ..common import registry_export_paths
 from ..registry_depth import decode_export_bytes
 from .account_records import build_account_lifecycle_records
 from .constants import (
     ACCOUNT_HINT_KEYS,
     PARSER_VERSION,
     PROVIDER_NAME,
-    REGISTRY_EXPORT_EXT,
+    SYSTEM_ACCOUNT_KEY,
     USER_PROFILE_ROOT,
 )
 from .keys import account_type_hint
@@ -94,14 +94,15 @@ def collect_user_profile(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
+    for path in registry_export_paths(root):
         source = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
             yield source
             continue
         raw, source_hashes = source.read(), source.hashes
         text = decode_export_bytes(raw)
-        if not any(hint.lower() in text.lower() for hint in ACCOUNT_HINT_KEYS):
+        lowered = text.lower()
+        if not SYSTEM_ACCOUNT_KEY.search(lowered) and not any(hint.lower() in lowered for hint in ACCOUNT_HINT_KEYS):
             continue
         hints = parse_registry_hints(text)
         if not any(hints.values()):

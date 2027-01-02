@@ -6,6 +6,7 @@ import re
 import struct
 import uuid
 from collections.abc import Mapping, Sequence
+from pathlib import PureWindowsPath
 
 from ....core.filetime import filetime_to_iso_7
 from ..._shared import filetime_to_iso, stable_json_sha256
@@ -538,6 +539,30 @@ def unique_stream_starts(destinations: Sequence[Mapping[str, object]]) -> dict[s
     return {name: index for name, index in starts.items() if index >= 0}
 
 
+def _comparison_path(path: str) -> PureWindowsPath:
+    # Compare extended drive and UNC spellings without rewriting either source.
+    if path.startswith("\\\\?\\"):
+        if path[4:8].lower() == "unc\\":
+            path = "\\\\" + path[8:]
+        elif path[5:7] == ":\\":
+            path = path[4:]
+    return PureWindowsPath(path)
+
+
+def destlist_path_conflict(entry: Mapping[str, object], destination: Mapping[str, object]) -> bool:
+    recorded = str(entry.get("path") or entry.get("path_candidate") or "")
+    target = str(destination.get("target_path") or "")
+    if not recorded or not target or recorded == target:
+        return False
+    left, right = _comparison_path(recorded), _comparison_path(target)
+    if not left.is_absolute():
+        return False
+    if right.is_absolute():
+        return left != right
+    # A relative target has no known base, but a different leaf still contradicts the recorded file.
+    return bool(left.name and right.name and right.name != ".." and left.name.lower() != right.name.lower())
+
+
 def enrich_destinations_with_destlist_candidates(
     destinations: list[dict[str, object]],
     destlist_candidates: object,
@@ -561,6 +586,9 @@ def enrich_destinations_with_destlist_candidates(
         if len(matches) != 1:
             continue
         match = matches[0]
+        if destlist_path_conflict(match, destinations[index]):
+            destinations[index]["destlist_path_conflict"] = True
+            continue
         destinations[index].update(
             {
                 "destlist_entry_index_candidate": match.get("index"),

@@ -80,15 +80,21 @@ SYSTEM_BINARIES = (
 SYSTEM_BINARY_DIRS = ("windows\\system32\\", "windows\\syswow64\\", "windows\\winsxs\\", "windows\\servicing\\")
 
 
+def _prefetch_name(row: RowView) -> str:
+    # RowView.text strips spaces that distinguish two executable names.
+    name = row.get("executable_hint", "header_executable_name", "filename_executable_hint")
+    return name if isinstance(name, str) else ""
+
+
 def prefetch_executable_path(row: RowView) -> str:
     """The executable's own path among a Prefetch row's referenced files (``""`` when not listed).
 
     Uses ``executable_reference_path`` (picked by the parser from *every* decoded path, before
     the 1,000-entry inline cap), then the decoded file-metrics entries (``referenced_files[].path``)
-    and the inline ``referenced_paths`` list (rows of older parser versions). A 29-character
+    and the inline ``referenced_paths`` list (rows of older parser versions). A 29-unit UTF-16
     header name is a prefix match; an ``.exe``/``.com``/``.scr`` candidate is preferred.
     """
-    name = row.text("executable_hint", "header_executable_name", "filename_executable_hint").lower()
+    name = _prefetch_name(row)
     if not name:
         return ""
     text = row.text("executable_reference_path")
@@ -109,7 +115,7 @@ def trace_path(row: RowView) -> str:
 
 def trace_name(row: RowView) -> str:
     if row.type == "prefetch-file":
-        return row.text("executable_hint", "header_executable_name", "filename_executable_hint").lower()
+        return _prefetch_name(row).lower()
     return base_name(trace_path(row))
 
 

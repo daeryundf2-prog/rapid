@@ -69,10 +69,10 @@ JUMPLIST_CAPABILITIES = {
 }
 # WHY: evidence from Office has names like "report.docx.LNK", and a glob tells upper from lower case on every system but Windows.
 SHORTCUT_PATTERN = "*.[lL][nN][kK]"
-RECENT_PATTERNS: tuple[tuple[str, str, Sequence[str]], ...] = (
-    ("recent-shortcut", SHORTCUT_PATTERN, ()),
-    ("jumplist-automatic", "*.automaticDestinations-ms", ("AutomaticDestinations",)),
-    ("jumplist-custom", "*.customDestinations-ms", ("CustomDestinations",)),
+RECENT_SUFFIXES: tuple[tuple[str, str, Sequence[str]], ...] = (
+    ("recent-shortcut", ".lnk", ()),
+    ("jumplist-automatic", ".automaticdestinations-ms", ("AutomaticDestinations",)),
+    ("jumplist-custom", ".customdestinations-ms", ("CustomDestinations",)),
 )
 LNK_HEADER_SIZE = 0x4C
 LNK_CLSID = bytes.fromhex("0114020000000000c000000000000046")

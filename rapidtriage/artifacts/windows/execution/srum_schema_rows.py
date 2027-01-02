@@ -348,20 +348,21 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
     if "IdBlob" in row or "IdType" in row:
         return {"app_identity": srum_schema_row_identity(row), "user_sid": srum_schema_row_user_sid(row)}
     entries = id_map if isinstance(id_map, Mapping) else {}
-    app = entries.get(row.get("AppId"))
+    app = row if isinstance(row.get("AppId"), str) else entries.get(row.get("AppId"))
     user = entries.get(row.get("UserId"))
-    if isinstance(row.get("AppId"), str):
-        app = row
+    app_row = app if isinstance(app, Mapping) else {}
     identities = {
-        "app_identity": srum_schema_row_identity(app or {}),
-        "app_id_text": srum_id_blob_text(app or {}),
-        "user_sid": srum_schema_row_user_sid(user or {}),
+        "app_identity": srum_schema_row_identity(app_row),
+        "app_id_text": srum_id_blob_text(app_row),
+        "user_sid": srum_schema_row_user_sid(user) if isinstance(user, Mapping) else "",
     }
     for column, entry, value in (("AppId", app, identities["app_identity"]), ("UserId", user, identities["user_sid"])):
         if row.get(column) is None:
             status = "not-present"
         elif entry is None:
             status = "not-in-id-map"
+        elif isinstance(entry, str):
+            status = entry
         else:
             status = "resolved" if value else "id-map-entry-without-value"
         identities["app_id_status" if column == "AppId" else "user_id_status"] = status
