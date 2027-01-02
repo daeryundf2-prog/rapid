@@ -38,6 +38,7 @@
 
 ### Fixed
 
+- After a restart, interrupted runs show how to resume directly in the run list.
 - Each email now warns when delivery details, message fragments, external content, unsplit parts or text before or after the parts are left out.
 - Phone messages and calls now appear from tab- and semicolon-separated tables, including .tsv files. The results flag tables whose separator could not be identified.
 

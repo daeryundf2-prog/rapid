@@ -552,6 +552,10 @@ class JobStoreTests(unittest.TestCase):
             interrupted = store.get("run1")
             self.assertEqual(interrupted.status, "interrupted")
             self.assertEqual(interrupted.error, "서버 재시작으로 중단")
+            failure = interrupted.to_dict()["failure"]
+            self.assertEqual(failure["code"], "interrupted")
+            self.assertIn("중단", failure["cause"])
+            self.assertIn("이어서 실행", failure["action"])
             saved = load_json(state)
             self.assertNotIn("canceled", [run["status"] for run in saved["runs"]])
             with mock.patch.object(store, "submit", side_effect=lambda req, **_kwargs: RunJob(run_id="new", request=req)) as submit:
