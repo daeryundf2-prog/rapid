@@ -14,6 +14,7 @@ from ....core.source_reader.sqlite_tables import (
     is_sqlite_text_type,
     quote_sqlite_identifier,
     sqlite_holds_text,
+    sqlite_table_rowid_name,
 )
 from ....core.textnorm import (
     FoldedText,
@@ -49,6 +50,7 @@ class _TablePoint:
     table: str
     row_number: int = 1
     after_column: str = ""
+    after_rowid: int | None = None
 
     def as_state(self) -> dict[str, object]:
         state: dict[str, object] = {"table": self.table, "next_row_number": self.row_number}
@@ -70,11 +72,15 @@ def _scan_plan(
     if not resume.get("table"):
         return [], [_TablePoint(table) for table in tables], True
     pending = resume.get("pending_tables")
+    last = resume.get("rowid") if resume.get("reason") == "sqlite-table-time-budget" else None
+    if not isinstance(last, int) or not -(2**63) <= last < 2**63:
+        last = None
     starts = {
         str(item["table"]): _TablePoint(
             str(item["table"]),
             max(1, optional_int_for_api(item.get("next_row_number")) or 1),
             str(item.get("after_column") or ""),
+            last if item is resume else None,
         )
         for item in [resume, *(pending if isinstance(pending, list) else [])]
     }
@@ -212,8 +218,16 @@ def _search_table(
     start_row_number = start.row_number
     resumed_column = columns.index(start.after_column) + 1 if start.after_column in columns else 0
     table_offset = max(0, start_row_number - 1)
-    page_sql = ""
+    # Scan in table order so an interrupted rowid scan can seek past the last completed row.
+    page_sql = " NOT INDEXED"
     params: list[object] = []
+    if table_offset and start.after_rowid is not None and connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE name = ? AND type = 'table' AND sql LIKE 'CREATE TABLE %'", (table,),
+    ).fetchone():
+        if key := sqlite_table_rowid_name(connection, table):
+            page_sql += f" WHERE {key} > ?"
+            params.append(start.after_rowid)
+            table_offset = 0
     if scan_limit > 0:
         page_sql += " LIMIT ?"
         params.append(scan_limit + 1)
@@ -222,6 +236,7 @@ def _search_table(
     if table_offset:
         page_sql += " OFFSET ?"
         params.append(table_offset)
+    last_rowid = None
     try:
         with budget.statement_limit(SQLITE_SEARCH_TABLE_SECONDS) as table_budget:
             # WHY: most tables without a text type hold no text at all; SQLite tells that from the record headers of
@@ -245,6 +260,7 @@ def _search_table(
                         state.resume_state = state.resume_point(cut, "sqlite-row-scan-limit")
                         break
                     state.scanned_rows += 1
+                    last_rowid = row[0] if rowid_available else None
                     state.next_row_number = row_number + 1
                     row_matches = _row_matches(
                         row,
@@ -288,6 +304,9 @@ def _search_table(
             # WHY: a table still returning evidence rows is not dropped; the SQLite search stops here and
             # the resume state continues this table from its next row.
             state.resume_state = state.resume_point(_TablePoint(table, state.next_row_number), "sqlite-table-time-budget")
+            # A long OFFSET can spend the next time slice before returning even one row.
+            if isinstance(last_rowid, int):
+                state.resume_state["rowid"] = last_rowid
             return True
         # WHY: a runaway evidence SQLite VIEW that returned no row is skipped and disclosed so the remaining tables are still searched.
         state.skipped_tables.append(
