@@ -67,8 +67,11 @@ from ..e01_native import (
     ExtractProgress,
     RawMediaHandle,
     identify_partition_filesystems,
+    native_partition_table,
+    partition_at,
     partition_gap_facts,
 )
+from ..e01_native.partitions import ENCRYPTED_GUESSES, encryption_note
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..extraction_failures import StreamRunner
 from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
@@ -413,7 +416,7 @@ def extract_raw_image_to_directory(
             raise image_error(DiskImageExtractionError(encrypted), ENCRYPTED_VOLUME)
         if parts_problem:
             error = DiskImageExtractionError(f"{parts_problem} 읽을 수 있는 앞부분에는 내장 판독기로 읽을 수 있는 파티션이 없습니다.")
-            raise incomplete_image_error(error, image_parts.problem)
+            raise incomplete_image_error(error, parts_problem)
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
@@ -671,25 +674,36 @@ def extract_raw_image_to_directory(
         command, selected_partition_bytes(partition_table, start_sector) or image_bytes, runner=runner
     )
     command_history.append(command_record("read-only-filesystem-recovery", command, recover_result))
+    if partition_table:
+        # Use the same byte offsets as tsk_recover, including on 4Kn disks.
+        try:
+            with closing(RawMediaHandle(*readable)) as handle:
+                # mmls may print the GPT name in place of the type. Keep both for unread_partitions.
+                types = {row["byte_offset"]: row["description"] for row in native_partition_table(handle)[0]}
+                identify_partition_filesystems(handle, partition_table)
+                for row in partition_table:
+                    if row["byte_offset"] in types:
+                        row["partition_type"] = types[row["byte_offset"]]
+        except OSError as exc:
+            set_aside_notes.append(f"파티션의 파일 시스템을 다시 확인하지 못했습니다. mmls의 추정값입니다 ({exc}).")
     if recover_result.returncode != 0:
         detail = _command_failure_detail(recover_result)
         if start_sector is None and mmls_result.returncode != 0:
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         failure = f"tsk_recover failed for raw/split image: {detail}"
-        if encrypted := encrypted_start(image_paths, start_sector):
+        selected = partition_at(partition_table, start_sector or 0) or {}
+        if name := ENCRYPTED_GUESSES.get(str(selected.get("filesystem_guess"))):
+            raise image_error(DiskImageExtractionError(encryption_note(start_sector, name)), ENCRYPTED_VOLUME)
+        if not partition_table and (encrypted := encrypted_start(image_paths, start_sector)):
             raise image_error(DiskImageExtractionError(encrypted), ENCRYPTED_VOLUME)
         if parts_problem:
             error = DiskImageExtractionError(f"{parts_problem} 이 상태로는 파일 목록을 읽지 못했습니다({failure}).")
-            raise incomplete_image_error(error, image_parts.problem)
+            raise incomplete_image_error(error, parts_problem)
         raise DiskImageExtractionError(failure) from damaged_start(image_paths, start_sector)
     volume_offset = (start_sector or 0) * sector_size
     write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))
     recovered_manifest = build_recovered_root_manifest(extract_dir)
-    if partition_table:
-        # mmls reports the partition type, which can say NTFS for an encrypted volume.
-        with closing(RawMediaHandle(*readable)) as handle:
-            identify_partition_filesystems(handle, partition_table)
     selected_partition_table = mark_selected_partition(partition_table, start_sector)
 
     checkpoint_payload: dict[str, object] = {

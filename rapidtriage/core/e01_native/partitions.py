@@ -137,7 +137,8 @@ def is_large(row: Mapping[str, Any]) -> bool:
 
 def holds_data(row: Mapping[str, Any]) -> bool:
     """Whether a partition that was left out can lack evidence: a large one with a file system, not one of the system itself."""
-    return is_large(row) and row.get("description") not in _OF_THE_SYSTEM and bool(row.get(RECOGNIZED_KEY))
+    kind = row.get("partition_type", row.get("description"))
+    return is_large(row) and kind not in _OF_THE_SYSTEM and bool(row.get(RECOGNIZED_KEY))
 
 
 def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, object]]) -> None:

@@ -19,7 +19,10 @@ from unittest import mock
 
 from rapidtriage.api.app.run_problems import build_run_problems
 from rapidtriage.core.case_report import build_case_report_markdown
-from rapidtriage.core.disk_image import DiskImageExtractionResult
+from rapidtriage.core.disk_image import (
+    DiskImageExtractionResult,
+    extract_raw_image_to_directory,
+)
 from rapidtriage.core.e01 import E01ExtractionResult
 from rapidtriage.core.e01_native import native_e01_available
 from rapidtriage.core.e01_native import partitions as native_partitions
@@ -302,6 +305,28 @@ class UnreadPartitionTests(unittest.TestCase):
                     [(row["start_sector"], row["filesystem"]) for row in unread_partitions(result, None)["rows"]],  # type: ignore[attr-defined]
                     [(second, "unknown")],
                 )
+
+    def test_a_fresh_sleuth_kit_result_uses_gpt_types_even_with_filesystems_already_identified(self) -> None:
+        image = self.base / "disk.dd"
+        image.write_bytes(gpt([(RECOVERY, self.medium), (BASIC_DATA, self.medium), (BASIC_DATA, self.big)]))
+        size = len(self.medium) // SECTOR
+
+        def runner(command):
+            text = ""
+            if command[0] == "mmls":
+                for number, label in enumerate(("Basic data partition", "Linux swap", "Basic data partition")):
+                    first = START + size * number
+                    count = size if number < 2 else len(self.big) // SECTOR
+                    text += f"{number + 1:03}: {number:03} {first:010} {first + count - 1:010} {count:010} {label}\n"
+            if command[0] == "tsk_recover" and command[1:] != ["--version"]:
+                (Path(command[-1]) / "D.TXT").write_bytes(b"synthetic")
+            return subprocess.CompletedProcess(command, 0, text, "")
+
+        result = extract_raw_image_to_directory(
+            image, self.base / "out", runner=runner, tool_resolver=lambda name: name, partition_start_sector=START + 2 * size,
+        )
+        found = unread_partitions(result, None)
+        self.assertEqual([(row["number"], row["filesystem"]) for row in found["rows"]], [(2, "fat16")])
 
     def test_sleuth_kit_that_prints_the_name_of_a_partition_gives_the_same_judgement(self) -> None:
         """mmls (Sleuth Kit 4.15) prints the name of a GPT partition and not its type."""
