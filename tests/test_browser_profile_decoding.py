@@ -492,6 +492,18 @@ class WebDataTests(unittest.TestCase):
             [(79, "ADDRESS_HOME_SORTING_CODE"), (81, "ADDRESS_HOME_DEPENDENT_LOCALITY"), (82, "TYPE_82")],
         )
 
+    def test_invalid_card_suffix_cannot_leak_through_the_mask(self) -> None:
+        rows = self.rows(
+            """CREATE TABLE credit_cards(guid);
+               INSERT INTO credit_cards VALUES ('local');
+               CREATE TABLE masked_credit_cards(id, last_four);
+               INSERT INTO masked_credit_cards VALUES ('local', '123456789'), ('server', 'text'), ('ok', '0005');""",
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertNotIn("123456789", json.dumps(rows))
+        self.assertEqual([r["card_number_masked"] for r in rows], ["****", "****", "**** **** **** 0005"])
+        self.assertEqual([r["unread_fields"] for r in rows[:2]], [["last_four"], ["last_four"]])
+
     def test_google_account_cards_are_rows_without_a_local_card(self) -> None:
         """payments_autofill_table.cc: a server card is a ``masked_credit_cards`` row (id, last four, expiry) with its use
         in ``server_card_metadata``; ``credit_cards`` holds only cards saved on the device. ``use_date`` is

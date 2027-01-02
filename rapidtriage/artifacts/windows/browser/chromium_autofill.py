@@ -7,6 +7,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import unread_note
 from .form_values import BROWSER_MASKED_PREVIEW, browser_pii_value
 from .row_records import (
     BrowserRowContext,
@@ -207,14 +208,17 @@ def edge_autofill_rows(context: BrowserRowContext, connection: sqlite3.Connectio
 
 def chromium_credit_card_rows(context: BrowserRowContext, connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
     server = chromium_server_card_rows(context, connection, source)
-    masks = {str(r.details["guid"]): str(r.details["card_number_masked"]) for r in server if r.details.get("guid")}
+    masks = {
+        str(r.details["guid"]): {k: r.details[k] for k in ("card_number_masked", "unread_fields", "unread_note_ko") if k in r.details}
+        for r in server if r.details.get("guid")
+    }
     local = chromium_local_card_rows(context, connection, source, masks)
     local_ids = {r.details["guid"] for r in local if r.details.get("guid")}
     return [*local, *(r for r in server if r.details.get("guid") not in local_ids)]
 
 
 def chromium_local_card_rows(
-    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, masks: Mapping[str, str]
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, masks: Mapping[str, dict[str, object]]
 ) -> list[ArtifactRecord]:
     if not sqlite_table_exists(connection, "credit_cards"):
         return []
@@ -240,7 +244,7 @@ def chromium_local_card_rows(
                     "nickname": str(row["nickname"] or ""),
                     "expiration_month": browser_int(row["expiration_month"]),
                     "expiration_year": browser_int(row["expiration_year"]),
-                    "card_number_masked": masks.get(str(row["guid"] or ""), "****"),
+                    **masks.get(str(row["guid"] or ""), {"card_number_masked": "****"}),
                     "card_number_stored": browser_flag(row["number_stored"]),
                     "card_number_policy": "카드 번호는 수집·복호화하지 않음(마스킹)",
                     "origin": str(row["origin"] or ""),
@@ -251,6 +255,15 @@ def chromium_local_card_rows(
             )
         )
     return records
+
+
+def _masked_card_number(last_four: object) -> dict[str, object]:
+    if last_four in (None, ""):
+        return {"card_number_masked": "****"}
+    digits = str(last_four)
+    if len(digits) == 4 and digits.isascii() and digits.isdecimal():
+        return {"card_number_masked": f"**** **** **** {digits}"}
+    return {"card_number_masked": "****", **unread_note(["last_four"])}
 
 
 def chromium_server_card_rows(
@@ -288,7 +301,7 @@ def chromium_server_card_rows(
                     "nickname": str(row["nickname"] or ""),
                     "expiration_month": browser_int(row["exp_month"]),
                     "expiration_year": browser_int(row["exp_year"]),
-                    "card_number_masked": f"**** **** **** {row['last_four']}" if row["last_four"] else "****",
+                    **_masked_card_number(row["last_four"]),
                     "card_number_stored": False,
                     "card_number_policy": "카드 번호는 수집·복호화하지 않음(마스킹)",
                     "origin": "",
