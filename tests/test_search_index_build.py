@@ -479,6 +479,17 @@ class SearchIndexMutationTests(unittest.TestCase):
         with closing(sqlite3.connect(db_path)) as db:
             self.assertEqual([row[0] for row in db.execute("SELECT body FROM indexed_document WHERE source_type='document' ORDER BY id")], texts)
 
+    def test_incremental_rebuilds_rows_from_older_flattening_rules(self) -> None:
+        build_search_index(self.run_dir, self.summary)
+        with closing(sqlite3.connect(self.index)) as db, db:
+            db.execute("UPDATE search_meta SET value='old' WHERE key='flatten_version'")
+            db.execute("UPDATE search_doc SET deleted=0")
+        self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
+        result = build_search_index(self.run_dir, self.summary, mode="incremental")
+        self.assertEqual(result["mode"], "full")
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE deleted=1"), 1)
+        self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [])
+
     def test_legacy_office_body_requires_a_full_rebuild_under_current_extractor(self) -> None:
         source = self.fixture["evidence"] / "revisions.docx"
         with zipfile.ZipFile(source, "w") as archive:

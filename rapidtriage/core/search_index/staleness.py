@@ -137,11 +137,15 @@ def _decode_meta(raw: Mapping[str, str]) -> dict[str, object]:
     return meta
 
 
+def format_changed(meta: Mapping[str, object]) -> bool:
+    return meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION
+
+
 def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], output_dir: Path, load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None) -> list[str]:
     """Korean reasons the index no longer matches the run outputs (empty: fresh)."""
     reasons: list[str] = []
-    if meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION:
-        reasons.append("색인 형식이 바뀌었습니다. 다시 만드세요")
+    if format_changed(meta):
+        reasons.append("색인 형식이 바뀌었습니다. 전체 색인을 다시 만드세요")
     if _requires_office_text_rebuild(meta, summary):
         reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
     missing_bodies = _skipped_count(meta, LEGACY_OFFICE_BODY_SKIP)

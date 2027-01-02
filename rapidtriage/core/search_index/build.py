@@ -92,6 +92,7 @@ from .schema import (
 )
 from .staleness import (
     drop_skipped_fields,
+    format_changed,
     index_meta,
     merge_skipped_fields,
     read_index_meta,
@@ -266,8 +267,8 @@ def build_search_index(
     target = Path(index_path) if index_path is not None else output_dir / INDEX_FILE_NAME
     if mode == "incremental":
         meta = (index_meta(target) or {}) if target.is_file() else {}
-        if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
-            mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
+        if format_changed(meta) or _requires_office_text_rebuild(meta, summary):
+            mode = "full"
         else:
             return _build_incremental(
                 output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state,
