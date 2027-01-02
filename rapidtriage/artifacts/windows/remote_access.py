@@ -11,10 +11,11 @@ from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, without_repeated_refusals
 from .._places import EvidencePlaces
 from .._shared import hashed_source_or_refusal, regex_candidates
-from .._walk import iter_evidence_paths, sorted_evidence_files
+from .._walk import sorted_evidence_files
 from .common import (
     collect_user_homes,
     evidence_profile_folder,
+    registry_export_paths,
 )
 from .prefetch import MamRunBudget, prefetch_header_hints, run_budget_fields
 from .recent_files import parse_lnk_metadata_from_bytes
@@ -138,7 +139,7 @@ def _user_rdp_cache_files(user_root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
+    for path in registry_export_paths(root):
         source = hashed_source_or_refusal(WindowsRemoteAccessProvider.name, path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
             yield source

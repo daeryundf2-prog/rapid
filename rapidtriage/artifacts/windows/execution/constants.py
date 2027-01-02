@@ -5,7 +5,6 @@ from __future__ import annotations
 PARSER_VERSION = "windows-execution-v19"
 PROVIDER_NAME = "windows-execution"
 STRING_CANDIDATE_LIMIT = 100
-REGISTRY_EXPORT_EXT = ".reg"
 SRUM_IMPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
 AMCACHE_HIVE_NAME = "AMCACHE.HVE"
 SYSTEM_HIVE_NAME = "SYSTEM"
