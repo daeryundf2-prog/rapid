@@ -188,9 +188,9 @@ class OnePassTests(unittest.TestCase):
             ("blank lines before a date", lambda: slash_date_order("\n" * 300_000)),
         ):
             with self.subTest(label):
-                started = time.process_time()
+                started = time.thread_time()
                 read()
-                self.assertLess(time.process_time() - started, 2)
+                self.assertLess(time.thread_time() - started, 2)
 
 
 if __name__ == "__main__":
