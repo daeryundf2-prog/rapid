@@ -132,6 +132,21 @@ class OutputTests(unittest.TestCase):
         for key in ("messenger.deleted_recovered", "mobile.deleted_calls_sms"):
             self.assertEqual(rules[key], 1)
 
+    def test_deleted_filter_uses_declared_message_states(self):
+        from tests.search_index_fixture import write_kind
+
+        for kind, artifact, deleted in (
+            ("mobile-export", "mobile-message", "Deleted"),
+            ("email", "email-message", "deleted-folder"),
+            ("windows-messenger", "chat-message", "deleted-in-app"),
+        ):
+            rows = [dict(artifact_type=artifact, path=kind, details={"deleted_state": state})
+                    for state in (deleted, "not deleted", "undeleted", "deleted-or-recovered-candidate", "live")]
+            self.outputs["artifacts_" + kind] = str(write_kind(self.run, kind, rows))
+        self.build()
+        hits = [(row["kind"], row["locator"]) for row in self.query("deleted:true")["rows"]]
+        self.assertCountEqual(hits, [(kind, "/artifacts/0") for kind in ("mobile-export", "email", "windows-messenger")])
+
     def search(self, source, word, **options):
         from rapidtriage.core.search import run_unified_search
 
