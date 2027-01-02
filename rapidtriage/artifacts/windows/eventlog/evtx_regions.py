@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
-from ..._shared import find_bytes, map_source, read_u16, read_u32, read_u64
+from ..._shared import find_bytes, read_u16, read_u32, read_u64, source_view
 from .constants import (
     EVTX_CHUNK_HEADER_SIZE,
     EVTX_CHUNK_SIGNATURE,
@@ -70,7 +70,7 @@ def open_evtx_binary_view(path: Path) -> Iterable[bytes | mmap.mmap]:
         if path.stat().st_size == 0:
             yield b""
             return
-        with map_source(path, handle) as mapped:
+        with source_view(path, handle) as mapped:
             yield mapped
 
 

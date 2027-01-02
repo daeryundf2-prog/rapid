@@ -25,7 +25,7 @@ import tempfile
 import zlib
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import BinaryIO
 from xml.parsers.expat import ExpatError
@@ -331,21 +331,28 @@ if sys.platform == "darwin":
     _AT_FDCWD, _CLONE_NOOWNERCOPY = -2, 2
 
 
-def map_source(path: Path, handle: BinaryIO) -> mmap.mmap:
-    """On APFS even a read-only mapping changes the source access time. Map a private clone where available."""
+def read_or_map_source(path: Path, handle: BinaryIO) -> bytes | mmap.mmap:
+    """On APFS even a read-only mapping changes the source access time. Read small files or map a private clone."""
     if sys.platform == "darwin":
-        scratch = collection_index.snapshot_scratch_directory(path)
-        try:
-            temporary = tempfile.TemporaryDirectory(dir=scratch) if scratch else None
-        except OSError:
-            temporary = None
-        if temporary:
-            with temporary as folder:
-                copy = Path(folder) / "view"
-                if _clone(handle.fileno(), _AT_FDCWD, os.fsencode(copy), _CLONE_NOOWNERCOPY) == 0:
-                    with copy.open("rb") as view:
-                        return mmap.mmap(view.fileno(), 0, access=mmap.ACCESS_READ)
+        # Avoid making a temporary directory and clone for every small media file.
+        size = os.fstat(handle.fileno()).st_size
+        if size <= BUFFER_BYTES:
+            return handle.read(size)
+        with suppress(OSError):
+            scratch = collection_index.snapshot_scratch_directory(path)
+            if scratch is not None:
+                with tempfile.TemporaryDirectory(dir=scratch) as folder:
+                    copy = Path(folder) / "view"
+                    if _clone(handle.fileno(), _AT_FDCWD, os.fsencode(copy), _CLONE_NOOWNERCOPY) == 0:
+                        with copy.open("rb") as view:
+                            return mmap.mmap(view.fileno(), 0, access=mmap.ACCESS_READ)
+    # The scratch drive may differ or the clone may not be readable. The original handle is still open.
     return mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+
+
+def source_view(path: Path, handle: BinaryIO) -> AbstractContextManager[bytes | mmap.mmap]:
+    data = read_or_map_source(path, handle)
+    return nullcontext(data) if isinstance(data, bytes) else data
 
 
 def find_bytes(blob: bytes | mmap.mmap, needle: bytes, start: int = 0, end: int | None = None) -> int:

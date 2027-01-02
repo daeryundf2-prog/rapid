@@ -9,7 +9,13 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ....core.unread_evidence import note_damaged_start
-from ..._shared import decode_utf16le_string, map_source, read_u16, read_u32, read_u64
+from ..._shared import (
+    decode_utf16le_string,
+    read_or_map_source,
+    read_u16,
+    read_u32,
+    read_u64,
+)
 from ..registry_depth import RegistryValueMap
 from ..registry_engine import load_registry_extension, registry_engine_status
 from .cells import (
@@ -184,7 +190,7 @@ class NativeRegistryHive:
                 return None
             handle.seek(0)
             try:
-                data: object = map_source(path, handle)
+                data: object = read_or_map_source(path, handle)
             except (OSError, ValueError):
                 data = handle.read()
         except OSError:
