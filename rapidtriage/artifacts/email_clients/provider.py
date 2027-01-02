@@ -15,12 +15,13 @@ from ...core.models import ArtifactRecord
 from ...core.unread_evidence import note_damaged_start
 from .._coverage import (
     cut_source_rows,
+    failed_source_record,
     incomplete_mail_note,
     isolated_rows,
     unread_page_rows,
     unreadable_path_record,
 )
-from .._mbox import enclosed_mail_fields
+from .._mbox import MESSAGE_PARSE_ERRORS, enclosed_mail_fields
 from ..email_pst import (
     HEADER_POLICY,
     base_details,
@@ -341,16 +342,24 @@ class EmailClientsProvider:
             return
         digest = hashlib.sha256()
         produced: list[ArtifactRecord] = []
-        parsed = 0
+        parsed = failures = 0
         for index, message in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
             if run.messages >= MAX_MESSAGES_PER_ROOT:
                 run.cap("message-cap")
                 break
             run.messages += 1
+            try:
+                rows = self._message(run, message.raw, store=path, source_format="thunderbird-mbox", folder=folder,
+                                     account=account, recovery_method="mbox-parse", offset=message.offset, index=index,
+                                     truncated=message.truncated, source_sha256="")
+            except MESSAGE_PARSE_ERRORS as exc:
+                failures += 1
+                run.errors.append(failed_source_record(
+                    self.name, path, f"{path.name}의 {index + 1:,}번째 메일을 해석하지 못해 건너뛰었습니다({type(exc).__name__}).",
+                    source_format="thunderbird-mbox", source_index=index, source_offset=message.offset, error_type=type(exc).__name__,
+                ))
+                continue
             parsed += 1
-            rows = self._message(run, message.raw, store=path, source_format="thunderbird-mbox", folder=folder,
-                                 account=account, recovery_method="mbox-parse", offset=message.offset, index=index,
-                                 truncated=message.truncated, source_sha256="")
             for row in rows:
                 if row.artifact_type == "email-message":
                     row.details.update(enclosed_mail_fields(message.enclosed))
@@ -365,10 +374,10 @@ class EmailClientsProvider:
             record.details["source_sha256"] = sha256
             record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
             self._add(run, record)
-        if complete:
-            self._note_cut_end(run, path, produced, whole_headers=not parsed or headers_end(message.raw))
+        if complete and produced and produced[-1].details["source_index"] == index:
+            self._note_cut_end(run, path, produced, whole_headers=headers_end(message.raw))
         run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
-                            "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
+                            "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete and not failures})
 
     @staticmethod
     def _table_rows(run: _ClientRun, connection: sqlite3.Connection, table: str) -> list[dict[str, object]]:
