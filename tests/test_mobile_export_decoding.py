@@ -566,6 +566,17 @@ class AdbBackupTests(_Temp):
                 self.assertEqual([(m.details["package"], m.details["sha256"]) for m in members],
                                  [("com.example.a", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")])
 
+    def test_tar_end_does_not_prove_that_the_compressed_backup_is_complete(self) -> None:
+        payload = tar_bytes([("apps/com.example.a/f/1", b"one"), ("shared/0/2", b"two")])
+        for padding in (0, 200_000):
+            with self.subTest(padding=padding):
+                data = ab(payload + bytes(padding), compressed=True)
+                summary, *members = adb_backup.collect_adb_backup(self.write("cut.ab", data[:-4]))
+                self.assertEqual((summary.details["status"], len(members)), ("partial", 2))
+                self.assertIn("zlib", summary.details["status_reason"])
+                whole = next(adb_backup.collect_adb_backup(self.write("whole.ab", data)))
+                self.assertEqual(whole.details["status"], "completed")
+
     def test_backup_without_its_end_marker_is_partial(self) -> None:
         """AOSP PerformAdbBackupTask.finalizeBackup writes two zero blocks ("Standard 'tar' EOF sequence") last. A
         stream that ends at a member border, inside a header or in damaged bytes lost everything behind it."""

@@ -179,11 +179,19 @@ class _Inflate:
             self.read_in += len(chunk)
             if not chunk:
                 self.eof = True
-                return self.decoder.flush()
+                return b""
             self.pending = chunk
         data = self.decoder.decompress(self.pending, max(room, INFLATE_STEP))
         self.pending = b"" if self.decoder.eof else self.decoder.unconsumed_tail
         return data
+
+    def compression_complete(self) -> bool:
+        if self.decoder is None:
+            return True
+        # The tar reader can stop before zlib reaches its trailer.
+        while not self.decoder.eof and not self.eof:
+            self.read(INFLATE_STEP)
+        return self.decoder.eof
 
     def read(self, size: int = -1) -> bytes:
         want = CHUNK * 4 if size is None or size < 0 else size
@@ -724,6 +732,8 @@ def collect_adb_backup(
                             # WHY: AOSP PerformAdbBackupTask.finalizeBackup ends the tar with two 512-byte zero blocks.
                             if not isinstance(end, tarfile.EOFHeaderError):
                                 status, error = "partial", f"tar-end-marker-missing: {end}"[:300]
+                            elif not stream.compression_complete():
+                                status, error = "partial", "zlib-end-marker-missing"
                 except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError, OverflowError) as exc:
                     status, error = "partial", f"{type(exc).__name__}: {exc}"[:300]
     except (AdbBackupError, OSError) as exc:
