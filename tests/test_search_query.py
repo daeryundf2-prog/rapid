@@ -84,6 +84,7 @@ class QueryGrammarTests(unittest.TestCase):
         self.assertIsInstance(root.children[2], Not)
         clauses = parse_query("x -hashset:hs-0123456789ab").clauses()
         self.assertEqual([(c["field"], c["negated"]) for c in clauses], [("kw", False), ("hashset", True)])
+        self.assertEqual([c["negated"] for c in parse_query("-a -b").clauses()], [True, True])
 
     def test_bare_values_and_unknown_fields_stay_keywords(self) -> None:
         terms = parse_query("C:\\Users\\bsh http://x.example/a").terms
@@ -130,7 +131,6 @@ class QueryGrammarTests(unittest.TestCase):
         self.assert_error("re:/(\\w*)*x/", 4, "정규식이 너무 복잡합니다")
         self.assert_error("re:/(a)\\1/", 4, "정규식이 너무 복잡합니다")
         self.assert_error("re:/[a/", 4, "정규식이 올바르지 않습니다")
-        self.assert_error("-a -b", 0, "제외 조건만으로는")
         self.assert_error("ip:10.0.0.0/8", 1, "조건은 아직 쓸 수 없습니다")
         self.assert_error("list:patients", 1, "조건은 아직 쓸 수 없습니다")
         self.assert_error("geo:near(37.5, 126.9, 3km)", 1, "조건은 아직 쓸 수 없습니다")
@@ -584,6 +584,101 @@ class FileQueryBoundaryTests(unittest.TestCase):
     def files(self, condition: str) -> list[str]:
         result = run_query(self.index, self.meta, QueryRequest(q=f"in:files {condition}"), budget=Budget(15))
         return [row["title"] for row in result["rows"]]
+
+    def test_recorded_day_with_an_offset_matches_the_same_range_as_the_timeline(self) -> None:
+        self.index_files(
+            dict(path="east.txt", fs_modified_at="20250528", fs_timezone="+09:00"),
+            dict(path="island.txt", fs_modified_at="2025-05-28", fs_timezone="+14:00"),
+            dict(path="utc.txt", fs_modified_at="2025-05-28", fs_timezone="UTC"),
+            dict(path="unknown.txt", fs_modified_at="2025-05-28", fs_timezone="local-unknown"),
+        )
+        whole = "time:[2025-05-27T15:00Z .. 2025-05-28T14:59Z]"
+        for condition, titles, exact in (
+            (whole, ["east.txt"], False),
+            ("path:east.txt " + whole, ["east.txt"], True),
+            ("path:island.txt time:[2025-05-27T10:00Z .. 2025-05-28T09:59Z]", ["island.txt"], True),
+            ("path:island.txt NOT time:[2025-05-28T10:00Z .. 2025-06-01T00:00Z]", ["island.txt"], True),
+            ("path:east.txt NOT time:2025-05-28T15:00Z", ["east.txt"], True),
+            ("path:east.txt time:2025-05-28T12:00Z", [], False),
+            ("path:east.txt NOT time:2025-05-28T12:00Z", [], False),
+            ("path:utc.txt time:[2025-05-28T00:00Z .. 2025-05-28T23:59Z]", ["utc.txt"], True),
+        ):
+            with self.subTest(condition=condition):
+                q = "in:files " + condition
+                result = run_query(self.index, self.meta, QueryRequest(q), budget=Budget(15))
+                self.assertEqual([row["title"] for row in result["rows"]], titles)
+                self.assertEqual(result["page"]["total_exact"], exact)
+                for row in result["rows"]:
+                    self.assertIsNone(row["ts"])
+                    self.assertEqual(row["ts_wall"], "20250528" if row["title"] == "east.txt" else "2025-05-28")
+                item, = run_count(self.index, self.meta, [{"q": q}], SearchOptions(), offset=0, budget=Budget(15))["items"]
+                self.assertEqual((item["count"], item["count_exact"]), (len(titles), exact))
+
+    def test_unknown_clocks_are_not_daytime_and_only_affect_relevant_totals(self) -> None:
+        self.index_files(
+            dict(path="log-day.txt", fs_created_at="2025-05-28T03:00Z"),
+            dict(path="log-date.txt", fs_created_at="2025-05-28"),
+            dict(path="log-local.txt", fs_created_at="2025-05-28T14:00:00", fs_timezone="local-unknown"),
+        )
+        cases = [
+            ("log NOT afterhours:true", 1, False),
+            ("log afterhours:false", 1, False),
+            ("log time:2025-05-28", 1, False),
+            ("log NOT time:2025-05-28", 0, False),
+            ("log-day time:2025-05-28", 1, True),
+            ("log time:2025-05", 3, True),
+            ("log OR afterhours:true", 3, True),
+            ("log NOT re:/date|local/ time:2025-05-28", 1, True),
+        ]
+        cases = [(f"in:files ({q})", count, exact) for q, count, exact in cases]
+        counts = run_count(self.index, self.meta, [{"q": q} for q, _, _ in cases], SearchOptions(), offset=0, budget=Budget(15))
+        for (q, count, exact), item in zip(cases, counts["items"], strict=True):
+            with self.subTest(q=q):
+                result = run_query(self.index, self.meta, QueryRequest(q), budget=Budget(15))
+                self.assertEqual((result["page"]["total"], result["page"]["total_exact"]), (count, exact))
+                self.assertEqual(result["facets"]["exact"], exact)
+                self.assertEqual((item["count"], item["count_exact"]), (count, exact))
+                fast = run_query(self.index, self.meta, QueryRequest(q, aggregates=False), budget=Budget(15))
+                self.assertEqual(fast["truncated"], not exact)
+
+    def test_exact_count_does_not_recheck_clocks_far_outside_the_window(self) -> None:
+        self.index_files(
+            dict(path="old.txt", fs_created_at="2022-05-28"),
+            dict(path="edge.txt", fs_created_at="2025-05-28"),
+            dict(path="new.txt", fs_created_at="2025-05-28T03:00Z"),
+        )
+        request = QueryRequest("time:2025-05-28 path:new.txt")
+        with mock.patch.object(engine.sql_functions, "sx_wall", wraps=engine.sql_functions.sx_wall) as checked:
+            result = run_query(self.index, self.meta, request, budget=Budget(15))
+        self.assertEqual((result["page"]["total"], result["page"]["total_exact"]), (1, True))
+        clocks = {call.args[0] for call in checked.call_args_list}
+        self.assertIn("2025-05-28", clocks)
+        self.assertNotIn("2022-05-28", clocks)
+
+    def test_count_lookahead_does_not_enter_facets_or_hide_times_on_later_pages(self) -> None:
+        self.index_files(*[
+            dict(path=f"log{i}.txt", fs_created_at="2025-05-20T10:00Z", fs_modified_at="2025-05-21T10:00Z")
+            for i in range(4)
+        ])
+        with mock.patch.object(engine.session, "TOTAL_CAP", 4), mock.patch.object(engine.execution, "TOTAL_CAP", 4):
+            request = QueryRequest("in:files", histogram="1d")
+            result = run_query(self.index, self.meta, request, budget=Budget(15))
+            item = run_count(self.index, self.meta, [{"q": request.q}], SearchOptions(), offset=0, budget=Budget(15))["items"][0]
+        self.assertEqual((result["page"]["total"], item["count"]), (2, 2))
+        self.assertEqual(result["facets"]["collection"], [{"key": "files", "count": 2}])
+        self.assertEqual([bucket["count"] for bucket in result["histogram"]["buckets"]], [2, 2])
+        self.assertEqual([row["ts_kinds"] for row in result["rows"]], [["created", "modified"]] * 4)
+
+    def test_count_lookahead_follows_scan_order_even_when_ids_decrease(self) -> None:
+        self.index_files(*[dict(path=f"note{i}.txt") for i in range(4)])
+        with engine.session.SearchIndex(self.index, self.meta, budget=Budget(15)) as index, mock.patch.object(engine.session, "TOTAL_CAP", 2):
+            db = index.connection
+            db.execute("PRAGMA reverse_unordered_selects = ON")
+            where = "d.collection = 'files'"
+            first = [row[0] for row in db.execute(f"SELECT d.doc_id FROM search_doc d WHERE {where} LIMIT 2")]
+            self.assertGreater(first[0], first[1])
+            self.assertEqual(index.materialize(where, []), (2, True))
+            self.assertCountEqual([row[0] for row in db.execute("SELECT doc_id FROM temp.m")], first)
 
     def test_size_filter_distinguishes_adjacent_byte_counts_above_2_to_53(self) -> None:
         self.index_files({"path": "small.bin", "size": 2**53}, {"path": "large.bin", "size": 2**53 + 1})

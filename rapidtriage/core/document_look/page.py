@@ -10,6 +10,7 @@ from xml.etree import ElementTree as ET
 
 from .. import collection_index
 from ..docs.formats import MAX_EXTRACT_TEXT_BYTES, TextExtractionTooLarge
+from ..docs.office_text import docx_deleted_row
 from ..safe_xml import safe_xml_fromstring
 
 _ENOUGH_LINES = 400
@@ -88,7 +89,7 @@ def _lines(root: ET.Element, *, texts: Collection[str] = (), without: Collection
                 lines[line].append(node)
             continue
         name = local_name(node)
-        if name in _NOT_ON_THE_PAGE or node in without:
+        if name in _NOT_ON_THE_PAGE or node in without or (name == "tr" and docx_deleted_row(node)):
             continue
         if hidden is not None and name == "r" and (vanish := node.find("./{*}rPr/{*}vanish")) is not None and "0" not in vanish.attrib.values() and "false" not in vanish.attrib.values():
             hidden.append(node)

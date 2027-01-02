@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import datetime as dt
-import re
 from collections.abc import Mapping, Sequence
 
+from ..filetime import event_timestamp_utc_ticks, parse_iso_utc, precise_time_value
 from .field_aliases import (
     EVTX_EVENT_DATA_KEY_MARKERS,
     EVTX_EVENT_DATA_PREFIXES,
@@ -34,11 +33,16 @@ def evtx_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
     fields: dict[str, str] = {}
     for canonical, aliases in EVTX_FIELD_ALIASES.items():
         value = first_value(row, aliases)
-        if value is not None and str(value).strip():
+        if value is None:
+            continue
+        if canonical == "event_created_at":
+            precise = first_value(row, ("timestamp_100ns",))
+            if precise is not None:
+                basis = first_value(row, ("timestamp_utc_basis",))
+                value = precise_time_value({"timestamp_100ns": precise, "timestamp_utc_basis": basis}, "timestamp", value)
+            fields[canonical] = evtx_timestamp_identity(value, exact=True)
+        else:
             fields[canonical] = normalize_field_value(value)
-    if fields.get("event_created_at"):
-        # Compare timestamp semantics, not per-tool text formatting.
-        fields["event_created_at"] = evtx_timestamp_identity(fields["event_created_at"])
     fields.update(evtx_event_data_fields(row))
     return fields
 
@@ -70,30 +74,18 @@ def evtx_record_key_variants(row: Mapping[str, object]) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
-def evtx_timestamp_identity(value: object) -> str:
-    """Normalize EVTX timestamps (ISO or EvtxECmd style) to microsecond UTC text."""
+def evtx_timestamp_identity(value: object, *, exact: bool = False) -> str:
+    """Join on UTC microseconds, but compare all recorded FILETIME digits."""
     text = str(value or "").strip()
-    if not text:
-        return ""
-    candidate = text.replace(" ", "T")
-    if candidate.endswith("Z"):
-        candidate = candidate[:-1] + "+00:00"
-    fraction_match = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(.*)$", candidate)
-    if fraction_match:
-        fraction = (fraction_match.group(2) or "")[:6]
-        rest = fraction_match.group(3) or ""
-        candidate = fraction_match.group(1) + (f".{fraction}" if fraction else "") + rest
-    try:
-        parsed = dt.datetime.fromisoformat(candidate)
-    except ValueError:
+    parsed = parse_iso_utc(text)
+    if parsed is None:
         return normalize_key(text)
-    if parsed.tzinfo is None:
-        # EvtxECmd writes FILETIME-derived UTC without a timezone suffix.
-        parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    try:
-        return parsed.astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%f")
-    except OverflowError:
-        return normalize_key(text)
+    identity = parsed.strftime("%Y%m%dT%H%M%S.%f")
+    if exact:
+        ticks = event_timestamp_utc_ticks(text)[0]
+        if ticks is not None and ticks % 10:
+            return identity + str(ticks % 10)
+    return identity
 
 
 def evtx_event_data_fields(row: Mapping[str, object]) -> dict[str, str]:

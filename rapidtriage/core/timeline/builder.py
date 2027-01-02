@@ -11,7 +11,7 @@ from ..provider_progress import stage_cancelled
 from .field_map import EVENTLOG_TYPES
 from .spool import EventSpool
 from .stats import TimelineStats
-from .times import _instant_key, _time_basis
+from .times import _instant_key, _time_basis, event_utc_ticks, has_day_precision
 
 STAGE_CHECK_EVENTS = 1_000
 """Events or rows handled between two cancel checks of the timeline stage."""
@@ -62,10 +62,9 @@ class TimelineBuilder:
             self.spool.append(event)
             return
         details = event.get("details")
-        basis = _time_basis(event.get("timezone"))
-        if isinstance(details, Mapping) and details.get("time_precision") == "date":
-            basis += " date"
-        key = _event_key(str(record_key), basis, _instant_key(event.get("timestamp")))
+        basis = _time_basis(event.get("timezone"), date_only=has_day_precision(event))
+        ticks = event_utc_ticks(event)
+        key = _event_key(str(record_key), basis, str(ticks) if ticks is not None else _instant_key(event.get("timestamp")))
         existing = self.spool.find(key)
         if existing is None:
             self.spool.append(event, key)
@@ -145,16 +144,14 @@ def event_types(event: Mapping[str, object]) -> tuple[str, ...]:
 def _merge_eventlog_detection(existing: dict[str, object], incoming: dict[str, object]) -> bool:
     existing_details = existing.get("details") if isinstance(existing.get("details"), dict) else {}
     incoming_details = incoming.get("details") if isinstance(incoming.get("details"), dict) else {}
-    pair = {existing_details.get("artifact_type"), incoming_details.get("artifact_type")}
-    if pair != EVENTLOG_TYPES:
+    original = existing_details.get("artifact_type")
+    added = incoming_details.get("artifact_type")
+    if original not in EVENTLOG_TYPES or added not in EVENTLOG_TYPES or original == added == "eventlog-event":
         return False
-    if incoming_details.get("artifact_type") == "eventlog-event":
-        # The detection arrived first: keep it as the merged row but adopt the
-        # event's category/type so the timeline still shows the event.
-        detection = dict(existing_details)
-        existing["event_type"] = incoming["event_type"]
-        existing["summary"] = incoming["summary"]
-        existing["details"] = {**incoming_details, "detections": [_detection_brief(detection)]}
+    if added == "eventlog-event":
+        detections = [_detection_brief(existing_details), *existing_details.get("detections", [])]
+        existing.update(incoming)
+        existing["details"] = {**incoming_details, "detections": detections, "has_detection": True}
         return True
     detections = existing_details.setdefault("detections", [])
     if isinstance(detections, list):

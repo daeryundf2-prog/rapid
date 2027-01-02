@@ -324,6 +324,7 @@ class UnreadPartitionTests(unittest.TestCase):
             self.assertEqual([(row["number"], row["filesystem"]) for row in found["rows"]], [(1, "unknown"), (2, "unknown")])  # type: ignore[attr-defined]
             self.assertIn("파일 시스템 확인 못 함", unread_partitions_sentence(found["rows"]))  # type: ignore[arg-type]
 
+    @mock.patch("rapidtriage.core.disk_image.extraction.missing_raw_image_tools", new=lambda _: ["mmls", "tsk_recover"])
     def test_a_table_without_the_look_at_each_partition_is_looked_at_again(self) -> None:
         """Sleuth Kit and the checkpoint of an earlier version record the type of a partition only."""
         disk = mbr([(FAT_TYPE, self.medium), (FAT_TYPE, self.big), (NTFS_TYPE, bytes(len(self.medium)))])

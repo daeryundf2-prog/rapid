@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..docs import write_result
+from ..local_paths import output_conflicts
 from ..validation_qc_controls import build_validation_qc_contract
 from .comparison import compare_datasets
 from .datasets import load_tool_dataset
@@ -18,6 +19,8 @@ from .trusted_manifest import (
     cross_tool_validation_assessment,
     file_integrity,
 )
+
+MAX_REPORTED_KEYS = 5_000
 
 
 def build_cross_tool_validation_report(
@@ -38,6 +41,14 @@ def build_cross_tool_validation_report(
     if not 0 <= min_overlap <= 1:
         raise CrossToolValidationError("--min-overlap must be between 0 and 1")
 
+    source_evidence = tuple(source_evidence or ())
+    independent_reports = tuple(independent_reports or ())
+    if output is not None:
+        output = output.expanduser().resolve()
+        inputs = (rapid_output, *reference_outputs.values(), *source_evidence, *independent_reports)
+        if output_conflicts(output, inputs):
+            raise CrossToolValidationError(f"report output overlaps a comparison input or has other hard links: {output}")
+
     rapid_dataset = load_tool_dataset("rapidtriage", rapid_output)
     reference_datasets = {
         name: load_tool_dataset(name, path)
@@ -47,9 +58,11 @@ def build_cross_tool_validation_report(
         compare_datasets(rapid_dataset, dataset, min_overlap=min_overlap)
         for dataset in reference_datasets.values()
     ]
+    for dataset in (rapid_dataset, *reference_datasets.values()):
+        dataset["keys"] = dataset["keys"][:MAX_REPORTED_KEYS]
     mapped_items = list(dict.fromkeys(int(item) for item in (backlog_items or [])))
-    source_evidence_integrity = [file_integrity(path) for path in (source_evidence or [])]
-    independent_review_integrity = [file_integrity(path) for path in (independent_reports or [])]
+    source_evidence_integrity = [file_integrity(path) for path in source_evidence]
+    independent_review_integrity = [file_integrity(path) for path in independent_reports]
     tool_metadata = build_tool_metadata(
         rapid_dataset=rapid_dataset,
         reference_datasets=list(reference_datasets.values()),
@@ -123,12 +136,12 @@ def build_cross_tool_validation_report(
             output=output,
             rapid_output=rapid_output,
             reference_outputs=reference_outputs,
-            source_evidence=source_evidence or [],
-            independent_reports=independent_reports or [],
+            source_evidence=source_evidence,
+            independent_reports=independent_reports,
             corpus_scope=corpus_scope,
             tool_metadata=tool_metadata,
         )
     if output is not None:
-        write_result(payload, output.expanduser().resolve())
-        payload["output"] = str(output.expanduser().resolve())
+        write_result(payload, output)
+        payload["output"] = str(output)
     return payload

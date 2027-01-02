@@ -30,7 +30,7 @@ def build_source_read_preview(source_path: Path, *, max_chars: int, hex_bytes: i
     suffix = source_path.suffix.lower()
     if suffix in SUPPORTED_DOC_EXTS:
         try:
-            text = extract_text(source_path, suffix.lstrip("."))
+            text = extract_text(source_path, suffix.lstrip("."), preserve_cells=True)
             return text_preview_payload(text, max_chars=max_chars, strategy="document-text-extract")
         except Exception as exc:
             return {

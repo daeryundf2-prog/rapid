@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
@@ -29,7 +29,11 @@ from ..extraction_failures.deleted_listing import (
     PATH_UNNAMED,
     scan_deleted_folder,
 )
-from ..extraction_failures.stage_files import DELETED_SWEEP_DIR, extended_length_path
+from ..extraction_failures.stage_files import (
+    DELETED_SWEEP_DIR,
+    _hash_file,
+    extended_length_path,
+)
 from ..filetime import FILETIME_UNIX_OFFSET_TICKS, unix_ns_to_iso
 from ..ntfs_unalloc import NtfsUnallocError
 from ..ntfs_volume import apply_fixups, ntfs_name, previous_mft_sequence
@@ -52,7 +56,7 @@ from .ntfs_volume_facts import (
     _restorable_times,
     record_attributes,
 )
-from .output_names import _safe_component
+from .output_names import _OutputNames, _safe_component
 
 BITMAP_RECORD = 6
 _IN_USE, _DIRECTORY = 1, 2
@@ -143,6 +147,14 @@ class _ClusterUse:
             self._stream: NtfsStream | None = volume.open_stream(BITMAP_RECORD)
         except (NativeImageError, NtfsUnallocError, OSError):
             self._stream = None
+        self._gaps: list[tuple[int, int]] = []
+        if self._stream is not None:
+            bit = 0
+            for lcn, count in self._stream.runs:
+                end = bit + count * volume.cluster_size * 8
+                if lcn is None:
+                    self._gaps.append((bit, end))
+                bit = end
         self._chunk = lru_cache(maxsize=_BITMAP_CHUNKS)(self._read_chunk)
 
     def _read_chunk(self, index: int) -> bytes:
@@ -150,7 +162,7 @@ class _ClusterUse:
         if stream is None:
             return b""
         offset = index * _BITMAP_CHUNK_BYTES
-        size = min(_BITMAP_CHUNK_BYTES, stream.size - offset)
+        size = min(_BITMAP_CHUNK_BYTES, min(stream.size, stream.valid_size) - offset)
         if size <= 0:
             return b""
         if stream.content is not None:
@@ -162,6 +174,8 @@ class _ClusterUse:
         if first < 0:
             return None
         used, cluster, end = 0, first, first + count
+        if self._gaps and any(low < end and first < high for low, high in self._gaps):
+            return None
         while cluster < end:
             index, offset = divmod(cluster // 8, _BITMAP_CHUNK_BYTES)
             chunk = self._chunk(index)
@@ -215,21 +229,34 @@ class DeletedFiles:
 
         WHY: format: the bitmap is stored apart from the run list, the size and the valid length of the table. When one of those is damaged,
         records are read as zeros or from another place, and only the bitmap still tells that files are missing."""
-        parts = [part for part in self.all_attributes(0, self._volume.mft_record)[0] if part.type_code == _ATTR_BITMAP and not part.named]
+        attributes, whole = self.all_attributes(0, self._volume.mft_record)
+        parts = [part for part in attributes if part.type_code == _ATTR_BITMAP and not part.named]
         if not parts:
             return 0, False
         try:
             if parts[0].resident:
                 bitmap = parts[0].value()
-                size = len(bitmap)
+                whole = whole and len(parts) == 1
             else:
                 parts.sort(key=_Attribute.first_cluster)
                 size = min(parts[0].data_size(), parts[0].valid_data_length(), _MFT_BITMAP_MAX_BYTES)
-                bitmap = self._volume._read_runs([run for part in parts for run in part.runs()], 0, size)
+                runs = []
+                vcn = 0
+                for part in parts:
+                    if part.resident or part.first_cluster() != vcn:
+                        whole = False
+                        break
+                    for lcn, count in part.runs():
+                        if lcn is None and vcn * self._volume.cluster_size < size:
+                            whole = False
+                        runs.append((lcn, count))
+                        vcn += count
+                bitmap = self._volume._read_runs(runs, 0, size)
         except (NtfsUnallocError, NativeImageError, OSError):
             return 0, False
         missing = int.from_bytes(bitmap, "little") & ~int.from_bytes(self._in_place, "little")
-        return (missing >> FIRST_USER_RECORD).bit_count(), len(bitmap) == size
+        whole = whole and len(bitmap) == parts[0].data_size() and len(bitmap) * 8 >= self._volume.mft_record_count
+        return (missing >> FIRST_USER_RECORD).bit_count(), whole
 
     def _record(self, number: int) -> bytes | None:
         self._mft.seek(number * self._record_size)
@@ -245,12 +272,13 @@ class DeletedFiles:
         sequence = int.from_bytes(record[0x10:0x12], "little")
         return _Folder(bool(flags & _IN_USE), bool(flags & _DIRECTORY), sequence, names[0] if names else None)
 
-    def _path(self, name: _Name) -> tuple[str, str]:
-        """``(path, state)``: the folders above ``name`` as far up as their records are still theirs."""
+    def _path(self, name: _Name) -> tuple[str, str, list[int]]:
+        """The path, its state and parent record numbers from the immediate folder upwards."""
         parts = [name.text]
+        parents: list[int] = []
         for _ in range(_MAX_PATH_DEPTH):
             if name.parent == ROOT_RECORD:
-                return "/".join(reversed(parts)), PATH_COMPLETE
+                return "/".join(reversed(parts)), PATH_COMPLETE, parents
             folder = self.folder(name.parent)
             if folder is None or (folder.is_dir and folder.name is None):
                 state = PATH_PARENT_GONE
@@ -260,14 +288,15 @@ class DeletedFiles:
                 else _was_freed_from(folder.sequence, name.parent_sequence)
             ):
                 assert folder.name is not None
+                parents.append(name.parent)
                 name = folder.name
                 parts.append(name.text)
                 continue
             else:
                 state = PATH_PARENT_REUSED
             why = "기록 없음" if state == PATH_PARENT_GONE else "기록이 다른 파일에 재사용됨"
-            return "/".join([f"(상위 폴더 {name.parent}번 {why})", *reversed(parts)]), state
-        return "/".join(["(상위 폴더 기록이 서로를 가리킴)", *reversed(parts)]), PATH_PARENT_GONE
+            return "/".join([f"(상위 폴더 {name.parent}번 {why})", *reversed(parts)]), state, parents
+        return "/".join(["(상위 폴더 기록이 서로를 가리킴)", *reversed(parts)]), PATH_PARENT_GONE, parents
 
     def all_attributes(self, number: int, record: bytes) -> tuple[list[_Attribute], bool]:
         """The attributes of a record and its extension records, and whether all of them are still there."""
@@ -349,9 +378,11 @@ class DeletedFiles:
             "start_reused": start_reused,
         }
 
-    def rows(self) -> Iterator[dict[str, object]]:
+    def rows(
+        self, walked: _OutputNames | None = None, renamed: Mapping[tuple[object, object], str] | None = None
+    ) -> Iterator[dict[str, object]]:
         """A row per deleted file, then one more for each that a stale folder index still leads to."""
-        indexed: dict[tuple[int, str], dict[str, object]] = {}
+        indexed: dict[tuple[int, str], tuple[str, list[dict[str, object]]]] = {}
         for number, raw in self._records():
             if raw[0x16] & (_IN_USE | _DIRECTORY):
                 self._on_existing(number, raw)
@@ -363,7 +394,7 @@ class DeletedFiles:
             names = _names(attributes)
             if not names and number not in self._written:
                 continue
-            path, state = self._path(names[0]) if names else (f"(이름 없는 MFT 레코드 {number})", PATH_UNNAMED)
+            path, state, parents = self._path(names[0]) if names else (f"(이름 없는 MFT 레코드 {number})", PATH_UNNAMED, [])
             content = self._content(attributes, whole)
             written = self._written.get(number)
             leaf = written or f"{number}-{_safe_component(names[0].text)}"
@@ -379,11 +410,49 @@ class DeletedFiles:
             }
             self._count(row)
             yield row
-            if names and state == PATH_COMPLETE and (listed := self._listed_as_existing(path, content, attributes)):
-                indexed[(names[0].parent, names[0].text.casefold())] = {**row, "output_path": listed, "still_indexed": True}
+            if state != PATH_COMPLETE:
+                continue
+            if walked is not None:
+                listed = self._walked_path(walked, parents, number)
+            elif renamed is not None and (number, path) in renamed:
+                listed = renamed[number, path]
+            else:
+                if listed := self._listed_as_existing(path, content, attributes):
+                    key = names[0].parent, names[0].text.casefold()
+                    indexed.setdefault(key, (listed, []))[1].append(row)
+                continue
+            if listed and os.path.isfile(extended_length_path(self._extract_dir / listed)):
+                yield {**row, "output_path": listed, "still_indexed": True}
         if indexed:
             existing = self._existing_names(set(indexed))
-            yield from (row for key, row in indexed.items() if key not in existing)
+            for key, (listed, copies) in indexed.items():
+                if key not in existing:
+                    match = copies[0] if len(copies) == 1 else self._matching_copy(listed, copies)
+                    yield {**match, "output_path": listed, "still_indexed": True}
+
+    def _walked_path(self, walked: _OutputNames, parents: list[int], number: int) -> str:
+        """Follow the records the walk actually copied, even if two names or two versions coincide."""
+        entry = walked.root
+        for segment in (*reversed(parents), number):
+            child = entry.children.get(segment)
+            if child is None:
+                return ""
+            entry = child
+        return entry.path.relative_to(self._extract_dir).as_posix() if entry.path is not None else ""
+
+    def _matching_copy(self, listed: str, copies: list[dict[str, object]]) -> dict[str, object]:
+        """Without the walk's record numbers, distinguish identical paths, sizes and modification times by content."""
+        try:
+            body = _hash_file(self._extract_dir / listed)
+            matches = [row for row in copies if _hash_file(self._extract_dir / str(row["output_path"])) == body]
+            if len(matches) == 1:
+                return matches[0]
+        except (OSError, ValueError):
+            pass
+        return {
+            "source_path": copies[0]["source_path"], "path_state": PATH_COMPLETE, "record": None,
+            "written": True, "size": copies[0]["size"], "content": CONTENT_UNKNOWN,
+        }
 
     def _count(self, row: dict[str, object]) -> None:
         self.counts["listed"] += 1

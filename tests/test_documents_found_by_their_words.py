@@ -89,6 +89,22 @@ class TextTests(_Folder):
         slides = office(self.root / "a.pptx", {"ppt/slides/slide1.xml": note.replace("노트", "본문"), "ppt/notesSlides/notesSlide1.xml": note})
         self.assertIn("노트낱말", extract_document_text(slides, "pptx").text)
 
+    def test_a_revision_in_the_header_cannot_add_a_digit_to_the_amount(self) -> None:
+        line = "<w:p><w:r><w:t>금액 </w:t></w:r><w:del><w:r><w:delText>9</w:delText></w:r></w:del><w:r><w:t>1000</w:t></w:r></w:p>"
+        path = docx(self.root / "금액.docx", "정산", header1=line)
+        self.assertEqual(extract_document_text(path, "docx").text, "정산\n\n금액 1000\n\n9")
+        self.assertIn("금액 [추적 삭제: 9]1000", str(build_source_preview("r", path)["text"]))
+
+    def test_duplicate_headers_are_read_individually_even_when_one_is_broken(self) -> None:
+        path = docx(self.root / "a.docx", "본문", header1=paragraph("첫머리말"))
+        with zipfile.ZipFile(path, "a") as archive, self.assertWarnsRegex(UserWarning, "Duplicate name"):
+            archive.writestr("word/header1.xml", "</broken>")
+            archive.writestr("word/header1.xml", f"<w:x {W}>{paragraph('끝머리말')}</w:x>")
+        result = extract_document_text(path, "docx")
+        self.assertIn("첫머리말", result.text)
+        self.assertIn("끝머리말", result.text)
+        self.assertIn("읽지 못한 문서 부분 1개", str(result.reason))
+
     def test_a_damaged_side_part_costs_only_itself(self) -> None:
         path = docx(self.root / "a.docx", "본문낱말", header1="</broken>", footnotes=paragraph("각주낱말"))
         text = extract_document_text(path, "docx").text
@@ -105,6 +121,27 @@ class TextTests(_Folder):
         self.assertIn("2026-03-10 50,000,000 2026-03-11 12:00:00 46091", text)
         preview = str(build_source_preview("r", path)["text"])
         self.assertIn("B1: 50,000,000 [50000000]", preview)
+
+    def test_the_1900_calendar_does_not_assign_two_serial_days_to_february_28(self) -> None:
+        formats = {"0": _format_of("yyyy-mm-dd")}
+        days = CellFormats(formats)
+        self.assertEqual([days.shown(day, None) for day in ("59", "60", "60.5", "61")], ["1900-02-28", "", "", "1900-03-01"])
+        self.assertEqual(CellFormats(formats, since_1904=True).shown("60", None), "1904-03-01")
+
+    def test_a_negative_amount_does_not_use_the_percentage_section(self) -> None:
+        formats = CellFormats({"0": _format_of('0%"금리;";[Red]-#,##0.00;0.0%')})
+        self.assertEqual([formats.shown(value, None) for value in ("0.25", "-2500", "0")], ["25%", "-2,500.00", "0.0%"])
+
+    def test_explicit_format_conditions_take_precedence_over_sign(self) -> None:
+        formats = CellFormats({"0": _format_of("[Blue][>=1000]#,##0;[<0]-#,##0.00;0%")})
+        self.assertEqual([formats.shown(value, None) for value in ("1000", "-2500", "0.25")], ["1,000", "-2,500.00", "25%"])
+        path = office(self.root / "조건.xlsx", {
+            "xl/styles.xml": '<styleSheet><numFmts><numFmt numFmtId="166" formatCode="[&gt;=1000]#,##0;0%"/>'
+                             '</numFmts><cellXfs><xf numFmtId="166"/></cellXfs></styleSheet>',
+            "xl/worksheets/sheet1.xml": '<worksheet><sheetData><row><c><v>1234</v></c><c><v>0.25</v></c></row></sheetData></worksheet>',
+        })
+        self.assertIn("1,234 25%", extract_document_text(path, "xlsx").text)
+        self.assertIn("1,234 [1234]", str(build_source_preview("r", path)["text"]))
 
     def test_a_number_is_shown_as_its_format_says(self) -> None:
         for code, value, shown in (

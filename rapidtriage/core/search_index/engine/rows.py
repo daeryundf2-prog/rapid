@@ -106,6 +106,7 @@ def _row_payload(
     regexes: list[tuple[GuardedRegex, tuple[int, int] | None]],
     highlight: bool,
     ts_kinds: list[str] | None,
+    exclusion_unverified: bool = False,
 ) -> dict[str, object]:
     text = str(row["ptext"] or "")
     snippet, matched, first = build_snippet(text, terms, regexes, highlight=highlight)
@@ -141,13 +142,18 @@ def _row_payload(
         "size": row["size"],
         "ts": ms_to_iso(ts, dt.timedelta(0)) if ts is not None else None,
         "ts_local": ms_to_iso(ts, tz) if ts is not None else None,
-        "ts_wall": row["ts_wall"] or None,
+        "ts_wall": (row["ts_wall"] or "").partition("@")[0] or None,
         "ts_kind": row["ts_kind"] or None,
         "ts_kinds": ts_kinds if ts_kinds is not None else list(dict.fromkeys(filter(None, (row["ts_kind"], *labels)))),
         "actor": row["actor"],
         "computer": row["computer"],
         "hashes": {"md5": row["md5"] or None, "sha1": row["sha1"] or None, "sha256": row["sha256"] or None},
-        "flags": {"deleted": bool(row["deleted"]), "sig_mismatch": bool(row["sig_mismatch"]), "in_archive": bool(row["in_archive"])},
+        "flags": {
+            "deleted": bool(row["deleted"]),
+            "sig_mismatch": bool(row["sig_mismatch"]),
+            "in_archive": bool(row["in_archive"]),
+            "exclusion_unverified": exclusion_unverified,
+        },
         "truncated": bool(row["truncated"]),
         "snippet": snippet,
         "matched": matched,

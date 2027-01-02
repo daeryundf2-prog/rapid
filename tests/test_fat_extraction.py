@@ -182,6 +182,22 @@ class FatTests(ExtractionCase):
         self.assertEqual(self.files()[row["output_path"]], body)
         self.assertEqual((row["method"], result["stats"]["deleted_gap_files"]), ("next-free-assumed", 1))
 
+    def test_a_damaged_allocation_map_cannot_give_live_content_to_a_deleted_file(self) -> None:
+        for volume in (FatBuilder(12, 128), FatBuilder(16, 4200), FatBuilder(32, 128), ExfatBuilder(128, per_cluster_shift=0)):
+            with self.subTest(volume=type(volume), bits=getattr(volume, "bits", None)):
+                partial = volume.add(volume.root, "앞부분.txt", b"A" * 512 + b"old", deleted=True)
+                lost = volume.add(volume.root, "덮임.txt", b"old", deleted=True)
+                reused = [partial.clusters[1], lost.clusters[0]]
+                volume.add(volume.root, "현재.txt", b"N" * 515, clusters=reused, moment=STAMP + dt.timedelta(days=1))
+                if isinstance(volume, ExfatBuilder):
+                    volume.used.difference_update(reused)
+                else:
+                    volume.table[reused[-1]] = 0
+                self.extract(volume.image())
+                rows = self.log()
+                self.assertEqual(rows["덮임.txt"]["status"], "deleted-overwritten")
+                self.assertEqual(self.files(), {"현재.txt": b"N" * 515, rows["앞부분.txt"]["output_path"]: b"A" * 512})
+
     def test_a_quick_formatted_card_still_gives_its_folders(self) -> None:
         volume = FatBuilder(32, 66_000)
         top = volume.mkdir(volume.root, "secret")
@@ -388,6 +404,19 @@ class ExfatTests(ExtractionCase):
         self.assertEqual(row["modified"], "2024-05-01T12:34:56.500000+09:00")
         self.assertEqual((result["volume_name"], result["stats"]["errors"]), ("Authorized USB", 0))
 
+    def test_a_deleted_folders_second_cluster_is_not_an_orphan(self) -> None:
+        volume = ExfatBuilder(128, per_cluster_shift=0)
+        folder = volume.mkdir(volume.root, "삭제", deleted=True)
+        for number in range(4):
+            volume.add(folder, f"{number}월 업무보고서 최종 파일.txt", b"report", deleted=True)
+        self.assertEqual(len(folder.entries), volume.cluster_size)
+        volume.add(folder, "증거.txt", b"body", deleted=True)
+        result = self.extract(volume.image())
+        rows = result["fat_extraction"]["deleted_recovery"]["files"]
+        self.assertEqual((result["stats"]["deleted_files"], result["stats"]["fat_orphan_folders"]), (5, 0))
+        self.assertEqual(len({row["directory_entry_offset"] for row in rows}), 5)
+        self.assertEqual(self.files()[self.log()["삭제/증거.txt"]["output_path"]], b"body")
+
     def test_a_folder_no_entry_leads_to_is_found_by_its_checksums(self) -> None:
         volume = ExfatBuilder(600)
         folder = volume.mkdir(volume.root, "사진", deleted=True)
@@ -453,6 +482,7 @@ class HostileInputTests(ExtractionCase):
 
     def test_cluster_map_agrees_with_a_set(self) -> None:
         rng = random.Random(7)
+        intervals = random.Random(17)
         for _ in range(300):
             claims, model = ClusterMap(70), set()
             for _ in range(8):
@@ -461,6 +491,11 @@ class HostileInputTests(ExtractionCase):
                 self.assertEqual(claims.claim(start, len(run)), not run & model)
                 if not run & model:
                     model |= run
+            other = ClusterMap(70)
+            other.claim(7, 9)
+            start, end = sorted(intervals.sample(range(2, 72), 2))
+            expected = sorted(set(range(start, end)) - model - set(range(7, 16)))
+            self.assertEqual(list(claims.unclaimed(other, start, end)), expected)
 
 
 class ImageRouteTests(ExtractionCase):

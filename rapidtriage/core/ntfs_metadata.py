@@ -31,6 +31,7 @@ from .e01 import (
 from .e01.workflow_records import sector_offset_arguments
 from .e01_native.media import (
     NativeImageError,
+    check_image_outputs,
     image_parts,
     is_ewf_file,
     open_image_media,
@@ -47,6 +48,11 @@ BOOT_INODE = 7
 BOOT_MIN_BYTES = 512
 BOOT_MAX_BYTES = 8 * 1024
 BOOT_FILE_NAME = "$Boot"
+MFT_FILE_NAME = "MFT.bin"
+LOGFILE_NAME = "LogFile.bin"
+JOURNAL_FILE_NAME = "UsnJrnl_J.bin"
+NTFS_MANIFEST_NAME = "rapidtriage-ntfs-meta.json"
+_METADATA_FILES = (BOOT_FILE_NAME, MFT_FILE_NAME, LOGFILE_NAME, JOURNAL_FILE_NAME, NTFS_MANIFEST_NAME)
 EXTEND_INODE = 11
 USN_JOURNAL_NAME = "$UsnJrnl"
 USN_JOURNAL_DATA_STREAM = "$J"
@@ -318,7 +324,7 @@ def _extract_usn_journal(
         *location,
         str(journal["attribute"]),
     ]
-    entry, reason = _extract_stream(stream_runner, command, out_dir / "UsnJrnl_J.bin")
+    entry, reason = _extract_stream(stream_runner, command, out_dir / JOURNAL_FILE_NAME)
     if entry is not None:
         entry.update(
             inode=journal["inode"],
@@ -366,6 +372,10 @@ def extract_ntfs_metadata(
             raise NTFSMetadataError(str(exc)) from exc
 
     out_dir = Path(output_dir).expanduser().resolve()
+    try:
+        check_image_outputs(source, [out_dir / name for name in _METADATA_FILES])
+    except NativeImageError as exc:
+        raise NTFSMetadataError(str(exc)) from exc
     out_dir.mkdir(parents=True, exist_ok=True)
 
     mmls_result = runner(["mmls", *_image_names(source)])
@@ -422,9 +432,9 @@ def extract_ntfs_metadata(
 
     # WHY: $LogFile (docs/plans/r3-os-depth-2026-10-17.md §3.3) and $Boot (R6 S2) are optional NTFS files, so only the first two set extraction_status.
     for target, (entry, skip_reason) in (
-        ("mft", _extract_inode(stream_runner, location, MFT_INODE, out_dir / "MFT.bin")),
+        ("mft", _extract_inode(stream_runner, location, MFT_INODE, out_dir / MFT_FILE_NAME)),
         ("usn_journal", _extract_usn_journal(runner, stream_runner, location, out_dir, sparse_journal)),
-        ("logfile", _extract_inode(stream_runner, location, LOGFILE_INODE, out_dir / "LogFile.bin")),
+        ("logfile", _extract_inode(stream_runner, location, LOGFILE_INODE, out_dir / LOGFILE_NAME)),
         ("boot", _extract_boot(stream_runner, location, out_dir)),
     ):
         if entry is not None:
@@ -437,7 +447,7 @@ def extract_ntfs_metadata(
     manifest["extraction_status"] = (
         "complete" if len(required) == 2 and not required & set(incomplete) else ("partial" if required else "blocked")
     )
-    manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
+    manifest_path = out_dir / NTFS_MANIFEST_NAME
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace")
     manifest["manifest_path"] = str(manifest_path)
     return manifest
@@ -520,6 +530,7 @@ def extract_ntfs_metadata_native(
 
     source = Path(image_path).expanduser().resolve()
     out_dir = Path(output_dir).expanduser().resolve()
+    check_image_outputs(source, [out_dir / name for name in _METADATA_FILES])
     boot = dump_boot_sector(source, out_dir / BOOT_FILE_NAME, partition_start_sector=partition_start_sector)
     partition: dict[str, object] = boot.pop("partition")  # type: ignore[assignment]
     outputs: dict[str, object] = {}
@@ -547,9 +558,9 @@ def extract_ntfs_metadata_native(
             volume = None
             skipped += [{"target": target, "reason": str(exc)} for target in ("mft", "usn_journal", "logfile")]
         for target, name, find in (
-            ("mft", "MFT.bin", lambda ntfs: (MFT_INODE, ntfs.open_stream(MFT_INODE))),
-            ("usn_journal", "UsnJrnl_J.bin", journal),
-            ("logfile", "LogFile.bin", lambda ntfs: (LOGFILE_RECORD, ntfs.open_stream(LOGFILE_RECORD))),
+            ("mft", MFT_FILE_NAME, lambda ntfs: (MFT_INODE, ntfs.open_stream(MFT_INODE))),
+            ("usn_journal", JOURNAL_FILE_NAME, journal),
+            ("logfile", LOGFILE_NAME, lambda ntfs: (LOGFILE_RECORD, ntfs.open_stream(LOGFILE_RECORD))),
         ) if volume is not None else ():
             try:
                 number, stream = find(volume)
@@ -590,7 +601,7 @@ def extract_ntfs_metadata_native(
         **({"container_damage": damage} if damage else {}),
         **({"image_parts_problem": parts_problem} if parts_problem else {}),
     }
-    manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
+    manifest_path = out_dir / NTFS_MANIFEST_NAME
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace")
     manifest["manifest_path"] = str(manifest_path)
     return manifest

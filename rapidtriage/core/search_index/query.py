@@ -583,6 +583,4 @@ def parse_query(text: str) -> ParsedQuery:
     _check_directives(root)
     warnings: list[str] = []
     _validate_terms(terms, warnings)
-    if all(negated for _term, negated in terms):
-        raise QueryError("제외 조건만으로는 검색할 수 없습니다. 찾을 조건을 하나 이상 넣으세요")
     return ParsedQuery(raw=raw, root=root, terms=terms, warnings=warnings)

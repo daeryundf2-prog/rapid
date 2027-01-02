@@ -57,6 +57,23 @@ class DiscNode(FatNode):
     inline: bytes | None = None
     inline_offset: int = 0
     content_error: str = ""
+    interleave: tuple[tuple[int, int], ...] = ()
+    """ISO file unit and gap in blocks per section. Empty for contiguous sections."""
+    past_partition: bool = False
+    """Whether the content goes on behind the end that the disc states for its partition."""
+
+    def data_extents(self, block_size: int) -> Iterator[Extent]:
+        """Expand interleaved units only while reading, including on UDF/ISO bridge discs."""
+        if not self.interleave:
+            yield from self.extents
+            return
+        for (first, length), (unit, gap) in zip(self.extents, self.interleave, strict=True):
+            if gap and first is not None:
+                while length > unit * block_size:
+                    yield first, unit * block_size
+                    first += unit + gap
+                    length -= unit * block_size
+            yield first, length
 
 
 class DiscVolume(FatFamilyVolume):
@@ -100,14 +117,18 @@ class DiscVolume(FatFamilyVolume):
             raise FatEntryError(node.content_error)
         left = node.size
         if node.inline is not None:
+            if len(node.inline) < left:
+                raise FatEntryError(BROKEN_CHAIN)
             yield node.inline[:left]
             return
-        for block, stored in node.extents:
+        # WHY: Only EWF damage reports need every read range.
+        read = self._read_content if hasattr(self._handle, "damage") else self.read
+        for block, stored in node.data_extents(self.cluster_size):
             offset, length = (block or 0) * self.cluster_size, min(stored, left)
             left -= length
             while length:
                 piece = min(length, COPY_BYTES)
-                yield bytes(piece) if block is None else self._read_content(offset, piece)
+                yield bytes(piece) if block is None else read(offset, piece)
                 offset += piece
                 length -= piece
         if left:
@@ -196,7 +217,7 @@ class DiscVolume(FatFamilyVolume):
         """Whether ``block`` is content of a file that a session lists, such as an image of another disc."""
 
         def listed() -> bool:
-            extents = (extent for _path, node in self._tree() for extent in node.extents)
+            extents = (extent for _path, node in self._tree() for extent in node.data_extents(self.cluster_size))
             return any(first is not None and first <= block < first + self.clusters_for(length) for first, length in extents)
 
         with contextlib.closing(self._earlier_states()) as older:
@@ -205,7 +226,9 @@ class DiscVolume(FatFamilyVolume):
     @staticmethod
     def _content_key(node: DiscNode) -> object:
         """What a rename, a move or changed attributes leave as it was; an empty file has only its name."""
-        return (node.size, node.created, node.extents or node.inline) if node.size else node.name
+        if node.content_error:
+            return node.content_error, node.entry_offset
+        return (node.size, node.created, node.extents or node.inline, node.interleave) if node.size else node.name
 
     def _tree(self) -> Iterator[tuple[str, DiscNode]]:
         """Every file of the state in force, with its path."""

@@ -161,6 +161,10 @@ function indexRow(raw: RawRow): GridRow {
     pointer: locator,
     source: collection,
     keywords: matched.filter(Boolean).join(", "),
+    matchField:
+      isRecord(raw.flags) && raw.flags.exclusion_unverified === true
+        ? "제외어가 없는지 끝까지 확인 못 함"
+        : "",
     preview: isRecord(raw.snippet) ? str(raw.snippet.text) : "",
     matchContext: snippetContext(raw.snippet),
     parentMail: parentMail(raw),

@@ -48,7 +48,7 @@ from .ntfs_volume_facts import (
     _Attribute,
     _restorable_times,
 )
-from .output_names import _safe_component
+from .output_names import _OutputNames, _safe_component
 
 USN_STREAM_NAME = "$J"
 USN_OUTPUT_PATH = f"$Extend/{USN_JOURNAL_NAME}/{USN_STREAM_NAME}"
@@ -169,6 +169,7 @@ def write_ntfs_file_logs(
     collisions: Sequence[Mapping[str, object]],
     *,
     include_deleted: bool,
+    walked: _OutputNames | None = None,
 ) -> tuple[dict[str, object], dict[str, object], int | None]:
     """Log what exists and what is deleted on the volume next to ``extract_dir``.
 
@@ -179,7 +180,7 @@ def write_ntfs_file_logs(
         existing = _ExistingFiles(write, collisions)
         existing.files = files = DeletedFiles(volume, mft, extract_dir, existing.add)
         if include_deleted:
-            write_deleted_log(stage, SOURCE_MFT, files.rows())
+            write_deleted_log(stage, SOURCE_MFT, files.rows(walked, existing._renamed))
         else:
             deque(files.rows(), maxlen=0)
         not_in_place, checked = files.records_not_in_place()

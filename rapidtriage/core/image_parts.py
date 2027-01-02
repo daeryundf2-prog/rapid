@@ -12,6 +12,7 @@ import itertools
 import logging
 import re
 import struct
+import unicodedata
 import zlib
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
@@ -75,6 +76,37 @@ class ImageParts:
             unplaced = "뒤 조각은 원래 위치를 알 수 없어 읽지 않았습니다. " if len(self.readable) < len(self.found) else ""
             effect = f"읽을 수 있는 조각은 {self.readable[-1].name}까지입니다. {unplaced}그 뒤에 있던 파일과 기록은 결과에 없거나 일부만 있습니다."
         return " ".join(filter(None, (self.fault, effect, WHOLE_SET_NEEDED, self.short)))
+
+
+def same_segment(left: Path, right: Path) -> bool:
+    """A spelling accepted by the drive, never just a case-folded name or a hard link with another number."""
+    if str(left) == str(right):
+        return True
+    if unicodedata.normalize("NFC", left.name).casefold() != unicodedata.normalize("NFC", right.name).casefold():
+        return False
+    try:
+        return left.samefile(right)
+    except FileNotFoundError:
+        return False
+
+
+def segment_siblings(selected: Path) -> Iterator[Path]:
+    """Find the parts even if the selected name differs from its directory entry on APFS or NTFS."""
+    stem = selected.stem
+    folded = unicodedata.normalize("NFC", stem).casefold()
+    exact = set()
+    aliases = []
+    for entry in selected.parent.iterdir():
+        name = entry.stem
+        if name == stem:
+            exact.add(entry.suffix)
+            yield entry
+        elif unicodedata.normalize("NFC", name).casefold() == folded and entry.suffix:
+            aliases.append(entry)
+    # WHY: Distinct evidence segments can be hard links on a case-sensitive volume.
+    for entry in aliases:
+        if entry.suffix not in exact and same_segment(selected.with_suffix(entry.suffix), entry):
+            yield entry
 
 
 def _number(path: Path) -> int:
