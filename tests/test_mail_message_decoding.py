@@ -33,6 +33,7 @@ from rapidtriage.artifacts.email.message_parts import (
     unknown_body_charsets,
 )
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
+from rapidtriage.artifacts.email_external import external_email_body_preview
 from rapidtriage.artifacts.email_pst import normalize_readpst_tree, pffexport_message
 from rapidtriage.core.docs import (
     extract_document_text,
@@ -134,6 +135,47 @@ class BodyTests(unittest.TestCase):
         )
         self.assertEqual(extract_email_text_body(parse(raw)).strip(), "한글")
 
+    def test_named_text_files_do_not_supply_the_senders_body_or_links(self) -> None:
+        for header in (b"Content-Type: text/plain; name=a.txt", b"Content-Type: text/html\nContent-Disposition: inline; filename=b.html"):
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "a.eml"
+                raw = (b"Content-Type: multipart/mixed; boundary=M\n\n--M\n" + header +
+                       b"\n\nhttps://drive.google.com/file/d/demo\n--M\nContent-Type: text/html\n\n<p>outer</p>\n--M--\n")
+                path.write_bytes(raw)
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                preview = summarize_email_message(source, 1, source_path=path)
+                self.assertEqual((preview["attachment_count"], preview["share_links"]), (1, []))
+                self.assertEqual(message_body_summary(source.message)[0], "outer")
+                self.assertEqual(extract_email_text_body(source.message).strip(), "outer")
+                records, _ = normalize_readpst_tree(path.parent, base={"source_path": "x.pst"})
+                self.assertEqual(records[0].details["body_preview"], "outer")
+
+    def test_cloud_mail_with_an_explicit_text_attachment_only_has_no_body(self) -> None:
+        raw = b"Content-Type: text/plain\nContent-Disposition: attachment; filename=a.txt\n\nattached"
+        row = mbox_message_row(raw)
+        self.assertEqual((row["attachmentCount"], row["body"]), (1, ""))
+
+    def test_named_html_renditions_keep_the_body_and_its_link(self) -> None:
+        html = (b"Content-Type: text/html; name=body.html\r\nContent-ID: <main>\r\nContent-Disposition: inline\r\n\r\n"
+                b"<p>meeting https://drive.google.com/file/d/demo</p>")
+        other = b"Content-Type: text/plain; name=file.txt\r\nContent-Disposition: attachment\r\n\r\nprivate"
+        empty = b"Content-Type: text/plain\r\n\r\n"
+        for kind, first in ((b"alternative", other), (b"related", html), (b'related; start="<main>"', other),
+                            (b"alternative", empty), (b'related; start="<main>"', empty)):
+            with self.subTest(kind=kind, first=first), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "mail.eml"
+                second = other if first == html else html
+                path.write_bytes(b"Content-Type: multipart/" + kind + b"; boundary=M\r\n\r\n--M\r\n" + first
+                                 + b"\r\n--M\r\n" + second + b"\r\n--M--\r\n")
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                preview = summarize_email_message(source, 1, source_path=path)
+                self.assertEqual((preview["attachment_count"], len(preview["share_links"])), (1 if first == empty else 2, 1))
+                rows, _ = normalize_readpst_tree(path.parent, base={"source_path": "a.pst"})
+                for body in (message_body_summary(source.message)[0], extract_email_text_body(source.message),
+                             external_email_body_preview(source.message), rows[0].details["body_preview"]):
+                    self.assertIn("meeting", body)
+                    self.assertNotIn("private", body)
+
     def test_cloud_body_of_an_html_mail(self) -> None:
         """RFC 2046 5.1.4: a sender may offer HTML alone, or beside an empty plain part."""
         head = b"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=X\n\n"
@@ -182,6 +224,18 @@ class BodyTests(unittest.TestCase):
 
 
 class AttachmentTests(unittest.TestCase):
+    def test_forward_as_the_entire_message_belongs_to_one_attachment(self) -> None:
+        inner = b"Subject: inner\r\n\r\nhttps://drive.google.com/file/d/demo"
+        for kind in ("rfc822", "global"):
+            with self.subTest(kind=kind):
+                raw = f"Subject: outer\r\nContent-Type: message/{kind}\r\n\r\n".encode() + inner
+                message = parse(raw)
+                self.assertEqual(message_body_summary(message), ("", "", False))
+                attachment, = attachment_summaries(message, raw=raw)
+                self.assertEqual(attachment["sha256"], hashlib.sha256(inner).hexdigest())
+                self.assertEqual(attachment["enclosed_message"]["subject"], "inner")
+                self.assertEqual(attachment["source_byte_offset"], raw.index(inner))
+
     def test_a_named_part_is_an_attachment_whatever_its_disposition(self) -> None:
         """RFC 2183 2: Content-Disposition is optional; 2.3: the file name serves a part "detached and stored in a
         separate file", inline or not. RFC 2045 5.1 ``name`` is the older place for it."""
@@ -269,10 +323,26 @@ class DateTests(unittest.TestCase):
             ("Tue, 05 Mar 2024 10:00:00 EST", "2024-03-05T15:00:00+00:00"),
             ("Tue, 05 Mar 24 10:00:00 +0000 (UTC)", "2024-03-05T10:00:00+00:00"),
             ("Tue, 35 Mar 2024 10:00:00 +0000", ""),
+            ("2024-05-01 01:30 +09:00", "2024-04-30T16:30:00+00:00"),
+            ("2024-05-01T01:30:00Z", "2024-05-01T01:30:00+00:00"),
+            ("2024-05-01 1:30 PM +0900", "2024-05-01T04:30:00+00:00"),
+            ("1 May 2024 01:30 +09:00(KST)", "2024-04-30T16:30:00+00:00"),
+            ("Wed, 1 May 2024 01:30 +09:00", "2024-04-30T16:30:00+00:00"),
+            ("1 May 2024 01:30 -03:30 (local)", "2024-05-01T05:00:00+00:00"),
             ("not a date", ""),
         ):
             with self.subTest(value=value):
                 self.assertEqual(email_date_to_utc(value), expected)
+
+    def test_invalid_offset_minutes_do_not_roll_into_the_next_hour(self) -> None:
+        for date in ("1 May 2024 01:30 +0960", "1 May 2024 01:30 -03:70", "2024-05-01 01:30 +0960"):
+            with self.subTest(date=date):
+                raw = f"Date: {date}\n\nbody".encode()
+                row = mbox_message_row(raw)
+                self.assertEqual(row["date"], date)
+                self.assertEqual(email_date_to_utc(row["date"]), "")
+                cloud = normalize_cloud_mail(row, source_path="a.mbox")
+                self.assertEqual((cloud["timestamp"], cloud["timestamp_status"]), (date, "unparsed"))
 
     def test_minus_zero_offset_is_utc_and_an_unknown_zone_is_not(self) -> None:
         """RFC 5322 3.3: "-0000" also indicates Universal Time. A zone that is missing or not known (4.3) leaves

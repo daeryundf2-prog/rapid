@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import email
 import hashlib
+import io
 import json
 import os
 import re
@@ -15,8 +16,11 @@ from pathlib import Path, PureWindowsPath
 
 from ..core.docs import write_result
 from ..core.evidence_text import PLAIN_ERRORS
+from ..core.link_safe_walk import lstat_is_link
+from ..core.local_paths import path_within
 from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
+from ._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from ._walk import sorted_evidence_files
 from .email import (
     EMAIL_FORMAT_PROFILES,
@@ -49,6 +53,23 @@ class EmailExternalParserError(ValueError):
     """Raised when external email parser input is invalid."""
 
 
+def _source_uses_export(source: Path, export: Path) -> bool:
+    """Removing an intermediate link can break the supplied path even when both ends are outside export."""
+    source = source.absolute()
+    seen: set[Path] = set()
+    while source not in seen:
+        if path_within(str(source), str(export)):
+            return True
+        seen.add(source)
+        for part in (*reversed(source.parents), source):
+            if part.parent != part and lstat_is_link(part):
+                source = part.parent / part.readlink() / source.relative_to(part)
+                break
+        else:
+            return False
+    raise EmailExternalParserError("cannot resolve the source link chain")
+
+
 def run_email_external_parse(
     *,
     source_path: Path,
@@ -67,7 +88,8 @@ def run_email_external_parse(
     :func:`run_monitored_command` (export-size cap, bounded output). ``source_hashes`` from the caller
     avoid hashing the container again.
     """
-    source_path = source_path.expanduser().resolve()
+    source_entry = source_path.expanduser()
+    source_path = source_entry.resolve()
     output_dir = output_dir.expanduser().resolve()
     if output_dir.exists() and any(output_dir.iterdir()) and not overwrite:
         raise EmailExternalParserError(f"email parser output directory is not empty: {output_dir}")
@@ -78,13 +100,19 @@ def run_email_external_parse(
     if suffix not in {"pst", "ost", "msg"}:
         raise EmailExternalParserError("external parser wrapper currently targets PST/OST/MSG files")
 
+    json_path = output_dir / "email-external-parser.json"
+    markdown_path = output_dir / "email-external-parser.md"
+    export_dir = output_dir / "export"
+    if overwrite and (
+        (export_dir.exists() and _source_uses_export(source_entry, export_dir))
+        or any(target.exists() and target.samefile(source_path) for target in (json_path, markdown_path))
+    ):
+        raise EmailExternalParserError("email parser output would remove or overwrite the source file")
+
     source_header = read_email_source_header(source_path)
     source_header_profile = email_source_header_profile(suffix, source_header)
     tool_matrix = email_external_tool_availability_matrix(suffix, preferred_tool=preferred_tool, tool_resolver=tool_resolver)
     selected = select_email_external_tool(suffix, preferred_tool=preferred_tool, tool_resolver=tool_resolver)
-    json_path = output_dir / "email-external-parser.json"
-    markdown_path = output_dir / "email-external-parser.md"
-    export_dir = output_dir / "export"
     if overwrite and export_dir.exists():
         shutil.rmtree(export_dir)
     export_dir.mkdir(exist_ok=True)
@@ -474,6 +502,8 @@ def email_external_export_review_profile(
     exports: list[dict[str, object]],
 ) -> dict[str, object]:
     message_samples: list[dict[str, object]] = []
+    message_errors: list[dict[str, object]] = []
+    error_count = 0
     folder_candidates: set[str] = set()
     attachment_candidate_count = 0
     parsed_export_count = 0
@@ -485,12 +515,15 @@ def email_external_export_review_profile(
         if int(row.get("size_bytes") or 0) > EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES:
             truncated_exports.append(str(row.get("relative_path") or row.get("name") or path.name))
         parsed = parse_external_email_export(path, row)
-        if not parsed:
-            continue
-        parsed_export_count += 1
+        parsed_export_count += any("error_type" not in message for message in parsed)
         for message in parsed:
+            if "error_type" in message:
+                error_count += 1
+                if len(message_errors) < EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES:
+                    message_errors.append(message)
+                continue
             if len(message_samples) >= EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES:
-                break
+                continue
             attachment_candidate_count += int(message.get("attachment_count") or 0)
             message_samples.append(message)
 
@@ -512,6 +545,7 @@ def email_external_export_review_profile(
         "folder_candidate_count": len(folder_candidates),
         "folder_candidates": sorted(folder_candidates)[:100],
         "message_samples": message_samples,
+        **({"message_error_count": error_count, "message_errors": message_errors} if error_count else {}),
         "message_sample_limit": EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES,
         "truncated_export_count": len(truncated_exports),
         "truncated_exports": truncated_exports[:100],
@@ -548,34 +582,51 @@ def email_external_export_review_profile(
 
 def parse_external_email_export(path: Path, export_row: dict[str, object]) -> list[dict[str, object]]:
     suffix = path.suffix.lower()
-    if suffix == ".mbox" or looks_like_mbox(path):
-        return parse_external_mbox_samples(path, export_row)
-    if suffix in {".eml", ".msg"} or looks_like_rfc822_message(path):
-        try:
-            data = path.read_bytes()[:EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES]
-            return [external_email_message_sample(path, export_row, 1, data)]
-        except OSError:
-            return []
-    return []
-
-
-def parse_external_mbox_samples(path: Path, export_row: dict[str, object]) -> list[dict[str, object]]:
+    limit = EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES
     try:
-        data = path.read_bytes()[:EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES]
+        with path.open("rb") as handle:
+            head = handle.read(512)
+            mailbox = suffix == ".mbox" or (head.startswith(b"From ") and b"\nSubject:" in head[:256])
+            if not mailbox and suffix not in {".eml", ".msg"} and not re.search(rb"(?im)^(from|to|subject|date|message-id):\s+", head):
+                return []
+            handle.seek(0)
+            data = handle.read(limit + 1)
     except OSError:
         return []
-    samples: list[dict[str, object]] = []
-    chunks = re.split(rb"(?m)^From [^\n]+\n", data)
-    for chunk in chunks[:EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES]:
-        if not chunk.strip():
-            continue
-        samples.append(external_email_message_sample(path, export_row, len(samples) + 1, chunk))
-    return samples
+    truncated = len(data) > limit
+    data = data[:limit]
+    if not mailbox:
+        return [external_email_message_sample(path, export_row, 1, data, truncated=truncated)]
+    reader = MboxReader(io.BytesIO(data), message_limit=EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES, max_bytes=len(data))
+    return [
+        external_email_message_sample(
+            path, export_row, index, message.raw, raw_offset=message.offset,
+            truncated=truncated and message.offset + message.size == len(data),
+        )
+        for index, message in enumerate(reader, 1)
+    ]
 
 
-def external_email_message_sample(path: Path, export_row: dict[str, object], index: int, data: bytes) -> dict[str, object]:
+def external_email_message_sample(
+    path: Path, export_row: dict[str, object], index: int, data: bytes, *, raw_offset: int = 0, truncated: bool = False
+) -> dict[str, object]:
+    try:
+        return _export_sample(path, export_row, index, data, raw_offset, truncated)
+    except MESSAGE_PARSE_ERRORS as exc:
+        return {
+            "index": index,
+            "relative_path": str(export_row.get("relative_path") or path.name),
+            "source_offset": raw_offset,
+            "error_type": type(exc).__name__,
+            "reason_ko": f"{index}번째 메일을 해석하지 못했습니다. 변환된 원문을 확인하세요.",
+        }
+
+
+def _export_sample(
+    path: Path, export_row: dict[str, object], index: int, data: bytes, raw_offset: int, truncated: bool
+) -> dict[str, object]:
     message = email.message_from_bytes(data, policy=MAIL_POLICY)
-    attachments = attachment_summaries(message)
+    attachments = attachment_summaries(message, raw=data, raw_offset=raw_offset, truncated=truncated)
     body_preview = external_email_body_preview(message)
     headers = {
         "message_id": str(message.get("message-id", "")),
@@ -591,6 +642,7 @@ def external_email_message_sample(path: Path, export_row: dict[str, object], ind
         "relative_path": str(export_row.get("relative_path") or path.name),
         "export_sha256": str(export_row.get("sha256") or ""),
         "headers": headers,
+        **({"message_bytes_truncated": True} if truncated else {}),
         "body_preview": body_preview,
         "body_preview_sha256": sha256_text(body_preview),
         **unknown_body_charsets(message),
@@ -603,41 +655,21 @@ def external_email_message_sample(path: Path, export_row: dict[str, object], ind
 
 
 def external_email_body_preview(message: email.message.EmailMessage) -> str:
+    # Standalone text exports can also be Markdown, enriched text or a calendar invitation.
+    bodies = message_body_parts(message)
+    if message.get_content_maintype() == "text" and message.get_content_disposition() != "attachment":
+        bodies = (message,)
     parts: list[str] = []
-    if message.is_multipart():
-        for part in message_body_parts(message):
-            try:
-                value = part_text(part)
-            except Exception:
-                continue
-            if isinstance(value, str) and value.strip():
-                parts.append(value.strip())
-            if sum(len(part) for part in parts) >= EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS:
-                break
-    else:
+    for part in bodies:
         try:
-            value = part_text(message)
-        except Exception:
-            value = ""
-        if isinstance(value, str):
+            value = part_text(part)
+        except (LookupError, UnicodeDecodeError, AttributeError):
+            continue
+        if isinstance(value, str) and value.strip():
             parts.append(value.strip())
+        if sum(len(text) for text in parts) >= EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS:
+            break
     return "\n\n".join(parts)[:EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS]
-
-
-def looks_like_rfc822_message(path: Path) -> bool:
-    try:
-        head = path.read_bytes()[:512]
-    except OSError:
-        return False
-    return bool(re.search(rb"(?im)^(from|to|subject|date|message-id):\s+", head))
-
-
-def looks_like_mbox(path: Path) -> bool:
-    try:
-        head = path.read_bytes()[:256]
-    except OSError:
-        return False
-    return head.startswith(b"From ") and b"\nSubject:" in head[:512]
 
 
 def tail_text(value: str, limit: int = 4000) -> str:

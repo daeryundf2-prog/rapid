@@ -11,7 +11,7 @@ import datetime as dt
 import re
 from collections.abc import Callable, Iterable, Mapping
 
-from ..core.mail_decoding import parse_mail_date
+from ..core.mail_decoding import invalid_time_offset, parse_mail_date
 from ._shared import normalize_key, normalize_timestamp
 
 ZONE_UNRECORDED = "zone-unrecorded"
@@ -48,7 +48,7 @@ _WRITTEN = re.compile(rf"{_DATE}(?:,?\s+(?:at\s+)?|T){_CLOCK}(?:{_ZONE})?", re.I
 _CTIME = re.compile(rf"{_WEEKDAY}(?P<name>{_NAME})\s+(?P<name_day>\d{{1,2}})\s+{_CLOCK}(?:{_ZONE})?\s+(?P<name_year>\d{{4}})", re.IGNORECASE)
 _DATE_CELL = re.compile(_DATE, re.IGNORECASE)
 _CLOCK_CELL = re.compile(rf"{_CLOCK}(?:{_ZONE})?", re.IGNORECASE)
-_MAIL = re.compile(r"(?:[a-z]{3,9},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?\s+[+-]\d{4}(?:\s*\(.*\))?", re.IGNORECASE)
+_MAIL = re.compile(r"(?:[a-z]{3,9},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?\s+[+-]\d{2}:?\d{2}(?:\s*\(.*\))?", re.IGNORECASE)
 _MAX_OFFSET = dt.timedelta(hours=14)
 # WHY: only a timestamp column shows the notation of its file; a message, title or thread name may be a date by chance.
 _TIME_COLUMN = re.compile(
@@ -197,6 +197,8 @@ def read_time(text: str, leads: Mapping[str, bool] | None = None) -> tuple[str, 
         clock = f" {text[8:10]}:{text[10:]}" if len(text) == 12 else ""
         text = f"{text[:4]}-{text[4:6]}-{text[6:8]}{clock}"
     try:
+        if invalid_time_offset(text):
+            return "", UNPARSED
         if not is_day_only(text):
             iso = normalize_timestamp(text)
             try:

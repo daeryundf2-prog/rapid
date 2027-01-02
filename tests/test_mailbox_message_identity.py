@@ -7,12 +7,16 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from fastapi import HTTPException
+
 from rapidtriage.api.app.email.attachment_file import _mbox_message, file_attachment
+from rapidtriage.api.app.email.attachments import build_email_attachment_package
 from rapidtriage.api.app.email.messages import parse_mbox_messages_with_diagnostics
 from rapidtriage.api.app.email.preview import build_email_preview
 from rapidtriage.artifacts.cloud import CloudExportProvider
 from rapidtriage.artifacts.email.sources import collect_mbox
 from rapidtriage.artifacts.email_clients import EmailClientsProvider
+from rapidtriage.artifacts.email_pst import split_mbox
 from rapidtriage.core.docs.mail_text import iter_mail_messages
 
 
@@ -36,6 +40,26 @@ class MailboxIdentityTests(unittest.TestCase):
                 self.assertEqual(messages[1].raw_offset, raw.index(second))
                 self.assertEqual(_mbox_message(io.BytesIO(raw), 2), second)
                 self.assertEqual([m["Subject"] for m in iter_mail_messages(self.path, "mbox")], ["A", "B"])
+
+    def test_a_broken_mime_header_keeps_its_place_between_readable_messages(self):
+        def package(index):
+            return build_email_attachment_package(
+                run_id="demo", source_path=self.path, suffix=".mbox", message_index=index, attachment_index=1, include_content=True)
+
+        for broken in (b"Content-Disposition: attachment; filename*=utf-8\x00''a.txt",
+                       b"Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain; name*=utf-8\x00''a.txt"):
+            with self.subTest(header=broken):
+                self.path.write_bytes(
+                    b"From a\nSubject: first\n\nhello\n\nFrom b\nSubject: unreadable\n" + broken
+                    + b"\n\nbad\n--b--\nFrom c\nSubject: last\nContent-Type: application/pdf; name=a.pdf\n\nlast")
+                first, failed, last = build_email_preview(self.path, ".mbox")["email"]["messages"]
+                self.assertEqual((first["subject"], failed["index"], last["subject"], last["index"]), ("first", 2, "last", 3))
+                self.assertIn("2번째", failed["message_incomplete_note_ko"])
+                self.assertEqual(package(3)["hashes"]["sha256"], hashlib.sha256(b"last").hexdigest())
+                for read in (package, lambda index: file_attachment(self.path, index, 1)):
+                    with self.assertRaises(HTTPException) as caught:
+                        read(2)
+                    self.assertEqual(caught.exception.status_code, 422)
 
     def test_an_envelope_without_a_full_date_starts_a_message_before_a_mail_header(self):
         for envelope in (b"From joe Sat Jan  3 01:05:34 96\n", b"From joe Sat Jan  3 1996\n"):
@@ -91,3 +115,42 @@ class MailboxIdentityTests(unittest.TestCase):
                 preview = build_email_preview(self.path, ".mbox")["email"]
                 self.assertEqual(preview["messages"][index - 1]["attachments"][0]["sha256"], digest)
                 self.assertEqual(preview["truncated"], index + 1 > 10)
+
+    def test_crlf_separator_respects_the_declared_end_of_a_binary_attachment(self):
+        header = b"Subject: A\r\nContent-Type: application/octet-stream; name=a.bin\r\n"
+        for payload, declared in ((b"abc", False), (b"a" * 65535, False), (b"abc\r", True), (b"abc\r\n", True)):
+            with self.subTest(size=len(payload), declared=declared):
+                size = b"Content-Length: %d\r\n" % len(payload) if declared else b""
+                first = header + size + b"\r\n" + payload
+                separator = b"" if payload.endswith(b"\r\n") else b"\r\n"
+                second = b"Subject: B\r\n\r\nend\r\n"
+                raw = b"From a\r\n" + first + separator + b"From b\r\n" + second
+                self.path.write_bytes(raw)
+                self.assertEqual(b"".join(file_attachment(self.path, 1, 1).blocks()), payload)
+                self.assertEqual(split_mbox(raw), [first, second])
+                self.assertEqual(_mbox_message(io.BytesIO(raw), 2), second)
+                digest = hashlib.sha256(payload).hexdigest()
+                self.assertEqual(next(iter(collect_mbox(self.path))).details["attachments"][0]["sha256"], digest)
+                preview = build_email_preview(self.path, ".mbox")["email"]["messages"]
+                self.assertEqual(preview[0]["attachments"][0]["sha256"], digest)
+
+    def test_file_only_message_has_the_same_hash_in_client_and_export_samples(self):
+        from rapidtriage.artifacts.email_external import parse_external_email_export
+
+        root = self.path.parent
+        store = root / "Users/kim/AppData/Roaming/Thunderbird/Profiles/x.default/Mail/Local Folders/Inbox"
+        store.parent.mkdir(parents=True)
+        envelope = b"From - Mon Jan 15 10:30:00 2024\n"
+        header = b"Subject: file\nContent-Type: application/octet-stream; name=a.bin\n"
+        second = envelope + b"Subject: next\n\nbody\n"
+        for newline in (b"\n", b"\r\n"):
+            for length, tail in ((b"", b"\n" + second), (b"Content-Length: 3\n", b"\n\n" + second), (b"Content-Length: 3\n", b"\n")):
+                with self.subTest(newline=newline, length=length, tail=tail):
+                    raw = (envelope + header + length + b"\nabc" + tail).replace(b"\n", newline)
+                    self.path.write_bytes(raw)
+                    store.write_bytes(raw)
+                    client = next(r.details for r in EmailClientsProvider().collect(root) if r.artifact_type == "email-attachment")
+                    sample = parse_external_email_export(self.path, {"relative_path": self.path.name})[0]["attachments"][0]
+                    for entry in (client, sample):
+                        self.assertEqual((entry["size"], entry["sha256"]), (3, hashlib.sha256(b"abc").hexdigest()))
+                    self.assertEqual(b"".join(file_attachment(self.path, 1, 1).blocks()), b"abc")

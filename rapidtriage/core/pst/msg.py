@@ -107,6 +107,7 @@ class MsgProperties(Properties):
         self.ole = ole
         self.members = ole.members(storage)
         self.counts = (0, 0)
+        self._binary_sizes: dict[int, int] = {}
         found: dict[int, tuple[int, bytes | int]] = {}
         for name, index in sorted(self.members.items()):
             match = _VALUE.fullmatch(name)
@@ -119,10 +120,12 @@ class MsgProperties(Properties):
                     found[prop] = kind, value[:size]
                     continue
                 index = self.members.get(f"__substg1.0_{prop:04x}{kind:04x}")
+                declared = int.from_bytes(value[:4], "little")
                 if index is not None:
                     found[prop] = kind, index
+                    if kind == BINARY:
+                        self._binary_sizes[index] = declared
                 elif prop not in found:
-                    declared = int.from_bytes(value[:4], "little")
                     found[prop] = kind, b"" if declared <= _TERMINATOR_BYTES.get(kind, 0) else -1
         if header and not found:
             raise PstError("속성이 하나도 없음")
@@ -191,7 +194,11 @@ class MsgProperties(Properties):
             return stored
         if stored < 0:
             raise PstError("값 스트림이 없음")
-        return self._stream(stored)
+        stream = self._stream(stored)
+        declared = self._binary_sizes.get(stored)
+        if declared is not None and stream.size != declared:
+            raise PstError(f"속성 목록의 크기({declared:,}바이트)와 스트림 크기({stream.size:,}바이트)가 다름")
+        return stream
 
     def storage(self, prop: int) -> int | None:
         """Entry index of the storage a PtypObject property is kept in."""

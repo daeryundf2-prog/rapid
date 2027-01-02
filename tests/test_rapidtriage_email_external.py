@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -8,10 +9,14 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.email_external import (
+    EmailExternalParserError,
     build_email_external_command,
+    email_external_export_review_profile,
     email_external_tool_family,
+    parse_external_email_export,
     run_email_external_parse,
     select_email_external_tool,
 )
@@ -93,6 +98,62 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
             "external-email-export-file",
         )
         self.assertIn("email_external_trusted_diff_ready", payload["commercial_uplift_evidence"]["passed_checks"])
+
+    def test_export_does_not_quote_a_text_attachment_as_the_senders_body(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "export.eml"
+            path.write_bytes(b"Content-Type: text/plain\nContent-Disposition: attachment; filename=note.txt\n\nattached")
+            sample, = parse_external_email_export(path, {})
+        self.assertEqual(sample["body_preview"], "")
+        self.assertEqual([(a["filename"], a["size"]) for a in sample["attachments"]], [("note.txt", 8)])
+
+    def test_standalone_text_exports_keep_their_body_unless_attached(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "export.eml"
+            for subtype in ("markdown", "enriched", "calendar"):
+                for disposition, expected in (("inline", "meeting"), ("attachment", "")):
+                    with self.subTest(subtype=subtype, disposition=disposition):
+                        path.write_bytes(f"Content-Type: text/{subtype}\r\nContent-Disposition: {disposition}\r\n\r\nmeeting".encode())
+                        row, = parse_external_email_export(path, {})
+                        self.assertEqual((row["body_preview"], row["attachment_count"]), (expected, int(not expected)))
+
+    def test_damaged_export_sample_keeps_neighboring_messages_and_error_location(self) -> None:
+        raw = (b"From a\nSubject: first\n\nhello\n\nFrom b\nSubject: bad\n"
+               b"Content-Disposition: attachment; filename*=utf-8\x00''file\n\nbroken\n\nFrom c\nSubject: last\n\nend")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "export.mbox"
+            path.write_bytes(raw)
+            review = email_external_export_review_profile(
+                source_path=root / "mail.pst", source_hashes={"sha256": "abc"}, suffix="pst", export_dir=root, exports=[{"path": str(path)}])
+        self.assertEqual((review["message_candidate_count"], review["message_error_count"]), (2, 1))
+        self.assertEqual([(m["index"], m["headers"]["subject"]) for m in review["message_samples"]], [(1, "first"), (3, "last")])
+        error, = review["message_errors"]
+        self.assertEqual((error["index"], error["source_offset"]), (2, raw.index(b"Subject: bad")))
+
+    def test_export_sample_marks_only_the_file_cut_by_its_read_limit(self) -> None:
+        mail = b"Subject: file\nContent-Type: application/pdf; name=f.pdf\n\nABCDEF"
+        for suffix, prefix in ((".eml", b""), (".mbox", b"From a\n" + mail + b"\nFrom b\n")):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / ("mail" + suffix)
+                path.write_bytes(prefix + mail)
+                with patch("rapidtriage.artifacts.email_external.EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES", len(prefix + mail) - 3):
+                    rows = parse_external_email_export(path, {})
+                if prefix:
+                    self.assertNotIn("incomplete", rows[0]["attachments"][0])
+                self.assertTrue(rows[-1]["message_bytes_truncated"])
+                part, = rows[-1]["attachments"]
+                self.assertEqual((part["size"], part["hash_scope"]), (3, "available-part"))
+
+    def test_forwarded_mail_in_export_uses_its_stored_bytes_and_file_offset(self) -> None:
+        inner = b"Subject: forwarded\n\nbody"
+        raw = b"From a\nSubject: first\n\nbody\n\nFrom b\nContent-Type: message/rfc822\n\n" + inner
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "export.mbox"
+            path.write_bytes(raw)
+            part, = parse_external_email_export(path, {})[1]["attachments"]
+        self.assertEqual((part["source_byte_offset"], part["size"]), (raw.index(inner), len(inner)))
+        self.assertEqual(part["sha256"], hashlib.sha256(inner).hexdigest())
 
     def test_email_external_parse_profiles_exported_mbox_messages(self) -> None:
         def fake_runner(command, **_kwargs):
@@ -186,6 +247,66 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
             self.assertFalse(stale_export.exists())
             self.assertEqual(payload["status"], "blocked")
             self.assertEqual(payload["summary"]["export_file_count"], 0)
+
+    def test_overwrite_preserves_a_source_in_the_export_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            source = output / "export" / "받은 편지함" / "사본.pst"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"!BDN synthetic")
+            with self.assertRaises(EmailExternalParserError):
+                run_email_external_parse(source_path=source, output_dir=output, overwrite=True, tool_resolver=lambda _: None)
+            self.assertEqual(source.read_bytes(), b"!BDN synthetic")
+
+    def test_overwrite_rejects_report_aliases_before_removing_old_exports(self) -> None:
+        for suffix in ("json", "md"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp)
+                source = output / "mail.ost"
+                source.write_bytes(b"!BDN synthetic")
+                old = output / "export" / "previous.eml"
+                old.parent.mkdir()
+                old.write_bytes(b"Subject: previous")
+                (output / f"email-external-parser.{suffix}").hardlink_to(source)
+                with self.assertRaises(EmailExternalParserError):
+                    run_email_external_parse(source_path=source, output_dir=output, overwrite=True, tool_resolver=lambda _: None)
+                self.assertEqual(source.read_bytes(), b"!BDN synthetic")
+                self.assertTrue(old.is_file())
+
+    def test_overwrite_preserves_intermediate_file_and_directory_links(self) -> None:
+        for directory in (False, True):
+            with self.subTest(directory=directory), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp)
+                source = output / "mail.pst"
+                source.write_bytes(b"synthetic")
+                middle = output / "export" / "middle"
+                middle.parent.mkdir()
+                entry = output / "input"
+                try:
+                    middle.symlink_to(output if directory else source, target_is_directory=directory)
+                    entry.symlink_to(middle, target_is_directory=directory)
+                except OSError as exc:
+                    self.skipTest(str(exc))
+                supplied = entry / source.name if directory else entry
+                with self.assertRaises(EmailExternalParserError):
+                    run_email_external_parse(source_path=supplied, output_dir=output, overwrite=True, tool_resolver=lambda _: None)
+                self.assertTrue(supplied.samefile(source))
+
+    def test_cli_overwrite_preserves_the_supplied_source_link(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            source = output / "mail.pst"
+            source.write_bytes(b"synthetic")
+            link = output / "export" / "mail.pst"
+            link.parent.mkdir()
+            try:
+                link.symlink_to(source)
+            except OSError as exc:
+                self.skipTest(str(exc))
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                main(["email-external-parse", str(link), "--output-dir", str(output), "--overwrite"])
+            self.assertEqual(error.exception.code, 2)
+            self.assertTrue(link.samefile(source))
 
     def test_email_external_cli_emits_json(self) -> None:
         parser = build_parser()
