@@ -41,6 +41,7 @@ class _Format:
     thousands: int = 0
     """How many times the number is divided by 1,000."""
     percent: bool = False
+    sections: tuple[_Format | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +60,11 @@ class CellFormats:
             number = Decimal(value)
             if not number.is_finite():
                 return ""
+            if known.sections:
+                index = 2 if number.is_zero() and len(known.sections) == 3 else int(number < 0)
+                known = known.sections[index]
+                if known is None:
+                    return ""
             text = _number(number, known) if known.kind == "number" else self._moment(float(number), known.kind)
         except ArithmeticError:
             return ""
@@ -123,11 +129,19 @@ _LONGEST_CODE = 255
 
 
 def _format_of(code: str) -> _Format | None:
-    """What the first section of a number format shows; None for one that shows the number as it is stored."""
+    """One numeric section or different formats for positive, negative and zero values."""
     if len(code) > _LONGEST_CODE:
         # WHY: format: Excel writes no longer one, and a hostile one takes the patterns below minutes.
         return None
-    plain = _LITERAL.sub("", code).split(";")[0]
+    sections = _LITERAL.sub("", code).split(";")[:3]
+    if any(re.search(r"\[[<>=]", part) for part in sections):
+        return None  # Conditional sections do not follow the sign of the number.
+    if len(sections) > 1:
+        return _Format("sections", sections=tuple(_section(part) for part in sections))
+    return _section(sections[0])
+
+
+def _section(plain: str) -> _Format | None:
     if _ELAPSED.search(plain):
         return _Format("elapsed")
     plain = _BRACKETS.sub("", plain)

@@ -106,6 +106,10 @@ class TextTests(_Folder):
         preview = str(build_source_preview("r", path)["text"])
         self.assertIn("B1: 50,000,000 [50000000]", preview)
 
+    def test_a_negative_amount_does_not_use_the_percentage_section(self) -> None:
+        formats = CellFormats({"0": _format_of('0%"금리;";[Red]-#,##0.00;0.0%')})
+        self.assertEqual([formats.shown(value, None) for value in ("0.25", "-2500", "0")], ["25%", "-2,500.00", "0.0%"])
+
     def test_a_number_is_shown_as_its_format_says(self) -> None:
         for code, value, shown in (
             ("[h]:mm", "8.75", "210:00:00"), ("h:mm", "1.5", "12:00:00"), ("mm:ss", "0.5", "12:00:00"), ("[Magenta]#,##0", "45000", "45,000"),
