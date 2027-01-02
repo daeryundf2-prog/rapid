@@ -107,6 +107,16 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
         self.assertEqual(sample["body_preview"], "")
         self.assertEqual([(a["filename"], a["size"]) for a in sample["attachments"]], [("note.txt", 8)])
 
+    def test_standalone_text_exports_keep_their_body_unless_attached(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "export.eml"
+            for subtype in ("markdown", "enriched", "calendar"):
+                for disposition, expected in (("inline", "meeting"), ("attachment", "")):
+                    with self.subTest(subtype=subtype, disposition=disposition):
+                        path.write_bytes(f"Content-Type: text/{subtype}\r\nContent-Disposition: {disposition}\r\n\r\nmeeting".encode())
+                        row, = parse_external_email_export(path, {})
+                        self.assertEqual((row["body_preview"], row["attachment_count"]), (expected, int(not expected)))
+
     def test_damaged_export_sample_keeps_neighboring_messages_and_error_location(self) -> None:
         raw = (b"From a\nSubject: first\n\nhello\n\nFrom b\nSubject: bad\n"
                b"Content-Disposition: attachment; filename*=utf-8\x00''file\n\nbroken\n\nFrom c\nSubject: last\n\nend")

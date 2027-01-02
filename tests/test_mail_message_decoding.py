@@ -33,6 +33,7 @@ from rapidtriage.artifacts.email.message_parts import (
     unknown_body_charsets,
 )
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
+from rapidtriage.artifacts.email_external import external_email_body_preview
 from rapidtriage.artifacts.email_pst import normalize_readpst_tree, pffexport_message
 from rapidtriage.core.docs import (
     extract_document_text,
@@ -153,6 +154,25 @@ class BodyTests(unittest.TestCase):
         raw = b"Content-Type: text/plain\nContent-Disposition: attachment; filename=a.txt\n\nattached"
         row = mbox_message_row(raw)
         self.assertEqual((row["attachmentCount"], row["body"]), (1, ""))
+
+    def test_named_html_renditions_keep_the_body_and_its_link(self) -> None:
+        html = (b"Content-Type: text/html; name=body.html\r\nContent-ID: <main>\r\nContent-Disposition: inline\r\n\r\n"
+                b"<p>meeting https://drive.google.com/file/d/demo</p>")
+        other = b"Content-Type: text/plain; name=file.txt\r\nContent-Disposition: attachment\r\n\r\nprivate"
+        for kind, first in ((b"alternative", other), (b"related", html), (b'related; start="<main>"', other)):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "mail.eml"
+                second = other if first == html else html
+                path.write_bytes(b"Content-Type: multipart/" + kind + b"; boundary=M\r\n\r\n--M\r\n" + first
+                                 + b"\r\n--M\r\n" + second + b"\r\n--M--\r\n")
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                preview = summarize_email_message(source, 1, source_path=path)
+                self.assertEqual((preview["attachment_count"], len(preview["share_links"])), (2, 1))
+                rows, _ = normalize_readpst_tree(path.parent, base={"source_path": "a.pst"})
+                for body in (message_body_summary(source.message)[0], extract_email_text_body(source.message),
+                             external_email_body_preview(source.message), rows[0].details["body_preview"]):
+                    self.assertIn("meeting", body)
+                    self.assertNotIn("private", body)
 
     def test_cloud_body_of_an_html_mail(self) -> None:
         """RFC 2046 5.1.4: a sender may offer HTML alone, or beside an empty plain part."""

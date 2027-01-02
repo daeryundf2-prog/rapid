@@ -19,7 +19,6 @@ from ...core.mail_decoding import (
     MESSAGE_INCOMPLETE_KO,
     enclosed_mail_bytes,
     is_enclosed_message,
-    is_named_part,
     iter_attachment_parts,
     missing_end,
     parse_mail_date,
@@ -47,13 +46,21 @@ def own_message_parts(message: EmailMessage) -> Iterable[EmailMessage]:
 
 
 def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
-    """text/plain and text/html parts forming ``message``'s own body: no attachment part and nothing inside
-    an enclosed message (that text belongs to the enclosure's attachment entry)."""
-    for part in own_message_parts(message):
+    """Body text, including named renditions and the root document of multipart/related."""
+    def visit(part: EmailMessage, named_body: bool) -> Iterable[EmailMessage]:
         if part.get_content_disposition() == "attachment":
-            continue
-        if part.get_content_type() in {"text/plain", "text/html"} and not is_named_part(message, part):
-            yield part
+            return
+        kind = part.get_content_type()
+        if kind in {"text/plain", "text/html"}:
+            if named_body or not part.get_filename():
+                yield part
+        elif kind.startswith("multipart/") and part.is_multipart():
+            start = part.get_param("start") if kind == "multipart/related" else None
+            for index, child in enumerate(part.iter_parts()):
+                root = kind == "multipart/related" and (child.get("Content-ID") == start if start else index == 0)
+                yield from visit(child, kind == "multipart/alternative" or root)
+
+    yield from visit(message, True)
 
 
 def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
@@ -202,12 +209,14 @@ def _attachment_summaries(
         if is_enclosed_message(part):
             try:
                 decoded = enclosed_mail_bytes(part, payload)
+                cut = bool(provenance.get("incomplete"))
                 if decoded == payload:
-                    entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
+                    entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth, truncated=cut))
                 elif depth >= MAX_ENCLOSURE_DEPTH:
                     entry["enclosed_message_depth_limited"] = True
                 else:
-                    entry.update(enclosed_message_summary(email.message_from_bytes(decoded, policy=MAIL_POLICY), None, 0, {}, depth=depth))
+                    inner = email.message_from_bytes(decoded, policy=MAIL_POLICY)
+                    entry.update(enclosed_message_summary(inner, None, 0, {}, depth=depth, truncated=cut))
             except binascii.Error:
                 entry["enclosed_message_decode_error"] = "base64"
         elif PurePath(str(entry["filename"])).suffix.lower() in MSG_SUFFIXES and 0 < len(payload) <= MAX_ATTACHED_MSG_BYTES:
@@ -223,12 +232,13 @@ def enclosed_message_summary(
     stored: Mapping[int, tuple[int, int]],
     *,
     depth: int,
+    truncated: bool,
 ) -> dict[str, object]:
     """``enclosed_message`` (headers, body, nested attachments) of an attached message, depth-bounded."""
     if depth >= MAX_ENCLOSURE_DEPTH:
         return {"enclosed_message_depth_limited": True}
     body_preview, body_hash, body_truncated = message_body_summary(enclosed)
-    nested = _attachment_summaries(enclosed, raw, raw_offset, stored, depth=depth + 1)
+    nested = _attachment_summaries(enclosed, raw, raw_offset, stored, depth=depth + 1, truncated=truncated)
     return {
         "enclosed_message": {
             "message_id": header_value(enclosed, "Message-ID"),

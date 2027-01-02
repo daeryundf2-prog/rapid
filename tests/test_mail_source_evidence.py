@@ -98,6 +98,17 @@ class MailSourceTests(unittest.TestCase):
                 self.assertIn(package["incomplete_note_ko"], package["copy_safe_citation"]["text"])
                 self.assertEqual(b"".join(file_attachment(path, 1, 1).blocks()), b"ABCDEF")
 
+    def test_a_short_forward_marks_the_inner_file_hash_too(self):
+        inner = b"Subject: inner\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nABC"
+        for encoding, payload in ((b"8bit", inner), (b"base64", base64.b64encode(inner))):
+            with self.subTest(encoding=encoding):
+                raw = b"Content-Type: message/global\r\nContent-Transfer-Encoding: " + encoding + b"\r\n\r\n" + payload
+                (self.root / "mail.emlx").write_bytes(b"%d\n" % (len(raw) + 4) + raw)
+                outer, = self.messages()[0]["attachments"]
+                nested, = outer["enclosed_message"]["attachments"]
+                self.assertEqual((outer["hash_scope"], nested["hash_scope"]), ("available-part", "available-part"))
+                self.assertEqual(nested["sha256"], hashlib.sha256(b"ABC").hexdigest())
+
     def test_quoted(self):
         row = self.pst({(0x0C1A, STRING): "group, unit", (0x0C1F, STRING): '"unit a"@example.test'})
         self.assertEqual(row["from"], '"group, unit" <"unit a"@example.test>')
