@@ -145,6 +145,7 @@ class RunProgress:
         self._payload: dict[str, object] = {
             "command": "run-progress",
             "version": RUN_PROGRESS_VERSION,
+            **({"run_id": run_id} if run_id else {}),
             "status": "pending",
             "run_root": "",
             "stage": "",

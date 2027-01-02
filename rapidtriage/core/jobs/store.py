@@ -660,7 +660,7 @@ class RunJobStore:
                     if control_dir is None:
                         raise RunControlConflict("출력 폴더를 확인할 수 없습니다.")
                     control_dir.mkdir(parents=True, exist_ok=True)
-                    append_control_request(control_dir, "cancel_all", (), actor="web", by=by)
+                    append_control_request(control_dir, "cancel_all", (), actor="web", by=by, run_id=run_id)
                 except (ControlFileError, OSError, RunControlConflict) as exc:
                     append_job_transition(job, event_type="running-cancel-failed", status=job.status, message=str(exc))
                     job.updated_at = now_iso()
@@ -758,7 +758,7 @@ class RunJobStore:
         accepted, rejected, _effects = evaluate_control(plan, action, targets)
         if (action == "finish" and not rejected) or (action != "finish" and accepted):
             try:
-                append_control_request(output_dir, action, accepted if action != "finish" else (), actor="web", by=by)
+                append_control_request(output_dir, action, accepted, actor="web", by=by, run_id=run_id)
             except ControlFileError as exc:
                 raise RunControlConflict(str(exc)) from exc
             poke_run_control(output_dir)

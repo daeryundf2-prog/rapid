@@ -252,7 +252,7 @@ def run_triage_mode(
         # The watcher notes the control requests of earlier runs in this output
         # directory before the progress file announces this run, so a request
         # written after that is never mistaken for an old one.
-        control_watcher = RunControlWatcher(output_dir, progress.apply_control, since=control_since)
+        control_watcher = RunControlWatcher(output_dir, progress.apply_control, since=control_since, run_id=progress.run_id)
         if on_output_claimed is not None:
             on_output_claimed(output_dir)
         progress.start(stage="prepare")

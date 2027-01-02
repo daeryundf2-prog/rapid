@@ -23,6 +23,8 @@ def progress_belongs_to_job(progress: Mapping[str, object] | None, job: RunJob) 
     """``True`` when the progress file was started by ``job`` (not an earlier run in the same folder)."""
     if not isinstance(progress, Mapping):
         return False
+    if progress.get("run_id"):
+        return progress["run_id"] == job.run_id
     started = parse_utc(progress.get("started_at"))
     created = parse_utc(job.created_at)
     return started is None or created is None or started >= created
