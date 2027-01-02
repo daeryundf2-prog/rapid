@@ -330,6 +330,25 @@ class RowReadingTests(DatasetCase):
         with self.assertRaises(CrossToolValidationError):
             datasets.load_tool_dataset("missing", self.root / "missing.csv")
 
+    def test_damaged_or_ambiguous_records_are_not_silently_discarded(self) -> None:
+        for suffix, data in (
+            ("csv", b'path\n"a.txt'),
+            ("csv", b"path,size\na.txt\n"),
+            ("csv", b"path\na.txt,extra\n"),
+            ("csv", b"path,path\na.txt,b.txt\n"),
+            ("csv", b"path\n\xff.txt\n"),
+            ("json", b'[{"path":"a.txt"}, null]'),
+            ("jsonl", b'{"path":"a.txt"}\n42'),
+            ("json", b'[{"path":"a.txt","path":"b.txt"}]'),
+            ("jsonl", b'{"path":"a.txt","path":"b.txt"}'),
+            ("json", b'[{"path":"\xff.txt"}]'),
+            ("jsonl", b'{"path":"\xff.txt"}'),
+        ):
+            path = self.root / f"invalid.{suffix}"
+            path.write_bytes(data)
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                datasets.load_tool_dataset("reference", path)
+
     def test_rows_without_identity_and_repeated_rows_block_the_comparison(self) -> None:
         rapid = self.load("rapid.json", json.dumps([{"path": "/a"}, {"path": "/a"}]))
         reference = self.load("reference.json", json.dumps([{"path": "/a"}, {}]))
