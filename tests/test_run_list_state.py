@@ -203,6 +203,13 @@ class DamagedListTests(RunListTests):
         self.assertEqual(kept.read_bytes(), original)
         self.assertEqual(self.saved_ids(), ["good"])
 
+    def test_an_overflow_in_one_record_does_not_prevent_reopening_the_rest(self) -> None:
+        original = b'{"runs":[{"run_id":"ok","status":"completed"},{"run_id":"broken","retry_attempt":1e400}]}'
+        self.state.write_bytes(original)
+        self.assertEqual([job.run_id for job in self.store().list()], ["ok"])
+        (kept,) = self.corrupt_files()
+        self.assertEqual(kept.read_bytes(), original)
+
     def test_a_list_that_cannot_be_read_or_moved_is_never_overwritten(self) -> None:
         self.state.write_bytes(b"{ damaged")
         locked = PermissionError(errno.EACCES, "synthetic")

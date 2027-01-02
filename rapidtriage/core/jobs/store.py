@@ -990,7 +990,7 @@ class RunJobStore:
         for index, record in enumerate(records):
             try:
                 job = RunJob.from_record(record)
-            except (AttributeError, TypeError, ValueError) as exc:
+            except (AttributeError, TypeError, ValueError, OverflowError) as exc:
                 problems.append(f"record {index}: {type(exc).__name__}: {exc}")
                 continue
             if job.run_id in jobs and jobs[job.run_id] != job:
