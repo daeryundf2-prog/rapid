@@ -10,7 +10,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import counter_items, mapping_field
 from .constants import LOGON_SESSION_EVENT_IDS, PARSER_VERSION, PROVIDER_NAME
-from .provider_identity import PROVIDER_SECURITY_AUDITING
+from .provider_identity import PROVIDER_SECURITY_AUDITING, recorded_provider_identity, resolved_event_provider
 from .values import (
     event_order_ticks,
     first_data_text,
@@ -23,6 +23,7 @@ from .values import (
 _LOGON_SESSION_INPUT_KEYS = (
     "event_id",
     "provider_name",
+    "provider_guid",
     "logon_id",
     "user_name_source",
     "event_category",
@@ -69,10 +70,11 @@ def is_logon_session_event(details: Mapping[str, object]) -> bool:
     """Security-Auditing logon/logoff/privilege/reconnect events (provider-keyed)."""
     if details.get("source_format") == "evt" or str(details.get("event_id") or "") not in LOGON_SESSION_EVENT_IDS:
         return False
-    provider = normalize_key(details.get("provider_name") or "")
-    if provider:
-        return provider == normalize_key(PROVIDER_SECURITY_AUDITING)
-    return normalize_key(details.get("channel") or "") == "security"
+    guid = str(details.get("provider_guid") or "")
+    provider = resolved_event_provider(str(details.get("provider_name") or ""), guid)
+    if provider or recorded_provider_identity(guid):
+        return provider in {PROVIDER_SECURITY_AUDITING.casefold(), "microsoft windows security auditing."}
+    return str(details.get("channel") or "").strip().casefold() == "security"
 
 
 _LogonSessionEntry = tuple[dict[str, object], str, str]
