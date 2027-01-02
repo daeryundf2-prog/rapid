@@ -36,7 +36,7 @@ _HASHING_SECONDS_MAX = 10.0
 
 
 class OutputFolderBusy(RuntimeError):
-    """Another run is writing into the output folder."""
+    """Exclusive use of the output folder could not be established."""
 
 
 def holds_run_results(output_dir: Path) -> bool:
@@ -219,6 +219,9 @@ def _lock(path: Path) -> int | None:
                 return descriptor
         except FileNotFoundError:
             pass
+        except BaseException:
+            os.close(descriptor)
+            raise
         os.close(descriptor)
 
 
@@ -229,9 +232,10 @@ def claimed_output_dir(output_dir: Path) -> Iterator[None]:
     try:
         descriptor = _lock(path)
     except OSError as exc:
-        LOGGER.warning("output folder %s could not be locked, another run in it is not detected: %s", output_dir, exc)
-        yield
-        return
+        raise OutputFolderBusy(
+            f"출력 폴더를 잠글 수 없어 처리를 시작하지 않았습니다: {output_dir} ({exc.strerror or exc}). "
+            "쓰기 권한을 확인한 뒤 다시 시도하거나 다른 출력 폴더를 지정하세요."
+        ) from exc
     if descriptor is None:
         raise OutputFolderBusy(
             f"다른 처리 작업이 이 출력 폴더에 쓰고 있습니다: {output_dir}. 끝난 뒤 다시 시작하거나 다른 출력 폴더를 지정하세요."

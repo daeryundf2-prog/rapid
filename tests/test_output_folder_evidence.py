@@ -147,6 +147,23 @@ class SecondEvidenceTests(OutputFolderCase):
 
 
 class OneRunAtATimeTests(OutputFolderCase):
+    def test_a_sharing_error_cannot_let_a_second_run_write_into_the_folder(self) -> None:
+        busy = PermissionError(13, "공유 위반")
+        busy.winerror = 32
+        with claimed_output_dir(self.output), mock.patch("rapidtriage.core.run.output_claim.try_lock_file", side_effect=busy):
+            with self.assertRaisesRegex(RunModeError, "출력 폴더를 잠글 수 없어"):
+                run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_a_failed_identity_check_releases_the_lock_for_a_retry(self) -> None:
+        from rapidtriage.core.run.output_claim import OutputFolderBusy
+
+        with mock.patch.object(os.path, "samestat", side_effect=PermissionError(13, "공유 위반")):
+            with self.assertRaises(OutputFolderBusy), claimed_output_dir(self.output):
+                self.fail("unverified lock")
+        with claimed_output_dir(self.output):
+            self.assertTrue((self.output / RUN_LOCK_NAME).is_file())
+
     def test_a_folder_another_run_writes_into_is_refused(self) -> None:
         self.output.mkdir()
         with claimed_output_dir(self.output), self.assertRaisesRegex(RunModeError, "다른 처리 작업"):
