@@ -107,15 +107,19 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
     record = output_dir / _FINGERPRINT_NAME
     if not record.is_file() or not source.is_dir():
         return False
-    try:
-        with open_json(record) as root:
-            members = {key: node.materialize() for key, node in root.members() if key in ("files", "volume_serial", "root", "summary")}
-    except (OSError, ValueError) as exc:
-        LOGGER.warning("file listing %s of an output folder could not be read: %s", record, exc)
-        return False
+    with open_json(record) as root:
+        members = {key: node.materialize() for key, node in root.members() if key in ("files", "volume_serial", "root", "summary")}
     if not _same_path(str(members.get("root") or ""), str(source)):
-        return False
-    files = [row for row in members.get("files") or [] if not str(row["relative_path"]).lower().startswith(_SYSTEM_FOLDERS)]
+        raise ValueError("이전 파일 목록의 원본 폴더가 일치하지 않습니다.")
+    rows, summary = members.get("files"), members.get("summary", {})
+    if not isinstance(rows, list) or not isinstance(summary, dict) or summary.get("scanned_file_count", len(rows)) != len(rows):
+        raise ValueError("이전 파일 목록의 개수를 확인할 수 없습니다.")
+    files = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("relative_path"), str) or not row["relative_path"]:
+            raise ValueError("이전 파일 목록의 경로를 확인할 수 없습니다.")
+        if not row["relative_path"].lower().startswith(_SYSTEM_FOLDERS):
+            files.append(row)
     serial, recorded_serial = volume_serial(source), members.get("volume_serial")
     known = serial is not None and recorded_serial is not None
     if serial == recorded_serial if known else not os.path.ismount(source):
@@ -134,9 +138,11 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
             if found is not None:
                 return False
             continue
-        if found is None or found.st_size != row["size_bytes"]:
+        if found is None or found.st_size != row.get("size_bytes"):
             return True
-        difference = abs(found.st_mtime_ns - int(row["mtime_ns"]))
+        if not isinstance(row.get("mtime_ns"), int):
+            raise ValueError("이전 파일 목록의 수정 시각을 확인할 수 없습니다.")
+        difference = abs(found.st_mtime_ns - row["mtime_ns"])
         if row.get("sha256"):
             group = other_times if difference else same_times
             group.append((found.st_size, path, str(row["sha256"])))
@@ -148,7 +154,6 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
     if not_compared is None:
         return True
     without_hash = len(files) - len(other_times) - len(same_times)
-    summary = members.get("summary") or {}
     if not_compared or without_hash or not files or summary.get("truncated") or summary.get("unopened_folder_count"):
         reason = (
             f"기록한 파일 {len(files):,}개 중 {not_compared + without_hash:,}개는 내용을 비교하지 못했습니다."
@@ -196,7 +201,14 @@ def other_evidence_problem(source: Path, output_dir: Path, notes: list[str]) -> 
     ``notes`` receives what the comparison left open when it found no other evidence."""
     recorded = recorded_evidence_path(output_dir)
     if recorded is None:
-        return None
+        if not (output_dir / _FINGERPRINT_NAME).is_file():
+            summary = output_dir / RUN_SUMMARY_NAME
+            if not summary.is_file():
+                return None
+            with open_json(summary) as root:
+                if next(root.members(), None) is None:
+                    return None
+        return "이전 처리 결과의 원본 경로를 확인할 수 없습니다. 새 출력 폴더를 지정하세요."
     if _same_path(recorded, str(source)):
         if not _exchanged_evidence(source, output_dir, notes):
             return None

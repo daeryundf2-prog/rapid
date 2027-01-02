@@ -41,6 +41,21 @@ class OutputFolderCase(unittest.TestCase):
 
 
 class SecondEvidenceTests(OutputFolderCase):
+    def test_damaged_records_do_not_allow_a_run_to_mix_results(self) -> None:
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        summary = self.output / "rapidtriage-run-summary.json"
+        fingerprint = self.output / "rapidtriage-run-fingerprint.json"
+        listing = json.loads(fingerprint.read_bytes())
+        listing["files"] = [{}]
+        for damaged in (json.dumps(listing), "{"):
+            fingerprint.write_text(damaged, encoding="utf-8")
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+        summary.write_bytes(b"{")
+        with self.assertRaises(RunModeError):
+            run_triage_mode(self.second, mode="fraud", output_dir=self.output, resume=True, case_db=False)
+        self.assertEqual(summary.read_bytes(), b"{")
+        self.assertEqual(fingerprint.read_bytes(), b"{")
+
     def test_a_second_evidence_source_is_refused_and_the_first_results_stay(self) -> None:
         run_triage_mode(self.first, mode="fraud", output_dir=self.output)
         before = {path: path.read_bytes() for path in self.output.rglob("*") if path.is_file()}
