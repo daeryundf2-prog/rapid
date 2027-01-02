@@ -588,6 +588,7 @@ class FileQueryBoundaryTests(unittest.TestCase):
     def test_recorded_day_with_an_offset_matches_the_same_range_as_the_timeline(self) -> None:
         self.index_files(
             dict(path="east.txt", fs_modified_at="20250528", fs_timezone="+09:00"),
+            dict(path="island.txt", fs_modified_at="2025-05-28", fs_timezone="+14:00"),
             dict(path="utc.txt", fs_modified_at="2025-05-28", fs_timezone="UTC"),
             dict(path="unknown.txt", fs_modified_at="2025-05-28", fs_timezone="local-unknown"),
         )
@@ -595,6 +596,8 @@ class FileQueryBoundaryTests(unittest.TestCase):
         for condition, titles, exact in (
             (whole, ["east.txt"], False),
             ("path:east.txt " + whole, ["east.txt"], True),
+            ("path:island.txt time:[2025-05-27T10:00Z .. 2025-05-28T09:59Z]", ["island.txt"], True),
+            ("path:island.txt NOT time:[2025-05-28T10:00Z .. 2025-06-01T00:00Z]", ["island.txt"], True),
             ("path:east.txt NOT time:2025-05-28T15:00Z", ["east.txt"], True),
             ("path:east.txt time:2025-05-28T12:00Z", [], False),
             ("path:east.txt NOT time:2025-05-28T12:00Z", [], False),
