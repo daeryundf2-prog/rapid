@@ -225,13 +225,17 @@ def extract_chromium_downloads(
     legacy = "full_path" in columns
     download_iso = isoformat_from_timestamp if legacy else isoformat_from_webkit_micros
     url_chains: dict[int, list[str]] = {}
+    origins: dict[int, str] = {}
     if sqlite_table_exists(connection, "downloads_url_chains"):
         try:
             for row in connection.execute(
-                "SELECT id, url FROM downloads_url_chains WHERE url IS NOT NULL AND url != '' ORDER BY id ASC, chain_index ASC"
+                "SELECT id, chain_index, url FROM downloads_url_chains WHERE url IS NOT NULL AND url != '' ORDER BY id, chain_index"
             ):
                 if (chain_id := row_number(row["id"])) is not None:
                     url_chains.setdefault(chain_id, []).append(str(row["url"]))
+                    # A partial chain can start mid-redirect. Only a unique first hop identifies the source.
+                    if browser_int(row["chain_index"]) == 0:
+                        origins[chain_id] = str(row["url"]) if chain_id not in origins else ""
         except sqlite3.DatabaseError as exc:
             if errors is None:
                 raise
@@ -262,7 +266,7 @@ def extract_chromium_downloads(
             {
                 "source_table": "downloads",
                 "source_row_id": download_id,
-                "source_url": url_chain[0] if url_chain else row["url"] or "",
+                "source_url": (origins.get(download_id) if download_id is not None else None) or row["url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": numbers["total_bytes"],

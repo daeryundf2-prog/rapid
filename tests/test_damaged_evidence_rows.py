@@ -253,6 +253,26 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
         self.assertIn("downloads_url_chains", error["reason"])
         self.assertEqual(error["reason_code"], "corrupt")
 
+    def test_download_citations_do_not_promote_a_tab_or_a_later_redirect_to_the_source(self) -> None:
+        chrome_history(
+            self.root,
+            "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT, tab_url TEXT)",
+            "INSERT INTO downloads VALUES(4, 'a.zip', 'https://tab.test/'), (5, 'b.zip', 'https://tab.test/')",
+            "CREATE TABLE downloads_url_chains(id INTEGER, chain_index INTEGER, url TEXT)",
+            "INSERT INTO downloads_url_chains VALUES(5, 1, 'https://redirect.test/')",
+        )
+        rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
+        summary, = [r.details for r in rows if r.artifact_type == "browser-history-downloads"]
+        downloads = [r.details for r in rows if r.artifact_type == "browser-download"]
+        self.assertEqual([d["tab_url"] for d in downloads], ["https://tab.test/"] * 2)
+        self.assertEqual({d["source_row_id"]: d["url_chain"] for d in downloads}, {4: [], 5: ["https://redirect.test/"]})
+        citations = summary["browser_history_download_citation_manifest"]["download_citations"]
+        self.assertEqual([r["url"] for r in citations], ["", ""])
+        self.assertEqual([d["source_url"] for d in downloads], ["", ""])
+        self.assertEqual([r["url"] for r in summary["unified_timeline"] if r["timeline_type"] == "download"], ["", ""])
+        gate, = [g for g in summary["core_accuracy_gates"] if g["gap_id"] == "#20"]
+        self.assertNotIn("download target/source URL linkage", gate["satisfied_checks"])
+
     def test_unreadable_downloads_cost_no_visit(self) -> None:
         downloads = "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path, total_bytes, state, start_time, received_bytes)"
         chrome_history(self.root, downloads, "INSERT INTO downloads VALUES(1, 'C:\\a.zip', 5, 1, 13300000000000000, 5)")

@@ -61,7 +61,7 @@ def build_browser_history_download_citation_manifest(
             source_index=index,
             default_source_table=str(row.get("source_table") or "downloads"),
             timestamp=str(row.get("started_at") or ""),
-            url=str(row.get("source_url") or row.get("tab_url") or ""),
+            url=str(row.get("source_url") or ""),
             target_path=str(row.get("target_path") or ""),
         )
         for index, row in enumerate(download_rows[:MAX_BROWSER_TIMELINE_ROWS])
@@ -322,7 +322,7 @@ def build_unified_browser_timeline(
             }
         )
     for index, row in enumerate(download_rows):
-        source_url = str(row.get("source_url") or row.get("tab_url") or "")
+        source_url = str(row.get("source_url") or "")
         numbers, unread = carried_numbers(row, "total_bytes", "state")
         row_source_path = Path(str(row.get("source_path") or source_path))
         row_source_hashes = row.get("source_hashes") if isinstance(row.get("source_hashes"), Mapping) else source_hashes

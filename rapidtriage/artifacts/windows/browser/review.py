@@ -514,7 +514,7 @@ def timeline_accuracy_checks(details: Mapping[str, object], checks: Mapping[str,
         item20.append("timeline integrity profile")
     if any(str(row.get("transition") or "") for row in timeline) or checks.get("visit_transition_metadata_present"):
         item20.append("transition semantics")
-    if any(row.get("target_path") and (row.get("source_url") or row.get("tab_url")) for row in downloads):
+    if any(row.get("target_path") and row.get("source_url") for row in downloads):
         item20.append("download target/source URL linkage")
     if any(row.get("download_evidence") == "macos-quarantine" for row in downloads):
         item20.append("macOS Safari quarantine download correlation")
