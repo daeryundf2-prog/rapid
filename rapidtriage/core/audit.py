@@ -8,12 +8,13 @@ import logging
 import os
 import re
 import shutil
+import stat
 import time
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
 
@@ -299,8 +300,8 @@ _STAGE_LOCK_NAME = ".lock"
 
 
 @contextmanager
-def staged_files(targets: Sequence[Path]) -> Iterator[list[Path]]:
-    """Paths to write the files of one deliverable to; they replace ``targets`` (all in one folder) when the block ends.
+def staged_files(targets: Sequence[Path], *, metadata_from: Mapping[Path, Path] | None = None) -> Iterator[list[Path]]:
+    """Paths to write the files of one deliverable to; they replace ``targets`` (on one volume) when the block ends.
 
     The previous files stay, or are put back, when the block raises or one of them cannot be replaced (Windows
     refuses that while a program holds the file open), so the files always belong together. ``targets`` are replaced
@@ -311,21 +312,31 @@ def staged_files(targets: Sequence[Path]) -> Iterator[list[Path]]:
     folder = parent / f".{uuid.uuid4().hex[:12]}.part"
     folder.mkdir(parents=True)
     lock = _lock_stage(folder)
+    readonly: dict[Path, Path] = {}
     try:
-        staged = [folder / target.name for target in targets]
+        parents = {path.parent: path for path in targets}
+        staged = [folder / (target.name if len(parents) == 1 else f"output-{number}") for number, target in enumerate(targets)]
         yield staged
-        for path in staged:
+        for path, target in zip(staged, targets, strict=True):
             with path.open("rb+") as handle:
                 os.fsync(handle.fileno())
-        _replace_together(staged, targets, folder)
-        _flush_folder_entry(targets[0])
+            if metadata_from and target in metadata_from:
+                shutil.copystat(metadata_from[target], path)
+                if not path.stat().st_mode & stat.S_IWRITE:
+                    readonly[target] = path
+        _replace_together(staged, targets, folder, readonly)
+        for target in parents.values():
+            _flush_folder_entry(target)
     finally:
+        for path in readonly.values():
+            with suppress(OSError):
+                path.chmod(stat.S_IREAD | stat.S_IWRITE)
         if lock is not None:
             os.close(lock)  # WHY: Windows does not delete an open file, and the unfinished evidence report must go.
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def _replace_together(staged: Sequence[Path], targets: Sequence[Path], folder: Path) -> None:
+def _replace_together(staged: Sequence[Path], targets: Sequence[Path], folder: Path, readonly: Mapping[Path, Path]) -> None:
     previous = [_keep_aside(target, folder / f"previous-{number}") for number, target in enumerate(targets)]
     replaced: list[tuple[Path, Path | None]] = []
     try:
@@ -335,6 +346,9 @@ def _replace_together(staged: Sequence[Path], targets: Sequence[Path], folder: P
     except BaseException:
         for target, kept in reversed(replaced):
             try:
+                if target in readonly:
+                    # WHY: Changing permissions on a hard-linked backup also changes the original evidence copy.
+                    target.chmod(stat.S_IREAD | stat.S_IWRITE)
                 if kept is None:
                     target.unlink()
                 else:
@@ -348,6 +362,8 @@ def _keep_aside(path: Path, kept: Path) -> Path | None:
     """``kept`` as a second name of the file at ``path``, a copy where there are no hard links; ``None`` without a file."""
     if not os.path.lexists(path):
         return None
+    if os.name == "nt" and not path.is_symlink() and not path.stat().st_mode & stat.S_IWRITE:
+        raise PermissionError(errno.EACCES, "read-only output", str(path))
     try:
         if path.is_symlink():
             raise OSError(errno.ENOTSUP, "a link is copied as a link")
@@ -385,10 +401,15 @@ def _remove_stale_stages(parent: Path) -> None:
             shutil.rmtree(stage, ignore_errors=True)
 
 
-def try_lock_file(path: Path, *, mode: int = 0o600) -> int | None:
+def lock_unsupported(exc: OSError) -> bool:
+    return exc.errno in {errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP), errno.ENOSYS} or getattr(exc, "winerror", None) == 50
+
+
+def try_lock_file(path: Path, *, mode: int = 0o600, create: bool = True) -> int | None:
     """A descriptor holding the lock on ``path`` until closed (or this process ends); ``None`` when it is held."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, mode)
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | (os.O_CREAT if create else 0), mode)
     try:
         if os.name == "nt":
             import msvcrt

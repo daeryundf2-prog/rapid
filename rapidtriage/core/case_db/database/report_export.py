@@ -59,6 +59,7 @@ from ..reporting import (
 from ..review import (
     review_mark_to_dict,
 )
+from ..review_conflict import ACTIVE_MARK_SQL
 from ..time_analysis import build_clock_skew_analysis, build_timezone_validation
 from ..trusted_diffs import build_forensic_integrity_matrix
 
@@ -82,7 +83,8 @@ def load_report_sources(
     apart = earlier_targets(connection, case_id)
     waiting = {(item.target_type, item.target_id) for item in earlier_decisions(connection, case_id) if not item.notes_only}
     marked = connection.execute(
-        "SELECT id, target_type, target_id FROM review_mark WHERE case_id = ? AND (? OR include_in_report = 1) "
+        f"SELECT id, target_type, target_id FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} "
+        "AND (? OR include_in_report = 1) "
         "ORDER BY include_in_report DESC, updated_at DESC, id DESC",
         (case_id, 1 if include_all else 0),
     ).fetchall()

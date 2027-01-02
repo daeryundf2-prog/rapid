@@ -23,8 +23,10 @@ from rapidtriage.core.case_db.case_memory import (
 )
 from rapidtriage.core.case_db.earlier_decisions import (
     EVIDENCE_CHANGED,
+    METHOD_CHANGED,
     NO_SINGLE_ROW,
     UNFINISHED,
+    why_not_same,
 )
 from rapidtriage.core.evidence_state import (
     NO_STATE,
@@ -62,6 +64,51 @@ class EarlierDecisionTests(ProcessedStickCase):
                 self.assertEqual((marks, submitted), (notes - gone, notes - gone))
                 self.assertEqual({entry["reason"] for entry in listed["entries"]}, {NO_SINGLE_ROW} if gone else set())
                 self.assertEqual(len(listed["entries"]), listed_count, listed["entries"])
+
+    def test_legacy_mac_decisions_and_bookmarks_follow_unchanged_content(self) -> None:
+        self.write()
+        with mock.patch.object(states, "FILES_METHOD", ""), mock.patch.object(states, "_CHANGE_TIME_SYSTEMS", frozenset()):
+            self.process()
+            notes = self.decide()
+        with (
+            mock.patch.object(states, "FILES_METHOD", "darwin-v2"),
+            mock.patch.object(states, "_file_change", return_value=(self.image.stat().st_size, (1, 2))),
+            mock.patch.object(states, "_content", wraps=states._content) as content,
+        ):
+            for options in ({"resume": True}, {"overwrite": True}):
+                content.reset_mock()
+                self.process(**options)
+                self.assertLessEqual(content.call_count, 1)
+                marks, submitted, listed = self.shown()
+                self.assertEqual((marks, submitted, listed["entries"]), (notes, notes, []))
+
+    def test_legacy_mac_decisions_name_changed_evidence_only_when_the_old_comparison_proves_it(self) -> None:
+        for compared, reason in ((True, EVIDENCE_CHANGED), (False, METHOD_CHANGED)):
+            with self.subTest(compared=compared):
+                shutil.rmtree(self.folder, ignore_errors=True)
+                self.legacy_evidence_written_to(compared, reason)
+
+    def legacy_evidence_written_to(self, compared: bool, reason: str) -> None:
+        self.write()
+        with mock.patch.object(states, "FILES_METHOD", ""), mock.patch.object(states, "_CHANGE_TIME_SYSTEMS", frozenset()):
+            self.process()
+            notes = self.decide()
+        self.assertEqual(why_not_same(EvidenceState("same"), EvidenceState("same", files_method="darwin-v2")), "")
+        self.write(LIVE)
+        with (
+            mock.patch.object(states, "FILES_METHOD", "darwin-v2"),
+            mock.patch.object(states, "_file_change", return_value=(self.image.stat().st_size, (1, 2))),
+            mock.patch.object(states, "HASHED_BYTES_MAX", states.HASHED_BYTES_MAX if compared else 1),
+            mock.patch.object(states, "_content", wraps=states._content) as content,
+        ):
+            for options, reads in (({"resume": True}, int(compared)), ({"resume": True}, 0), ({"overwrite": True}, 0)):
+                content.reset_mock()
+                self.process(**options)
+                self.assertEqual(content.call_count, reads)
+                marks, submitted, listed = self.shown()
+                self.assertFalse(marks or submitted)
+                self.assertEqual(len(listed["entries"]), 2 * len(notes))
+                self.assertEqual({entry["reason"] for entry in listed["entries"]}, {reason})
 
     def test_a_resume_reads_an_image_from_the_start_when_only_its_state_changed(self) -> None:
         self.write()
@@ -255,6 +302,20 @@ class EvidenceStateTests(unittest.TestCase):
                 (folder / "x").rename(b)
                 self.assertEqual((a.read_bytes(), a.stat().st_mtime_ns), (b"two", IMAGE_TIME))
                 self.assertEqual(stable_state(before, folder), EvidenceState("", states.CHANGED_DURING_RUN))
+
+    def test_legacy_mac_report_uses_the_recorded_content_digest(self) -> None:
+        image = self.base / "disk.dd"
+        image.write_bytes(b"abc")
+        with mock.patch.object(states, "_CHANGE_TIME_SYSTEMS", frozenset()):
+            recorded = {"files": evidence_state(image).digest}
+        summary = {"source": {"source_path": str(image)}, "evidence_state": recorded}
+        with mock.patch.object(states.sys, "platform", "darwin"), mock.patch.object(states, "_volume_type", return_value="APFS"):
+            self.assertFalse(states.changed_since(summary))
+            image.write_bytes(b"ABC")
+            self.assertTrue(states.changed_since(summary))
+        with mock.patch.object(states, "evidence_state") as read:
+            self.assertFalse(states.changed_since({"evidence_state": recorded}))
+            read.assert_not_called()
 
     def test_a_volume_without_change_times_has_no_state_above_the_limit(self) -> None:
         path = self.base / "disk.dd"

@@ -243,6 +243,44 @@ class OutputDirGuardTests(unittest.TestCase):
 class ControlTimingTests(unittest.TestCase):
     """#3 cancel_all before the watcher, stale plan of a running job; #5 late cancel_all."""
 
+    def test_a_clock_correction_cannot_move_a_web_cancellation_between_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = Path(tmp) / "자료", Path(tmp) / "결과"
+            root.mkdir()
+            (root / "문서.txt").write_text("invoice", encoding="utf-8")
+            store = RunJobStore()
+            request = RunRequest(str(root), "fraud", str(out))
+            for run_id, recorded_at, expected in (
+                ("old", "2099-01-01T01:00:00+09:00", "complete"),
+                ("current", "2000-01-01T01:00:00Z", "cancelled"),
+            ):
+                with self.subTest(run_id):
+                    store._jobs[run_id] = RunJob(run_id, request, status="running")
+                    with mock.patch("rapidtriage.core.run.plan.control_file.utc_now", return_value=recorded_at):
+                        store.cancel(run_id)
+                    result = run_triage_mode(
+                        root, mode="fraud", output_dir=out, run_id="next" if run_id == "old" else "current", actor="web",
+                        control_since="2026-01-01T00:00:00Z", resume=True, case_db=False,
+                    )
+                    self.assertEqual(result["plan"]["outcome"], expected)
+                    self.assertEqual([r["at"] for r in result["plan"]["control"]["requests"]],
+                                     [recorded_at] if run_id == "current" else [])
+
+    def test_a_web_run_uses_its_own_progress_even_when_the_clock_moves(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            store = RunJobStore()
+            request = RunRequest(tmp, "fraud", tmp)
+            store._jobs["old"] = RunJob("old", request, status="running", created_at="2000-01-01T00:00:00Z")
+            store._jobs["new"] = RunJob("new", request, status="running", created_at="2099-01-01T00:00:00Z")
+            progress = RunProgress(out, run_id="new", heartbeat_interval=0)
+            progress.start(stage="files")
+            try:
+                self.assertIsNone(store.progress_view("old"))
+                self.assertEqual(store.progress_view("new")["stage"], "files")
+            finally:
+                progress.finish()
+
     def test_watcher_since_applies_requests_written_after_submission(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)

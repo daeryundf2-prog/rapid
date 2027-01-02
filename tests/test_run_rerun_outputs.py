@@ -37,6 +37,26 @@ class RunRerunOutputTests(unittest.TestCase):
     def run_cli(self, *extra: str) -> int:
         return main(["run", str(self.root), "--mode", "fraud", "--output-dir", str(self.out), *extra])
 
+    def test_a_copy_named_like_the_manifest_survives_extraction_and_resume(self) -> None:
+        for name in (MANIFEST, "copy-1.json"):
+            (self.root / name).write_text(json.dumps({"payment": name}), encoding="utf-8")
+        for options in ((), ("--resume",)):
+            self.assertEqual(self.run_cli("--extract", *options), 0)
+            for stage in ("docs-extract", "files-extract"):
+                manifest = self.out / stage / MANIFEST
+                payload = read_json(manifest)
+                self.assertEqual(len(payload["entries"]), 2)
+                for row in payload["entries"]:
+                    target = manifest.parent / row["relative_path"]
+                    self.assertEqual(target, Path(row["extracted_path"]))
+                    self.assertEqual(target.read_bytes(), Path(row["original_path"]).read_bytes())
+                    self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), row["sha256"])
+                    if not options and Path(row["original_path"]).name == MANIFEST:
+                        target.unlink()
+                        row.update(relative_path=MANIFEST, extracted_path=str(manifest))
+                if not options:
+                    manifest.write_text(json.dumps(payload), encoding="utf-8")
+
     def test_the_results_of_an_earlier_run_are_not_replaced_unasked(self) -> None:
         build_run_fixture(self.root)
         self.assertEqual(self.run_cli(), 0)
@@ -79,6 +99,18 @@ class RunRerunOutputTests(unittest.TestCase):
                 for entry in moved["entries"]:
                     self.assertEqual(Path(entry["extracted_path"]), aside / entry["relative_path"])
                     self.assertEqual(hashlib.sha256(Path(entry["extracted_path"]).read_bytes()).hexdigest(), entry["sha256"])
+
+    def test_moving_copies_preserves_a_file_named_like_the_temporary_manifest(self) -> None:
+        folder = self.out / "docs-extract"
+        folder.mkdir(parents=True)
+        name = f".{MANIFEST}.moved"
+        (folder / name).write_bytes(b"earlier copy")
+        (folder / MANIFEST).write_text(json.dumps({"entries": [{"relative_path": name}]}), encoding="utf-8")
+        run_stages._set_aside_earlier_copies(folder, folder / MANIFEST)
+        aside = self.out / "docs-extract-previous-1"
+        [row] = read_json(aside / MANIFEST)["entries"]
+        self.assertEqual(Path(row["extracted_path"]), aside / name)
+        self.assertEqual((aside / name).read_bytes(), b"earlier copy")
 
     def test_an_extract_folder_that_cannot_be_moved_stops_the_run_with_a_reason(self) -> None:
         folder = self.base / "docs-extract"

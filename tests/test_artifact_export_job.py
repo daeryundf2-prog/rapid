@@ -254,6 +254,27 @@ class ArtifactExportJobTests(unittest.TestCase):
             self.assertEqual(cover["읽지 못한 산출물"], "damaged: 1행까지만 읽음 (JsonStreamError); gone: 파일 없음")
             self.assertEqual(len(result["unread_outputs"]), 2)
 
+    def test_short_inline_outputs_are_named_even_when_no_rows_survive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            outputs = {}
+            for kind, payload in {
+                "partial": {"record_count": 2, "artifacts": [{"path": "남음.txt"}]},
+                "empty": {"summary": {"artifact_count": 3}, "artifacts": []},
+            }.items():
+                path = root / f"{kind}.json"
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                outputs[f"artifacts_{kind}"] = str(path)
+            (root / "rapidtriage-run-summary.json").write_text(json.dumps({"outputs": outputs}), encoding="utf-8")
+            store = RunJobStore()
+            job = store.import_completed_run(root)
+            result = build_run_artifact_export(store, job.run_id, generated_by=None, format_name="csv")
+            self.assertEqual(result["stats"]["total_rows"], 1)
+            self.assertEqual(Path(result["output"]).suffix, ".zip")
+            self.assertCountEqual(result["unread_outputs"], [
+                "partial: 기록된 2행 중 1행만 읽음", "empty: 기록된 3행 중 0행만 읽음",
+            ])
+
     def test_export_manifest_hashes_match_every_listed_file_after_close(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             output, manifest = self._export(Path(tmp_dir))

@@ -10,6 +10,7 @@ from ..e01_native.media import is_ewf_file
 from ..ewf_chunks import acquisition_error_facts
 from ..image_parts import (
     QUICK_LOOK_SECTIONS,
+    ewf_header_number,
     ewf_image_parts,
     ewf_segment_end,
     ewf_segment_number,
@@ -124,6 +125,7 @@ def build_e01_intake_profile(
             }
         )
     )
+    readable = exists and supported_extension and bool(ewf_header_number(resolved, require_section=True))
     source_size = int(stat_payload.get("size_bytes") or integrity.get("size") or 0)
     profile: dict[str, object] = {
         "profile_version": "e01-intake-profile-v1",
@@ -168,14 +170,14 @@ def build_e01_intake_profile(
             "operator_warning": "Do not write outputs next to the original evidence image unless the location is a separate working copy.",
         },
         "processing_decision": {
-            "can_continue_to_dependency_preflight": bool(exists and supported_extension),
+            "can_continue_to_dependency_preflight": readable,
             "blocked_reason": ""
-            if exists and supported_extension
+            if readable
             else "Select a readable .E01/.Ex01 first segment before processing.",
-            "next_stage": "dependency-preflight" if exists and supported_extension else "select-supported-e01",
+            "next_stage": "dependency-preflight" if readable else "select-supported-e01",
         },
         "reportability_decision": {
-            "decision": "intake-ready-for-triage" if exists and supported_extension else "intake-blocked",
+            "decision": "intake-ready-for-triage" if readable else "intake-blocked",
             "allowed_use": "source-selection-and-preflight-context",
             "not_allowed_use": "native-EWF-parser-completeness-claim",
             "required_before_report": [

@@ -40,9 +40,10 @@ from ...core.e01_lazy import on_demand_problem, remember_evidence
 from ...core.e01_native.media import later_part_refusal
 from ...core.evidence import identify_evidence
 from ...core.forensic_accuracy import build_accuracy_gate
-from ...core.image_parts import raw_image_parts
+from ...core.image_parts import EWF_HEADER_PROBLEM, ewf_header_number, raw_image_parts
 from ...core.jobs import (
     UNCONFINED_IMPORT_MESSAGE,
+    RunControlConflict,
     RunJob,
     RunJobStore,
     confined_run_output_dir,
@@ -157,7 +158,9 @@ def resolve_request_reviewer(explicit: str | None) -> str | None:
     return None
 
 
-def get_job(store: RunJobStore, run_id: str, *, allow_unconfined_import: bool = False) -> RunJob:
+def get_job(
+    store: RunJobStore, run_id: str, *, allow_unconfined_import: bool = False, allow_superseded: bool = False
+) -> RunJob:
     """The registered run (404 when unknown).
 
     An imported run whose summary file was never recorded is refused here (403, the
@@ -165,9 +168,11 @@ def get_job(store: RunJobStore, run_id: str, *, allow_unconfined_import: bool = 
     only the run's own record (``allow_unconfined_import``: detail payload) is answered.
     """
     try:
-        job = store.get(run_id)
+        job = store.get(run_id) if allow_unconfined_import or allow_superseded else store.get_for_outputs(run_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
+    except RunControlConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not allow_unconfined_import and is_unconfined_import(job):
         raise HTTPException(status_code=403, detail=UNCONFINED_IMPORT_MESSAGE)
     return job
@@ -278,15 +283,18 @@ def direct_read_stats_payload(job: RunJob) -> dict[str, int] | None:
     return totals if parsed_any else None
 
 
-def run_progress_payload(job: RunJob) -> dict[str, object] | None:
+def run_progress_payload(job: RunJob, store: RunJobStore | None = None) -> dict[str, object] | None:
     """``rapidtriage-run-progress.json`` of ``job`` as served (or ``None``).
 
     ``load_run_progress_view``: ``live``/``stale`` flags, ``_owner`` dropped,
     and a run whose process died is shown ``interrupted`` (file unchanged).
-    A run whose folder a resumed retry took over gets a ``superseded_by`` stub; an
+    A run whose folder a resumed retry took over gets a ``superseded_by`` stub, whose
+    message needs ``store`` to know whether that retry is still in the list; an
     imported run whose summary file was never recorded has none (its folder is unproven).
     """
-    return None if is_unconfined_import(job) else job_progress_view(job)
+    if is_unconfined_import(job):
+        return None
+    return store.progress_view(job.run_id) if store is not None else job_progress_view(job)
 
 
 def run_not_finished_message(job: RunJob) -> str:
@@ -302,17 +310,16 @@ def run_not_finished_message(job: RunJob) -> str:
 
 def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) -> str:
     # The full evidence identification report hashes and inventories the path.
-    # Submission needs only adapter/tool readiness. The one byte-dependent
-    # capability probe (direct EWF support) reads the approved segments in place,
-    # checked against their approved identities before and after.
     if is_e01_path(path):
         from ...core.e01_native import native_e01_available
 
         missing = missing_e01_tools()
-        if not missing or native_e01_available():
-            return ""
-        if missing == ["ewfmount"]:
-            with approved_image(path, identities) as image_path:
+        with approved_image(path, identities) as image_path:
+            if not ewf_header_number(image_path, require_section=True):
+                return EWF_HEADER_PROBLEM
+            if not missing or native_e01_available():
+                return ""
+            if missing == ["ewfmount"]:
                 if sleuthkit_direct_e01_probe(image_path) is not None or sleuthkit_direct_fs_probe(image_path) is not None:
                     return ""
     elif is_raw_image_path(path):

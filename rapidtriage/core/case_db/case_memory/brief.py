@@ -8,18 +8,23 @@ import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 
-from ..review_conflict import HISTORY_VERSION_SQL
 from ..review_verdict import verdict_select_sql
 from .drafts import (
     CLAIM_LABELS,
     KIND_LABELS,
     MEMORY_KINDS,
     MEMORY_STATES,
-    UNRESOLVED_TARGET,
     CaseMemoryError,
     _json,
 )
-from .reads import _entries, _Verdicts, _with_row_factory, stale_sources
+from .reads import (
+    _cited_rows_sql,
+    _cited_verdicts,
+    _entries,
+    _Verdicts,
+    _with_row_factory,
+    stale_sources,
+)
 from .schema import memory_tables_present
 
 # WHY: brief size (rapid-case-memory-study §3.3, §5.5): default 2,000 tokens, at most 4,000 (below the
@@ -33,28 +38,6 @@ ONE_LINE_CHARS = 60
 BRIEF_STALE_LINES = 5
 BRIEF_SOURCE_LINES = 3
 BRIEF_ORDER = ("open_item", "decision", "fact", "hypothesis")
-
-
-def _brief_verdicts(connection: sqlite3.Connection, case_id: str) -> _Verdicts:
-    """Read the current verdict of each distinct active citation once for the whole snapshot."""
-    rows = connection.execute(
-        "SELECT cited.target_type, cited.target_id, review_mark.status, "
-        f"{verdict_select_sql(connection)}, {HISTORY_VERSION_SQL} AS version "
-        "FROM (SELECT DISTINCT s.target_type, s.target_id FROM case_memory_source s "
-        "JOIN case_memory_entry e ON e.id = s.entry_id WHERE e.case_id = ? AND e.state = 'active') cited "
-        "LEFT JOIN review_mark ON review_mark.case_id = ? AND review_mark.target_type = cited.target_type "
-        "AND review_mark.target_id = cited.target_id",
-        (case_id, case_id),
-    )
-    return {
-        (row["target_type"], row["target_id"]): {
-            "status": str(row["status"] or "unreviewed"), "version": int(row["version"] or 0),
-            "by": str(row["status_by"] or ""), "at": str(row["status_at"] or ""),
-        } if row["target_type"] != UNRESOLVED_TARGET and row["target_id"] else {
-            "status": "", "version": 0, "by": "", "at": "",
-        }
-        for row in rows
-    }
 
 
 def estimate_tokens(text: str) -> int:
@@ -111,9 +94,8 @@ def _brief_digest(
     event_mark = connection.execute("SELECT COALESCE(MAX(id), 0) FROM case_memory_event WHERE case_id = ?", (case_id,)).fetchone()[0]
     # WHY: only re-marks of cited rows move the id: a verdict elsewhere in the case leaves the brief as it is.
     history_mark = connection.execute(
-        "SELECT COALESCE(MAX(h.id), 0) FROM review_mark_history h WHERE h.case_id = ? AND EXISTS ("
-        "SELECT 1 FROM case_memory_source s JOIN case_memory_entry e ON e.id = s.entry_id "
-        "WHERE e.case_id = h.case_id AND s.target_type = h.target_type AND s.target_id = h.target_id)",
+        f"SELECT COALESCE(MAX(h.id), 0) FROM ({_cited_rows_sql(connection)}) s JOIN review_mark_history h "
+        "ON h.case_id = s.case_id AND h.target_type = s.target_type AND h.target_id = s.current_id",
         (case_id,),
     ).fetchone()[0]
     return digest.hexdigest(), int(event_mark or 0), int(history_mark or 0)
@@ -160,29 +142,33 @@ def _changes_since(
     # records the verdict at that boundary. Later writes may edit just a tag or note.
     for row in connection.execute(
         f"""
-        WITH first_edit AS (
-            SELECT e.id AS entry_id, s.ordinal, MIN(h.id) AS history_id
-            FROM review_mark_history h
-            JOIN case_memory_source s ON s.target_type = h.target_type AND s.target_id = h.target_id
-            JOIN case_memory_entry e ON e.id = s.entry_id AND e.case_id = h.case_id
-            JOIN case_memory_event ev ON ev.entry_id = e.id AND ev.action = 'created'
-            WHERE h.case_id = ? AND h.id > ? AND e.state = 'active'
-              AND h.version > COALESCE(
+        WITH cited AS ({_cited_rows_sql(connection)}), first_edit AS (
+            SELECT s.entry_id, s.ordinal, MIN(h.id) AS history_id
+            FROM cited s JOIN review_mark_history h
+              ON h.case_id = s.case_id AND h.target_type = s.target_type AND h.target_id = s.current_id
+            JOIN case_memory_event ev ON ev.entry_id = s.entry_id AND ev.action = 'created'
+            WHERE h.id > ? AND s.state = 'active'
+              AND (s.current_id <> s.target_id OR h.version > COALESCE(
                   json_extract(ev.payload_json, '$.carried_from.replay_verdict_versions[' || s.ordinal || ']'),
-                  s.verdict_version)
-            GROUP BY e.id, s.ordinal
+                  s.verdict_version))
+            GROUP BY s.entry_id, s.ordinal
         )
         SELECT e.citation_id, s.collection, s.kind, s.locator,
-               COALESCE(json_extract(h.previous_json, '$.status'), 'unreviewed') AS was,
+               CASE WHEN h.changed_at <= s.confirmed_at THEN COALESCE((
+                        SELECT json_extract(old.current_json, '$.status') FROM review_mark_history old
+                        WHERE old.case_id = s.case_id AND old.target_type = s.target_type
+                          AND old.target_id = s.target_id AND old.id <= ?
+                        ORDER BY old.id DESC LIMIT 1), s.verdict_status)
+                    ELSE COALESCE(json_extract(h.previous_json, '$.status'), 'unreviewed') END AS was,
                COALESCE(m.status, 'unreviewed') AS now, {verdict_select_sql(connection, "m")}
         FROM first_edit f
         JOIN review_mark_history h ON h.id = f.history_id
         JOIN case_memory_entry e ON e.id = f.entry_id
-        JOIN case_memory_source s ON s.entry_id = f.entry_id AND s.ordinal = f.ordinal
-        LEFT JOIN review_mark m ON m.case_id = e.case_id AND m.target_type = s.target_type AND m.target_id = s.target_id
+        JOIN cited s ON s.entry_id = f.entry_id AND s.ordinal = f.ordinal
+        LEFT JOIN review_mark m ON m.case_id = e.case_id AND m.target_type = s.target_type AND m.target_id = s.current_id
         ORDER BY e.id, s.ordinal
         """,
-        (case_id, history_mark),
+        (case_id, history_mark, history_mark),
     ):
         if row["was"] == row["now"]:
             continue
@@ -337,7 +323,7 @@ def _build_brief_snapshot(
     active = [entry for entry in entries if entry["state"] == "active"]
     counts = {state: sum(1 for entry in entries if entry["state"] == state) for state in MEMORY_STATES}
     by_kind = {kind: sum(1 for entry in active if entry["kind"] == kind) for kind in MEMORY_KINDS}
-    verdicts = _brief_verdicts(connection, case_id) if any(entry["sources"] for entry in active) else {}
+    verdicts = _cited_verdicts(connection, case_id) if any(entry["sources"] for entry in active) else {}
     if present:
         digest, event_mark, history_mark = _brief_digest(connection, case_id, entries, budget, verdicts)
     else:
@@ -358,7 +344,7 @@ def _build_brief_snapshot(
         text, omitted = _change_text(changes, budget)
         return {**base, "since": since.strip(), "unchanged": unchanged, "changes_since": changes, "text": text,
                 "estimated_tokens": estimate_tokens(text), "omitted_count": omitted}
-    stale = stale_sources(connection, case_id, active, verdicts=verdicts) if present else []
+    stale = stale_sources(active, verdicts)
     reserve = estimate_tokens(f"\n생략 {len(active)}건: memory-search(q·kind)로 찾는다.") if active else 0
     lines = _brief_header(case_id, counts, by_kind, stale, budget=budget, reserve=reserve)
     included, one_line, omitted = _add_brief_entries(lines, active, budget=budget, reserve=reserve)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import os
+import stat
 import zipfile
 from collections.abc import Mapping, Sequence
 from functools import partial
@@ -19,8 +21,9 @@ from ..case_report import (
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS
 from ..hash_cache import compute_hashes_fresh
+from ..local_paths import path_within
 from ..moved_run import evidence_locator
-from ..report_run_record import mapping
+from ..report_run_record import mapping, rows
 from ..reported_files import FileLookup, files_beside, list_bytes, reported_files
 from ..review_submission import split_earlier
 from ..run_summary_file import RECEIVED_KEY
@@ -114,6 +117,45 @@ def recorded_archive_sha256(archive: Path) -> str | None:
     return digest if len(digest) == 64 else None
 
 
+def _check_bundle_paths(
+    manifest: Mapping[str, object], case_json: Path, output_dir: Path, zip_path: Path, sidecar_path: Path, history_dir: Path | None
+) -> None:
+    if output_dir.exists() and not output_dir.is_dir():
+        raise BundleError("번들 폴더 자리에 파일이 있습니다. 다른 출력 폴더를 지정하세요.")
+    if zip_path.is_dir() or sidecar_path.is_dir():
+        raise BundleError("번들 파일 자리에 폴더가 있습니다. 다른 출력 폴더를 지정하세요.")
+    targets = {zip_path, sidecar_path, *(output_dir / name for name, _ in BUNDLE_MEMBERS)}
+    # WHY: A link in the existing bundle can point back into the evidence tree.
+    existing = []
+    for target in targets:
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            continue
+        if history_dir is None and (stat.S_ISLNK(info.st_mode) or info.st_nlink > 1):
+            raise BundleError("번들 파일이 다른 파일과 연결되어 있습니다. 다른 출력 폴더를 지정하세요.")
+        existing.append(target.stat() if stat.S_ISLNK(info.st_mode) and target.exists() else info)
+    sources = {case_json}
+    for item in rows(manifest.get("items")):
+        evidence = mapping(item.get("evidence"))
+        source = Path(str(evidence["path"]))
+        sources.add(source)
+        if evidence.get("entry_type") == "folder" and any(
+            path_within(str(folder), str(source)) for folder in (output_dir, history_dir) if folder
+        ):
+            raise BundleError("증거 폴더 안에 번들을 저장할 수 없습니다. 다른 출력 폴더를 지정하세요.")
+    if history_dir is not None and output_dir.exists():
+        if any(path_within(str(parent), str(output_dir)) for parent in {source.parent for source in sources}):
+            raise BundleError("이전 번들을 옮기면 사건 기록이나 증거도 이동합니다. 다른 출력 폴더를 지정하세요.")
+    for source in sources:
+        if source in targets:
+            raise BundleError("번들 저장 위치가 사건 기록이나 증거와 겹칩니다. 다른 출력 폴더를 지정하세요.")
+        if existing and source.exists():
+            info = source.stat()
+            if any(os.path.samestat(info, target) for target in existing):
+                raise BundleError("번들 파일과 사건 기록 또는 증거가 같은 파일입니다. 다른 출력 폴더를 지정하세요.")
+
+
 def build_submission_bundle(
     *,
     case_json: Path,
@@ -165,6 +207,7 @@ def build_submission_bundle(
         raise BundleError(missing)
     zip_path = output_dir.with_name(f"{output_dir.name}.zip")
     sidecar_path = archive_sha256_path(zip_path)
+    _check_bundle_paths(manifest, case_json, output_dir, zip_path, sidecar_path, history_dir)
     previous_version = (
         keep_previous_version([output_dir, zip_path, sidecar_path], history_dir, move=True) if history_dir else None
     )

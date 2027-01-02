@@ -163,6 +163,8 @@ def handle_run_attach_validation_diff(args: argparse.Namespace, parser: argparse
                 parser=parser,
             ).items()
         }
+        if len(diff_outputs) != len(args.diff_output or []):
+            parser.error("--diff-output names must be unique")
         try:
             payload = attach_validation_diff_outputs(
                 resolved_path(args.run_output),

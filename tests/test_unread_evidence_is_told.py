@@ -268,7 +268,12 @@ class UnreadImageTests(unittest.TestCase):
 
     def test_the_run_is_partial_and_says_what_is_missing(self) -> None:
         at = self.fat_image() + 6000
-        with patch.object(RawMediaHandle, "_open", lambda _self, part, buffering=-1: _Failing(part, range(at, at + 100), buffering)), patch.object(segments, "compute_sha256", side_effect=OSError(5, "cannot be read")):
+        # WHY: An external tsk_recover process would read the intact evidence without the simulated failure.
+        with (
+            patch("rapidtriage.core.disk_image.extraction.missing_raw_image_tools", return_value=["mmls", "tsk_recover"]),
+            patch.object(RawMediaHandle, "_open", lambda _self, part, buffering=-1: _Failing(part, range(at, at + 100), buffering)),
+            patch.object(segments, "compute_sha256", side_effect=OSError(5, "cannot be read")),
+        ):
             summary = run_triage_mode(self.image, mode="seizure", output_dir=self.base / "out", memory_residue=False)
         self.assertEqual(summary["plan"]["outcome"], "partial")
         self.assertIn("파일 1개는 결과에 없거나", json.dumps(summary["disclosures"], ensure_ascii=False))

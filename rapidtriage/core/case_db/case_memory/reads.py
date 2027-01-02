@@ -7,8 +7,10 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
-from ..review_conflict import mark_version
+from ..earlier_decisions import ANSWER_TABLE, CONFIRMED
+from ..review_conflict import HISTORY_VERSION_SQL, mark_version
 from ..review_verdict import verdict_select_sql
+from ..schema import has_table
 from .drafts import (
     KIND_LABELS,
     TEXT_MAX,
@@ -149,9 +151,11 @@ def get_entry(connection: sqlite3.Connection, case_id: str, citation_id: str) ->
     if not memory_tables_present(connection):
         raise CaseMemoryError(f"메모 항목을 찾을 수 없습니다: {citation_id}", status=404)
     row = _entry_row(connection, case_id, citation_id)
-    sources = _sources_by_entry(connection, [int(row["id"])])[int(row["id"])]
+    entry_id = int(row["id"])
+    sources = _sources_by_entry(connection, [entry_id])[entry_id]
+    verdicts = _cited_verdicts(connection, case_id, entry_id=entry_id) if sources else {}
     for source in sources:
-        verdict = current_verdict(connection, case_id, str(source["target_type"]), str(source["target_id"]))
+        verdict = verdicts[str(source["target_type"]), str(source["target_id"])]
         source["verdict_now"] = verdict
         source["verdict_changed"] = _verdict_changed(source, verdict)
     payload = _entry_payload(row, sources)
@@ -318,15 +322,52 @@ def memory_refs_for_target(connection: sqlite3.Connection, case_id: str, target_
 _Verdicts = Mapping[tuple[str, str], Mapping[str, object]]
 
 
-def stale_sources(
-    connection: sqlite3.Connection, case_id: str, entries: Sequence[Mapping[str, object]], *, verdicts: _Verdicts | None = None,
-) -> list[dict[str, object]]:
+def _cited_rows_sql(connection: sqlite3.Connection) -> str:
+    """The immutable citation and the row whose verdict the examiner confirmed it for."""
+    columns, join = "s.target_id AS current_id, '' AS confirmed_at", ""
+    if has_table(connection, ANSWER_TABLE):
+        columns = "COALESCE(a.row_id, s.target_id) AS current_id, a.answered_at AS confirmed_at"
+        join = (
+            f" LEFT JOIN {ANSWER_TABLE} a ON a.case_id = e.case_id AND a.answer = '{CONFIRMED}' "
+            "AND a.target_type = s.target_type AND a.target_id = s.target_id"
+        )
+    return (
+        "SELECT s.entry_id, s.ordinal, s.target_type, s.target_id, s.verdict_status, s.verdict_version, "
+        f"s.collection, s.kind, s.locator, e.case_id, e.state, {columns} FROM case_memory_source s "
+        f"JOIN case_memory_entry e ON e.id = s.entry_id{join} WHERE e.case_id = ?"
+    )
+
+
+def _cited_verdicts(connection: sqlite3.Connection, case_id: str, *, entry_id: int | None = None) -> _Verdicts:
+    """Current verdicts for one note, or for all active notes in a brief."""
+    scope = "state = 'active'" if entry_id is None else "entry_id = ?"
+    rows = connection.execute(
+        "SELECT cited.target_type, cited.target_id, review_mark.status, "
+        f"{verdict_select_sql(connection)}, {HISTORY_VERSION_SQL} AS version "
+        "FROM (SELECT DISTINCT target_type, target_id, current_id "
+        f"FROM ({_cited_rows_sql(connection)}) WHERE {scope}) cited "
+        "LEFT JOIN review_mark ON review_mark.case_id = ? AND review_mark.target_type = cited.target_type "
+        "AND review_mark.target_id = cited.current_id",
+        (case_id, case_id) if entry_id is None else (case_id, entry_id, case_id),
+    )
+    return {
+        (row["target_type"], row["target_id"]): {
+            "status": str(row["status"] or "unreviewed"), "version": int(row["version"] or 0),
+            "by": str(row["status_by"] or ""), "at": str(row["status_at"] or ""),
+        } if row["target_type"] != UNRESOLVED_TARGET and row["target_id"] else {
+            "status": "", "version": 0, "by": "", "at": "",
+        }
+        for row in rows
+    }
+
+
+def stale_sources(entries: Sequence[Mapping[str, object]], verdicts: _Verdicts) -> list[dict[str, object]]:
     """Cited rows of ``entries`` whose verdict changed since the note: ``{citation_id, locator, was, now, by, at}``."""
     stale: list[dict[str, object]] = []
     for entry in entries:
         for source in entry.get("sources") or []:  # type: ignore[union-attr]
             target = str(source["target_type"]), str(source["target_id"])
-            verdict = verdicts[target] if verdicts is not None else current_verdict(connection, case_id, *target)
+            verdict = verdicts[target]
             if _verdict_changed(source, verdict):
                 stale.append(
                     {

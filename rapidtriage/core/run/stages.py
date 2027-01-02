@@ -7,6 +7,7 @@ import errno
 import itertools
 import json
 import os
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -24,7 +25,7 @@ from ..docs import (
     write_result,
 )
 from ..e01_lazy import forget_unread_files
-from ..evidence_state import EvidenceState, stable_state
+from ..evidence_state import EvidenceState, evidence_state, stable_state
 from ..extract import build_disabled_extract_payload, run_extract
 from ..files import release_evidence_listings, run_files_scan
 from ..indicators import build_indicator_summary
@@ -608,6 +609,7 @@ def _run_extract_stage(
                 max_file_count=options.max_file_count,
                 overwrite=options.overwrite,
                 payload=payload,
+                manifest_name=manifest.name,
                 **selection,
             )
 
@@ -658,19 +660,22 @@ def _set_aside_earlier_copies(directory: Path, manifest: Path) -> None:
         if not (path := directory.with_name(f"{directory.name}-previous-{number}")).exists()
     )
     # WHY: written before the folder moves, so that a full disk leaves the evidence copies and their manifest together.
-    rewritten = directory / f".{manifest.name}.moved"
+    rewritten = None
     try:
         payload = _moved_manifest(directory, manifest, aside)
         if payload is not None:
+            with tempfile.NamedTemporaryFile(dir=directory, prefix=".", suffix=".moved", delete=False) as temporary:
+                rewritten = Path(temporary.name)
             write_result(payload, rewritten)
         directory.rename(aside)
     except OSError as exc:
-        rewritten.unlink(missing_ok=True)
+        if rewritten is not None:
+            rewritten.unlink(missing_ok=True)
         raise RunModeError(
             f"이전 실행이 추출한 사본 폴더를 옮기지 못해 추출하지 않았습니다({exc}). "
             f"폴더를 사용 중인 프로그램을 닫거나 다른 출력 폴더를 지정하세요: {directory}"
         ) from exc
-    if payload is not None:
+    if rewritten is not None:
         (aside / rewritten.name).replace(aside / manifest.name)
 
 
@@ -829,6 +834,13 @@ def _run_persist_stage(
         record["plan_status"] = planned[0]
         record["plan_reason"] = planned[1]
     elif options.case_db:
+        def legacy_digest() -> str:
+            source = Path(input_root.source_path)
+            old = evidence_state(source, content_only=True)
+            if not old.digest or not stable_state(options.evidence_state, source).digest:
+                return ""
+            return old.of_part(input_root.kind, input_root.source_path, options.image_partition).digest
+
         record = build_run_case_db(
             paths.output_dir,
             {**stage_outputs, "indicators": paths.indicators},
@@ -836,6 +848,7 @@ def _run_persist_stage(
             run_id=progress.run_id,
             input_fingerprint=str(proof.fingerprint["fingerprint"]),
             evidence=evidence,
+            legacy_digest=legacy_digest if evidence.files_method == "darwin-v2" else None,
             docs_reused="docs" in state.reused_outputs,
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
             docs_text_spool=paths.docs_text_spool,

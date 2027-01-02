@@ -193,9 +193,6 @@ class RunJob:
     transition_log: list[dict[str, object]] = field(default_factory=list)
     retry_of_run_id: str | None = None
     retry_attempt: int = 0
-    # Run id of the retry submitted from this run; ``superseded_by`` = that
-    # retry resumed into this run's output directory (its live progress there
-    # is not this run's).
     retried_by: str | None = None
     superseded_by: str | None = None
     # Who created the run, as the server names them (per-user token or RAPIDTRIAGE_REVIEWER);
@@ -203,6 +200,8 @@ class RunJob:
     owner: str | None = None
     # WHY: evidence: the SHA-256 of the case file that a run came in from another PC with; such a run reads only its own folder.
     received_sha256: str | None = None
+    resume_pending: bool = False
+    preparation_pending: bool = False
 
     def __post_init__(self) -> None:
         if not self.steps:
@@ -289,7 +288,13 @@ class RunJob:
 
     def to_record(self) -> dict[str, object]:
         # WHY: the saved record schema holds only a recorded failure; one derived from the status follows the run's later states.
-        return {**self.to_dict(include_summary=True), "failure": self.failure}
+        record = self.to_dict(include_summary=True)
+        record["failure"] = self.failure
+        if self.resume_pending:
+            record["resume_pending"] = True
+        if self.preparation_pending:
+            record["preparation_pending"] = True
+        return record
 
     def output_dir(self) -> Path | None:
         """Output directory the job writes to, also while it is still running."""
@@ -349,6 +354,8 @@ class RunJob:
             retry_attempt=int(payload.get("retry_attempt") or 0),
             retried_by=str(payload["retried_by"]) if payload.get("retried_by") else None,
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
+            resume_pending=payload.get("resume_pending") is True,
+            preparation_pending=payload.get("preparation_pending") is True,
             owner=str(payload["owner"]) if payload.get("owner") else None,
             received_sha256=str(payload["received_sha256"]) if payload.get("received_sha256") else None,
         )

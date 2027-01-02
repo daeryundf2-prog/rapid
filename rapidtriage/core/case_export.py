@@ -16,6 +16,7 @@ from pathlib import Path
 from .. import __version__
 from .audit import compute_sha256
 from .case_db.base import CaseDatabaseError, normalize_identifier
+from .case_db.given_case_id import lookup_case_id
 from .case_db.helpers import count_rows, parse_json_object
 from .case_db.schema import artifact_row_data_json, get_schema_version
 from .docs import write_result
@@ -487,7 +488,7 @@ def build_case_uco_document(
     max_rows: int = CASE_UCO_DEFAULT_MAX_ROWS,
 ) -> dict[str, object]:
     """Build a CASE/UCO-shaped JSON-LD document for one case."""
-    normalized_case_id = normalize_identifier(case_id, fallback="case")
+    normalized_case_id = lookup_case_id(connection, case_id)
     limit = max(1, int(max_rows))
     case_row = connection.execute(
         "SELECT * FROM case_record WHERE case_id = ?",
@@ -612,8 +613,7 @@ def export_case_uco_jsonld(
     max_rows: int = CASE_UCO_DEFAULT_MAX_ROWS,
 ) -> dict[str, object]:
     """Export one case to CASE/UCO-shaped JSON-LD under the case directory."""
-    normalized_case_id = normalize_identifier(case_id, fallback="case")
-    output_path = resolve_case_uco_output(database.path, normalized_case_id, output)
+    output_path = resolve_case_uco_output(database.path, case_id, output)
     try:
         with database.connect() as connection:
             # WHY: one read transaction, so the exported evidence rows and their counts are of one moment while another process writes.
@@ -621,7 +621,7 @@ def export_case_uco_jsonld(
             schema_version = get_schema_version(connection)
             document = build_case_uco_document(
                 connection,
-                normalized_case_id,
+                case_id,
                 max_rows=max_rows,
             )
     except sqlite3.DatabaseError as exc:
@@ -629,6 +629,7 @@ def export_case_uco_jsonld(
     write_result(document, output_path)
     summary = document.get("rapidtriage:exportSummary")
     summary = summary if isinstance(summary, dict) else {}
+    normalized_case_id = str(summary["case_id"])
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
     receipt = build_case_uco_export_receipt(
         output_path,

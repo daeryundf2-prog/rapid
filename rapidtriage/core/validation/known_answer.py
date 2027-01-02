@@ -50,11 +50,13 @@ def build_known_answer_validation(
             raw_datasets = loaded
         else:
             manifest_error = "manifest must contain a datasets list"
-    datasets = [
-        known_answer_dataset_row(item, index, base_dir=resolved.parent)
-        for index, item in enumerate(raw_datasets)
-        if isinstance(item, Mapping)
-    ]
+    datasets = []
+    for index, item in enumerate(raw_datasets):
+        if not isinstance(item, Mapping):
+            manifest_error = f"datasets[{index}] must be an object"
+            continue
+        datasets.append(known_answer_dataset_row(item, index, base_dir=resolved.parent))
+    manifest_error = manifest_error or _dataset_error(datasets)
     status_counts: dict[str, int] = {}
     for item in datasets:
         status_counts[str(item["status"])] = status_counts.get(str(item["status"]), 0) + 1
@@ -145,14 +147,31 @@ def known_answer_evidence_files(paths: Sequence[str]) -> list[dict[str, object]]
     return rows
 
 
+def _dataset_error(datasets: Sequence[Mapping[str, object]]) -> str:
+    seen: set[str] = set()
+    for row in datasets:
+        key = str(row["id"])
+        if key in seen:
+            return f"duplicate dataset id: {key}"
+        seen.add(key)
+    return ""
+
+
 def build_known_answer_trusted_diff(
     rapid_validation: Mapping[str, object],
     trusted_validation: Mapping[str, object],
 ) -> dict[str, object]:
     """Compare the datasets of two validations by id, both ways."""
+    mismatches: list[dict[str, object]] = []
+    for side, validation in (("rapid", rapid_validation), ("trusted", trusted_validation)):
+        error = validation.get("manifest_error") or _dataset_error(validation["datasets"])
+        if error or not validation["datasets"]:
+            mismatches.append({"field": "datasets", "rapid": None, "trusted": None, side: error or "no datasets"})
+    if mismatches:
+        return {"status": "fail", "compared_fields": [], "compared_dataset_count": 0, "mismatches": mismatches}
+
     rapid_index = {str(row["id"]): row for row in rapid_validation["datasets"]}
     trusted_index = {str(row["id"]): row for row in trusted_validation["datasets"]}
-    mismatches: list[dict[str, object]] = []
     for key, trusted_row in sorted(trusted_index.items()):
         rapid_row = rapid_index.get(key)
         if rapid_row is None:
@@ -170,7 +189,7 @@ def build_known_answer_trusted_diff(
     return {
         "status": "fail" if mismatches else "pass",
         "compared_fields": ["id", *COMPARED_FIELDS],
-        "compared_dataset_count": len(trusted_index),
+        "compared_dataset_count": len(rapid_index.keys() & trusted_index.keys()),
         "mismatches": mismatches,
     }
 

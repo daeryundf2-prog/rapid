@@ -17,6 +17,7 @@ import tempfile
 import threading
 import unittest
 import zlib
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -69,6 +70,42 @@ def _row(path: str, content: bytes, **fields: object) -> CatalogRow:
 
 
 class PlanEntryTests(unittest.TestCase):
+    def test_an_older_plan_remains_readable_but_unreported_omissions_block_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(e01_lazy, "_cannot_serve", return_value=""):
+            tree = Path(tmp) / "fs"
+            plan = e01_lazy.plan_path_for(tree)
+            meta = {"version": "e01-lazy-tree-v4", "extract_dir": str(tree)}
+            write_plan(plan, plan_entries([], [_row("ok.txt", b"data")]), meta)
+            catalog = tree.parent / e01_lazy.E01_CATALOG_FILE_NAME
+            catalog.write_text('{"path":"ok.txt"}\n{"path":"bad.txt","error":"failed"}\n', encoding="utf-8")
+            with mock.patch.object(e01_lazy, "missing_segment", return_value="image.E01"):
+                self.assertIn("image.E01", e01_lazy.tree_resume_problem(tree, 1))
+            with catalog.open("a", encoding="utf-8") as stream:
+                stream.write('{"path":"long.txt"}\n')
+            self.assertIn("다시 처리", e01_lazy.tree_resume_problem(tree, 1))
+            self.assertEqual(e01_lazy.read_plan_meta(plan), meta)
+
+    def test_a_skipped_parent_does_not_hide_an_absent_file_in_a_shorter_folder(self) -> None:
+        from rapidtriage.artifacts.windows.evidence_presence import EvidenceTree
+        from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "fs"
+            tree.mkdir()
+            prefix = e01_lazy.windows_path_length(str(tree)) + 1
+            parent = "docs/" + "a" * (248 - prefix - len("docs/"))
+            skipped = parent + "/x"
+            absent = "docs/" + "a" * (240 - prefix - len("docs/")) + "/missing.txt"
+            stats = Counter()
+            with mock.patch.object(e01_lazy, "_long_paths_blocked", return_value=True):
+                catalog = [_row(skipped, b"data")]
+                self.assertEqual(list(plan_entries([], catalog, extract_dir=tree, counts=stats)), [])
+            manifest = {"native_extraction_stats": stats}
+            (tree.parent / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps({"recovered_root_manifest": manifest}), encoding="utf-8")
+            volume = EvidenceTree(tree, system_volume=False)
+            self.assertIsNone(volume.recorded_path("C:\\" + skipped.replace("/", "\\")).state)
+            self.assertIs(volume.presence("C:\\" + absent.replace("/", "\\"), folder=False).state, False)
+
     def test_folders_come_before_their_files_and_unreadable_files_are_left_out(self) -> None:
         catalog = [
             _row("Windows/System32/config/SYSTEM", bytes(64), modified_ticks=_TICKS_2020, accessed_ticks=_TICKS_2020),
@@ -97,6 +134,33 @@ class PlanEntryTests(unittest.TestCase):
         with mock.patch.object(e01_lazy, "_long_paths_blocked", return_value=True):
             files = [entry.relpath for entry in plan_entries([], catalog, extract_dir=Path(root)) if not entry.is_dir]
         self.assertEqual(files, [f"{folder}/{folder}/ok.txt"])
+
+    def test_long_paths_are_reported_as_missing_from_the_copy_only(self) -> None:
+        from rapidtriage.artifacts.windows.evidence_presence import EvidenceTree
+        from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
+        from rapidtriage.core.e01.native_extraction import native_coverage_notes
+        from rapidtriage.core.run.source import extraction_left_out, files_left_out
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "fs"
+            (tree / "자료/하위/기록").mkdir(parents=True)
+            path = "자료/하위/기록/" + "긴경로/" * 62 + "계약서.hwp"
+            names = ["ok.txt", path, "_deleted_mft/42-" + "📁" * 120 + ".log"]
+            catalog = tree.parent / "catalog.jsonl"
+            catalog.write_text("".join(json.dumps(_row(name, b"x").fields) + "\n" for name in names), encoding="utf-8")
+            report = {"stats": {"errors": 0, "deleted_read_errors": 0, "short_files": 0}}
+            with mock.patch.object(e01_lazy, "_long_paths_blocked", return_value=True), mock.patch.object(e01_lazy, "create_placeholders"):
+                placed = e01_lazy._lay_out(tree, {}, catalog, {"folders": [], "report": report, "mft_bytes": None})
+            stats = placed["report"]["stats"]
+            self.assertEqual((stats["files"], stats["errors"], stats["deleted_read_errors"]), (1, 2, 1))
+            self.assertIn("파일 2개", native_coverage_notes(stats)[0][0])
+            result = SimpleNamespace(recovered_root_manifest={"native_extraction_stats": stats})
+            self.assertEqual(files_left_out(result), 2)
+            self.assertIn("경로", extraction_left_out(result))
+            (tree.parent / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps(vars(result)), encoding="utf-8")
+            evidence = EvidenceTree(tree, system_volume=False)
+            self.assertIsNone(evidence.recorded_path("C:\\" + path.replace("/", "\\")).state)
+            self.assertIs(evidence.recorded_path(r"C:\자료\하위\기록\없음.txt").state, False)
 
 
 class SameNameTests(unittest.TestCase):

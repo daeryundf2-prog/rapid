@@ -166,7 +166,7 @@ def build_unanalyzed_summary(
                 "reason_id": "image-not-copied",
                 "label_ko": "증거 이미지에서 꺼내지 못한 파일",
                 "count": left_out,
-                "missing_ko": "출력 드라이브의 공간 확보나 파일 수 상한 조정 뒤 다시 처리",
+                "missing_ko": "출력 경로 길이, 드라이브 여유 공간, 파일 수 상한을 확인한 뒤 다시 처리",
             }
         )
     partitions = recorded_unread_partitions(run_summary or {})

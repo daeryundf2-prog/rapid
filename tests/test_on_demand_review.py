@@ -103,6 +103,27 @@ class CutOffTreeTests(unittest.TestCase):
         self.file.read_bytes()
         self.assertEqual(self.done, ["opened"])
 
+    def test_a_locked_sqlite_companion_releases_the_database_and_wal(self) -> None:
+        on_demand_open.attach(self.tree, "pipe", "00")
+        database, wal = (mock.Mock(is_placeholder=lambda: False) for _ in range(2))
+        with mock.patch.object(on_demand_open, "open_shared", side_effect=[database, wal, OSError("locked")]):
+            with self.assertRaisesRegex(OSError, "locked"):
+                sqlite3.connect(self.tree / "History")
+        database.close.assert_called_once()
+        wal.close.assert_called_once()
+
+    def test_a_reader_that_loses_the_server_releases_the_filled_file(self) -> None:
+        on_demand_open.attach(self.tree, "pipe", "00")
+        placeholder = mock.Mock(is_placeholder=lambda: True)
+        filled, server = mock.Mock(), mock.Mock()
+        server.send.side_effect = BrokenPipeError
+        with mock.patch.object(on_demand_open, "open_shared", side_effect=[placeholder, filled]), mock.patch.object(
+            on_demand_open, "_asked", return_value=(server, "")
+        ), self.assertRaises(OSError):
+            self.file.read_bytes()
+        placeholder.close.assert_called_once()
+        filled.close.assert_called_once()
+
 
 class UnreadableFileTests(unittest.TestCase):
     def test_an_extraction_goes_on_past_a_file_that_does_not_open(self) -> None:
@@ -132,7 +153,7 @@ class PackedFilesTests(unittest.TestCase):
             for number in range(6):
                 path = Path(tmp) / str(number)
                 path.write_bytes(bytes([number]) * 100)
-                members.append(send.Member(str(number), path, 100, 0))
+                members.append(send.Member(str(number), path, 100, path.stat().st_mtime_ns))
             opened: list[str] = []
             real = send._open
             with mock.patch.object(send, "_BYTES_AHEAD", 250), mock.patch.object(send, "_open", lambda path: opened.append(path.name) or real(path)):
@@ -411,6 +432,20 @@ class EmptiedFilesTests(_CutOffRun):
     def test_zeros_go_and_whole_files_stay(self) -> None:
         self.file.write_bytes(bytes(len(self.contents["docs/0.txt"])))
         self.assertEqual(self._empty(self.contents), (["0.txt"], ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]))
+
+    def test_an_unlisted_folder_keeps_the_tree_closed_until_it_can_be_checked(self) -> None:
+        self.file.write_bytes(bytes(len(self.contents["docs/0.txt"])))
+        scan = os.scandir
+
+        def locked(path):
+            if Path(path) == self.file.parent:
+                raise PermissionError(errno.EACCES, "folder in use")
+            return scan(path)
+
+        with mock.patch.object(os, "scandir", locked), self.assertRaises(PermissionError):
+            self._empty(self.contents)
+        self.assertTrue((self.tree.parent / e01_lazy.FILLED_FILE_NAME).exists())
+        self.assertEqual(self._empty(self.contents)[0], ["0.txt"])
 
     def test_content_that_the_image_lacks_is_never_emptied(self) -> None:
         for content in (b"x" * len(self.contents["docs/3.txt"]), self.contents["docs/3.txt"] + b"more"):

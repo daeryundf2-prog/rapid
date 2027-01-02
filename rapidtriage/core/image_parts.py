@@ -36,8 +36,10 @@ _CUT_COULD_BE = f"모든 조각을 이어 읽었습니다. 잘린 조각이 있�
 _UNPROVEN = f"이미지 조각의 크기만으로는 잘린 조각이 있는지 확정할 수 없어 {_CUT_COULD_BE}"
 _OTHER_IMAGE = f"모든 조각을 이어 읽었습니다. 다른 이미지의 조각이 섞였다면 내용이 틀릴 수 있습니다. {_COMPARE}"
 _UNCHECKED = f"이미지 조각이 온전한지 확인하지 못했습니다. {_CUT_COULD_BE}"
+EWF_HEADER_PROBLEM = "E01/Ex01 이미지 조각의 헤더를 읽을 수 없습니다. 첫 조각과 파일 손상 여부를 확인하세요."
 _EWF1_SIGNATURE, _EWF2_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00", b"EVF2\r\n\x81\x00"
-_EWF1_FILE_HEADER, _EWF1_DESCRIPTOR, _EWF2_DESCRIPTOR = 13, 76, 64
+_EWF1_FILE_HEADER, _EWF1_DESCRIPTOR = 13, 76
+_EWF2_FILE_HEADER, _EWF2_DESCRIPTOR = 32, 64
 _EWF1_TABLE_HEADER = 24
 _EWF2_KINDS = {0x0D: "next", 0x0F: "done"}
 # WHY: evidence of about 1 TB has this many sections in one segment file; a first look does not read more of them.
@@ -270,11 +272,15 @@ def _ewf_segment(path: Path, max_sections: int | None) -> _Segment:
     raise AssertionError("unreachable")
 
 
-def _ewf_header_number(path: Path) -> int:
-    """The segment number that an EWF file states itself; 0 for a file that is not EWF or cannot be read."""
+def ewf_header_number(path: Path, *, require_section: bool = False) -> int:
+    """The stated segment number, or 0 when unreadable. Intake also needs room for a section descriptor."""
     try:
         with path.open("rb") as handle:
             header = handle.read(16)
+            if require_section:
+                minimum = _EWF1_FILE_HEADER + _EWF1_DESCRIPTOR if header[:8] == _EWF1_SIGNATURE else _EWF2_FILE_HEADER + _EWF2_DESCRIPTOR
+                if handle.seek(0, 2) < minimum:
+                    return 0
     except OSError:
         return 0
     if len(header) < 16 or header[:8] not in (_EWF1_SIGNATURE, _EWF2_SIGNATURE):
@@ -296,7 +302,7 @@ def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -
     if not found or len(numbers) != len(found) or numbers[0] > 99:
         return ImageParts(found, found)
     reasons, warnings, notes = [], [], []
-    stated = [_ewf_header_number(path) for path in found]
+    stated = [ewf_header_number(path) for path in found]
     times = Counter(stated)
     if twice := [path.name for path, number in zip(found, stated, strict=True) if number and times[number] > 1]:
         # WHY: File format: libewf goes by the number in the header, so of two files with one number it reads only one.

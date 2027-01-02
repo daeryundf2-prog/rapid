@@ -14,16 +14,23 @@ from unittest import mock
 
 from rapidtriage.core import e01_native
 from rapidtriage.core.disk_image import (
+    DiskImageExtractionError,
     build_raw_split_report_grade_validation_plan,
     extract_raw_image_to_directory,
 )
 from rapidtriage.core.e01 import extract_e01_to_directory
+from rapidtriage.core.failures import (
+    ENCRYPTED_VOLUME,
+    INCOMPLETE_IMAGE,
+    explain_failure,
+)
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata
 from rapidtriage.core.ntfs_unalloc import open_unallocated_image
 from rapidtriage.core.virtual_disk import (
     build_virtual_disk_report_grade_validation_plan,
 )
 from tests.ewf_writer import ewf_segments
+from tests.fat_volume_gen import FatBuilder
 from tests.ntfs_volume_gen import VolumeBuilder
 
 MMLS = """GUID Partition Table (EFI)
@@ -95,6 +102,40 @@ class SectorSizeTests(unittest.TestCase):
                     tool_resolver=lambda name: name,
                 )
                 self.assertEqual(self.offsets(), {("fls", *arguments), ("icat", *arguments)})
+
+    def test_a_failed_recovery_checks_the_volume_at_the_offset_mmls_reported(self) -> None:
+        self.size = 4096
+        source = self.root / "disk.dd"
+        source.write_bytes(bytes(256 * self.size + 3) + b"-FVE-FS-" + bytes(501))
+
+        def fail(command):
+            if command[0] == "tsk_recover":
+                return subprocess.CompletedProcess(command, 1, "", "failed")
+            return self.run_tool(command)
+
+        with self.assertRaises(DiskImageExtractionError) as failure:
+            extract_raw_image_to_directory(source, self.root / "out", runner=fail, tool_resolver=lambda name: name)
+        self.assertEqual(explain_failure(failure.exception)["code"], ENCRYPTED_VOLUME)
+        self.assertIn("BitLocker", str(failure.exception))
+
+    def test_a_short_volume_without_a_numbering_gap_still_names_the_cut(self) -> None:
+        source = self.root / "disk.dd"
+        source.write_bytes(FatBuilder(16, 5000).image()[:-1024])
+        with self.assertRaises(DiskImageExtractionError) as failure:
+            extract_raw_image_to_directory(
+                source, self.root / "out", runner=lambda cmd: subprocess.CompletedProcess(cmd, 1, "", "failed"),
+                tool_resolver=lambda name: name,
+            )
+        self.assertEqual(explain_failure(failure.exception)["code"], INCOMPLETE_IMAGE)
+
+    def test_an_optional_second_look_cannot_discard_a_successful_recovery(self) -> None:
+        self.size = 512
+        source = self.root / "disk.dd"
+        source.write_bytes(bytes(512))
+        with mock.patch("rapidtriage.core.disk_image.extraction.RawMediaHandle", side_effect=OSError("busy")):
+            result = extract_raw_image_to_directory(source, self.root / "out", runner=self.run_tool, tool_resolver=lambda name: name)
+        self.assertEqual((result.extract_dir / "a.txt").read_bytes(), b"x")
+        self.assertIn("busy", " ".join(result.warnings))
 
     def test_printed_commands_carry_the_sector_size(self) -> None:
         source = self.root / "disk.dd"

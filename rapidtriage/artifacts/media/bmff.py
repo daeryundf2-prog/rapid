@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import mmap
-import os
 import struct
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
+from .._shared import source_view
 from .constants import (
     AVIF_BRANDS,
     HEIC_BRANDS,
@@ -77,22 +76,14 @@ def heif_brand_format(ftyp: Mapping[str, object] | None) -> str:
 
 @contextlib.contextmanager
 def mapped_file(path: Path) -> Iterator[bytes]:
-    """Read-only memory map of ``path`` (``b""`` for empty/unreadable files)."""
-    handle = None
-    mapped = None
-    try:
+    """Read-only view of ``path`` (``b""`` for empty/unreadable files)."""
+    with contextlib.ExitStack() as stack:
         try:
-            handle = path.open("rb")
-            if os.fstat(handle.fileno()).st_size > 0:
-                mapped = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+            handle = stack.enter_context(path.open("rb"))
+            data = stack.enter_context(source_view(path, handle))
         except (OSError, ValueError):
-            mapped = None
-        yield mapped if mapped is not None else b""  # type: ignore[misc]
-    finally:
-        if mapped is not None:
-            mapped.close()
-        if handle is not None:
-            handle.close()
+            data = b""
+        yield data  # type: ignore[misc]
 
 
 def iter_bmff_boxes(buf: bytes, start: int, end: int, *, limit: int) -> list[dict[str, object]]:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..compare import stable_payload_sha256
 from ..forensic_accuracy import build_accuracy_gate
-from ..submission import compute_hashes
+from ..report_run_record import mapping
 from ..validation_state import move_unrecorded_slots
 from .constants import (
     COURT_EXHIBIT_EXPORT_GAP_ID,
@@ -19,6 +19,7 @@ from .constants import (
     COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
     COURT_EXHIBIT_TRUSTED_TOOLS,
 )
+from .output import output_record
 
 
 def build_court_exhibit_index(
@@ -49,18 +50,7 @@ def build_court_exhibit_index(
             json.dumps(exhibit_row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
         ).hexdigest()
         exhibit_items.append(exhibit_row)
-    output_hashes = []
-    for label, path in output_paths:
-        if not path.exists() or not path.is_file():
-            continue
-        output_hashes.append(
-            {
-                "label": label,
-                "path": str(path),
-                "hashes": compute_hashes(path),
-                "size_bytes": path.stat().st_size,
-            }
-        )
+    output_hashes = [output_record(label, path) for label, path in output_paths]
     blockers = []
     if not trusted_diff or trusted_diff.get("status") != "pass":
         blockers.append(COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94)
@@ -393,13 +383,14 @@ def court_exhibit_core_accuracy_gates(
     satisfied = ["verification steps emitted"]
     if exhibits and all(item.get("exhibit_id") for item in exhibits):
         satisfied.append("exhibit IDs assigned")
-    if any(item.get("sha256") for item in exhibits):
+    if exhibits and all(item.get("sha256") for item in exhibits):
         satisfied.append("selected evidence hashes preserved")
     if exhibits and all(item.get("exhibit_row_hash") for item in exhibits):
         satisfied.append("exhibit row hashes emitted")
     if output_hashes:
         satisfied.append("generated output hashes captured")
-    if any(item.get("source_reference") for item in exhibits):
+    references = (mapping(item.get("source_reference")) for item in exhibits)
+    if exhibits and all(ref.get("file") or ref.get("case_db") or ref.get("recorded_path") for ref in references):
         satisfied.append("source references preserved")
     if exhibit_manifest and exhibit_manifest.get("selected_evidence_manifest_hash"):
         satisfied.append("selected evidence manifest hash emitted")
