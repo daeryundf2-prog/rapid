@@ -89,6 +89,12 @@ class TextTests(_Folder):
         slides = office(self.root / "a.pptx", {"ppt/slides/slide1.xml": note.replace("노트", "본문"), "ppt/notesSlides/notesSlide1.xml": note})
         self.assertIn("노트낱말", extract_document_text(slides, "pptx").text)
 
+    def test_a_revision_in_the_header_cannot_add_a_digit_to_the_amount(self) -> None:
+        line = "<w:p><w:r><w:t>금액 </w:t></w:r><w:del><w:r><w:delText>9</w:delText></w:r></w:del><w:r><w:t>1000</w:t></w:r></w:p>"
+        path = docx(self.root / "금액.docx", "정산", header1=line)
+        self.assertEqual(extract_document_text(path, "docx").text, "정산\n\n금액 1000\n\n9")
+        self.assertIn("금액 [추적 삭제: 9]1000", str(build_source_preview("r", path)["text"]))
+
     def test_a_damaged_side_part_costs_only_itself(self) -> None:
         path = docx(self.root / "a.docx", "본문낱말", header1="</broken>", footnotes=paragraph("각주낱말"))
         text = extract_document_text(path, "docx").text

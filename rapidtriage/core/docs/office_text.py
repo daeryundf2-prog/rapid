@@ -103,9 +103,9 @@ def _extract_office_open_xml_text(
                 raise next(iter(unreadable.values()))
             if warnings is not None:
                 warnings.append(f"읽지 못한 문서 부분 {len(unreadable)}개")
-        side, side_words = _side_text(archive, kind, **limits)
+        side, side_words, side_flat = _side_text(archive, kind, **limits)
     if side:
-        flat = f"{flat} {side_words}".strip()
+        flat = f"{flat} {side_flat}".strip()
         office = _OfficeText(f"{office.preview}\n\n{side}".strip(), f"{office.search}\n\n{side_words}".strip(), [*office.readings, side_words])
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
@@ -135,18 +135,21 @@ _SIDE_TEXT_CHARS = 2_000_000
 _SIDE_CUT_NOTE = "머리글, 각주, 메모가 아주 많아 앞부분만 읽었습니다."
 
 
-def _side_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> tuple[str, str]:
+def _side_text(
+    archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int,
+) -> tuple[str, str, str]:
     """What stands beside the body, as it is shown under Korean names and as it is searched: headers, notes and comments.
 
     WHY: evidence: such a part that cannot be read costs only itself; the body has been read by then. All of them share one
     limit, because a small file can hold parts that unpack to gigabytes."""
     shown: list[str] = []
     searched: list[str] = []
+    flat: list[str] = []
     left, room = min(_SIDE_PART_BYTES, max_total_bytes or _SIDE_PART_BYTES), _SIDE_TEXT_CHARS
     cut = False
     members = sorted(set(archive.namelist()), key=_part_order)
     for pattern, label in _SIDE_PARTS[kind]:
-        found: dict[str, None] = {}
+        found: dict[str, tuple[str, str]] = {}
         for name in members:
             if not re.fullmatch(pattern, name):
                 continue
@@ -157,21 +160,34 @@ def _side_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, ma
             left -= size
             try:
                 _check_zip_member_limits(archive, [name], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count)
-                lines = _part_lines(safe_xml_fromstring(archive.read(name)))
+                root = safe_xml_fromstring(archive.read(name))
             except collection_index.ChangedDuringCollectionError:
                 raise
             except Exception:
                 continue
-            for line in lines:
-                if line not in found and room > 0:
-                    found[line[:room]] = None
-                    room -= len(line)
+            for preview, words, original in _side_lines(root, kind):
+                if preview not in found and room > 0:
+                    found[preview[:room]] = words[:room], original[:room]
+                    room -= max(len(preview), len(words), len(original))
         if found:
             shown.append("\n".join((f"[{label}]", *found)))
-            searched.append("\n".join(found))
+            searched.append("\n".join(words for words, _ in found.values()))
+            flat.append("\n".join(original for _, original in found.values()))
     if cut or room <= 0:
         shown.append(_SIDE_CUT_NOTE)
-    return "\n\n".join(shown), "\n\n".join(searched)
+    return "\n\n".join(shown), "\n\n".join(searched), "\n\n".join(flat)
+
+
+def _side_lines(root: ET.Element, kind: str) -> Iterator[tuple[str, str, str]]:
+    """Preview, indexed text and original reading for redaction."""
+    lines = _part_lines(root)
+    if kind == "docx" and any(node.tag.rpartition("}")[2] in {"del", "delText", "moveFrom"} for node in root.iter()):
+        revised = _docx_text(root)
+        if revised.preview:
+            yield revised.preview, revised.search, "\n".join(lines)
+            return
+    for line in lines:
+        yield line, line, line
 
 
 def _part_lines(root: ET.Element) -> list[str]:
