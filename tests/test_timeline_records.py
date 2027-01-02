@@ -53,3 +53,22 @@ def test_timeline_refuses_incomplete_record_stream(tmp_path: Path, prefix: str) 
     payload = {"kind": "windows-filesystem", "record_count": 2, "records_file": records.name}
     with pytest.raises(TimelineError, match="1 of 2"):
         extract_artifact_events(payload, tmp_path / "artifacts.json")
+
+
+@pytest.mark.parametrize("order", ["EAB", "AEB", "ABE"])
+def test_all_detections_follow_their_event_in_any_input_order(order: str) -> None:
+    stats = TimelineStats()
+    builder = TimelineBuilder(stats)
+    for label in order:
+        details = {"timestamp": STAMP, "record_id": 17}
+        if label != "E":
+            details["rule"] = {"id": label}
+        row = {"artifact_type": "eventlog-event" if label == "E" else "eventlog-detection", "path": "System.evtx", "details": details}
+        builder.extend(extract_artifact_events({"artifacts": [row]}, Path(f"{label}.json")))
+    event, = builder.events()
+    assert event["details"]["source_record"]["input_file"] == "E.json"
+    assert event["details"]["has_detection"]
+    assert [(d["rule_id"], d["source_record"]["input_file"]) for d in event["details"]["detections"]] == [
+        ("A", "A.json"), ("B", "B.json")
+    ]
+    assert stats.merged_detections == 2
