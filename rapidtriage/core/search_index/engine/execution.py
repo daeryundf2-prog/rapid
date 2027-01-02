@@ -112,7 +112,7 @@ def _partial_text(index: SearchIndex, prepared: Prepared) -> bool:
             if row is None:
                 return False
     detail = ", ".join(f"{DOMAIN_LABELS.get(name, name)} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
-    ctx.warn(f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다(색인 전체 기준 {detail})")
+    ctx.warn(f"본문이 잘린 행이나 읽지 못한 본문이 있어 일부 내용은 검색되지 않습니다(색인 전체 기준 {detail})")
     return True
 
 

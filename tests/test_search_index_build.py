@@ -463,6 +463,20 @@ class SearchIndexMutationTests(unittest.TestCase):
         changed = {**self.summary, "outputs": {**self.summary["outputs"], "extra": "x"}}
         self.assertIn("처리 작업 출력 목록이 바뀌었습니다", stale_reasons(meta, changed, self.run_dir))
 
+    def test_missing_body_cannot_prove_a_negative_text_match(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        docs = json.loads(output.read_text(encoding="utf-8"))
+        docs["candidates"].append(dict(path="missing.txt", kind="txt", text_status="ok"))
+        output.write_text(json.dumps(docs), encoding="utf-8")
+        build_search_index(self.run_dir, self.summary)
+        meta = index_meta(self.index)
+        terms = ["in:docs 미확인", "in:docs NOT 미확인", "in:docs", "in:files 미확인"]
+        counts = run_count(self.index, meta, [{"q": q} for q in terms], SearchOptions(), offset=0, budget=Budget(15))
+        for item, expected in zip(counts["items"], [(0, False), (1, False), (2, True), (0, True)], strict=True):
+            page = run_query(self.index, meta, QueryRequest(item["q"]), budget=Budget(15))["page"]
+            self.assertEqual((page["total"], page["total_exact"]), expected)
+            self.assertEqual((item["count"], item["count_exact"]), expected)
+
     def test_stored_document_text_survives_leading_and_embedded_nuls(self) -> None:
         output = Path(self.summary["outputs"]["docs"])
         rows = [dict(path=f"note{i}.txt", kind="txt", text_status="ok") for i in range(2)]

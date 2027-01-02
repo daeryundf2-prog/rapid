@@ -170,19 +170,22 @@ def _index_documents(
             loaded = stored[:2] if stored is not None and not stored[2] else None
             kind = str(row.get("kind") or "")
             status = row.get("text_status")
+            incomplete = ""
             if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
                 admitted = source_allowed is None or source_allowed(path)
-                if not admitted:
-                    ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1
                 loaded = extract_document_body(locate(path), kind) if admitted else None
                 if loaded is None and stored is not None:
-                    # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
                     loaded = stored[:2]
-                    ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP] += 1
-                elif loaded is None and admitted:
-                    ctx.skipped[DOC_BODY_UNAVAILABLE_SKIP] += 1
+                    if not admitted:
+                        ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1
+                    incomplete = LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP
+                elif loaded is None:
+                    incomplete = DOC_BODY_UNAVAILABLE_SKIP if admitted else OUTSIDE_ROOTS_DOC_SKIP
             body, body_cut = loaded if loaded is not None else (None, False)
-            writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+            doc = flatten_doc(ctx, index, row, body, body_cut=body_cut)
+            if incomplete:
+                doc.cuts[f"{incomplete}:body"] += 1
+            writer.add(doc)
 
 
 def _index_files(
