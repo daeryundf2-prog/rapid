@@ -94,6 +94,7 @@ NOTATIONS: dict[str, tuple[str, str]] = {
     "0": ("", "zero-is-unset"),
     "1/15/2024 22:30:00 PM": ("", "unparsed"),
     "2024-01-15 25:00:00": ("", "unparsed"),
+    "2024-01-15T10:30:00+09:60": ("", "unparsed"),
     "2024-02-30 10:30:00": ("", "unparsed"),
     "1/15/2024 10:30(UTC+25)": ("", "unparsed"),
     "10:30:00": ("", "unparsed"),

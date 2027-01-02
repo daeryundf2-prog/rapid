@@ -282,11 +282,17 @@ def parse_mail_date(value: str) -> dt.datetime | None:
     clock = _MERIDIEM_CLOCK.sub(_day_clock, value, count=1).strip()
     if invalid_time_offset(clock):
         return None
-    clock = re.sub(r"([+-]\d{2}):(\d{2})(?=\s|\(|$)", r"\1\2", clock, count=1)
     clock = re.sub(r"([\sT]\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1)
     try:
         if re.match(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:", clock):
+            # Python 3.10 requires an attached ±HH:MM offset. A mail export can separate it with spaces.
+            if clock.endswith("Z"):
+                clock = clock[:-1].rstrip() + "+00:00"
+            elif zone := re.search(r"([+-]\d{2}):?(\d{2})$", clock):
+                clock = clock[:zone.start()].rstrip() + f"{zone[1]}:{zone[2]}"
             return dt.datetime.fromisoformat(clock)
+        clock = re.sub(r"([+-]\d{2}):?(\d{2})(?=\(|\s|$)", r"\1\2", clock, count=1)
+        clock = re.sub(r"([+-]\d{4})(?=\()", r"\1 ", clock, count=1)
         moment = parsedate_to_datetime(clock)
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
