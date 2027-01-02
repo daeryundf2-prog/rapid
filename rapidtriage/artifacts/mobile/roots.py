@@ -38,11 +38,11 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from ...core.doc_text import decode_text_bytes
+from ...core.doc_text import detect_and_decode_text
 from ...core.evidence_json import evidence_json
 from ...core.unread_evidence import note_unknown_start
 from .._shared import JSON_READ_ERRORS
-from .columns import phone_table
+from .columns import phone_table, standalone_phone_name
 
 NO_MOBILE_ACQUISITION_NOTICE = "모바일 추출물 없음"
 PHONE_TABLE_KIND = "phone-table"
@@ -227,13 +227,23 @@ def phone_table_roots(walk_root: Path, files: Iterable[Path], roots: Sequence[Mo
 
 
 def _table_kind(path: Path) -> str:
-    if not (head := _read_head(path)):
+    if not standalone_phone_name(path.stem):
         return ""
-    whole = head[: head.rfind(b"\n")] if len(head) == _HEAD_BYTES and b"\n" in head else head
+    rows = []
     try:
-        rows = list(csv.DictReader(io.StringIO(decode_text_bytes(whole), newline="")))
-    except csv.Error:
+        with path.open("rb") as stream:
+            _, encoding = detect_and_decode_text(stream.read(_HEAD_BYTES), final=False)
+            stream.seek(0)
+            with io.TextIOWrapper(stream, encoding=encoding, errors="replace", newline="") as text:
+                # Finish a logical record even when it spans the sample boundary.
+                for row in csv.DictReader(iter(text.readline, ""), strict=True):
+                    rows.append(row)
+                    if len(rows) >= 200 or text.tell() >= _HEAD_BYTES:
+                        break
+    except OSError:
         return ""
+    except csv.Error:
+        pass
     table = phone_table(path.name, rows, alone=True)
     return table.kind if table else ""
 

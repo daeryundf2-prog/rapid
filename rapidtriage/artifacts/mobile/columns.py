@@ -241,6 +241,10 @@ _WHOLE_NAMES = frozenset({
 })  # fmt: skip
 
 
+def standalone_phone_name(stem: str) -> bool:
+    return re.sub(r"[^a-z가-힣]", "", stem.lower()) in _WHOLE_NAMES
+
+
 def _kind_by_name(stem: str) -> str:
     words = re.findall(r"[a-z]+", stem.lower())
     kinds = {
@@ -276,7 +280,7 @@ def phone_table(name: str, rows: Sequence[Mapping[str, object]], *, alone: bool 
         return None
     stem = Path(name).stem
     kind = _kind_by_name(stem)
-    if alone and re.sub(r"[^a-z가-힣]", "", stem.lower()) not in _WHOLE_NAMES:
+    if alone and not standalone_phone_name(stem):
         return None
     if not kind:
         if any(word in stem.lower() for word in _FILE_NAMES[""]):
