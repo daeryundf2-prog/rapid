@@ -46,11 +46,13 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             else output.with_name(f"{output.stem}-report.md")
         )
         audit_output = audit_path_for(output)
+        record_inputs: list[Path] = []
         try:
             with scratch_outside(root or Path.cwd(), output.parent):
                 payload = run_timeline(
                     root=root,
                     output_paths=(output, report_output, audit_output),
+                    record_inputs=record_inputs,
                     input_kind=args.input_kind,
                     files_inputs=[Path(value) for value in (args.files or [])],
                     docs_inputs=[Path(value) for value in (args.docs or [])],
@@ -79,6 +81,7 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                 *[(f"files:{index}", Path(path)) for index, path in enumerate(args.files or [], start=1)],
                 *[(f"docs:{index}", Path(path)) for index, path in enumerate(args.docs or [], start=1)],
                 *[(f"artifacts:{index}", Path(path)) for index, path in enumerate(args.artifacts or [], start=1)],
+                *[(f"records:{index}", path) for index, path in enumerate(record_inputs, start=1)],
             ],
             output_files=[("timeline-json", output), ("timeline-report", report_output)],
         )

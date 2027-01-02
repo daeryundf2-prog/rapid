@@ -44,6 +44,7 @@ def run_timeline(
     reference_time: dt.datetime | None = None,
     spool: EventSpool | None = None,
     output_paths: Sequence[Path] = (),
+    record_inputs: list[Path] | None = None,
 ) -> dict[str, object]:
     """Build the timeline payload.
 
@@ -110,9 +111,11 @@ def run_timeline(
                 unread_inputs += 1
                 continue
             payload = load_input_payload(input_path, expected_command="artifacts", input_payloads=input_payloads)
-            if output_paths and (records := resolve_records_path(payload, input_path)) is not None:
+            if (output_paths or record_inputs is not None) and (records := resolve_records_path(payload, input_path)) is not None:
                 if any(output_conflicts(target, [records]) for target in output_paths):
                     raise TimelineError(f"timeline output overlaps artifact records: {records}")
+                if record_inputs is not None:
+                    record_inputs.append(records)
             builder.extend(iter_artifact_events(payload, input_path, stats=stats, mft_records=mft_records))
     else:
         for kind in SUPPORTED_ARTIFACT_KINDS:

@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -95,3 +96,20 @@ def test_report_path_cannot_be_the_directory_of_the_timeline(tmp_path: Path) -> 
         main(["timeline", str(root), "--output", str(report / "out.json"), "--report", str(report)])
     assert error.value.code == 2
     assert not report.exists()
+
+
+def test_json_only_audit_hashes_the_stream_used_to_build_the_timeline(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("files.json").write_bytes(b'{"command":"files"}')
+    Path("docs.json").write_bytes(b'{"command":"docs"}')
+    Path("artifacts.json").write_bytes(b'{"command":"artifacts","records_file":"rows.jsonl"}')
+    records = Path("rows.jsonl")
+    for number in (1, 2):
+        row = {"artifact_type": "usn-record", "details": {"timestamp": "2024-05-01T10:00:00Z", "record_id": number}}
+        records.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        assert main(["timeline", "--files", "files.json", "--docs", "docs.json", "--artifacts", "artifacts.json"]) == 0
+        audit = json.loads(audit_path_for(Path("rapidtriage-timeline.json")).read_text(encoding="utf-8"))
+        inputs = audit["provenance"]["input_files"]
+        assert len(inputs) == 4
+        assert inputs[-1]["path"] == str(records.resolve())
+        assert inputs[-1]["sha256"] == hashlib.sha256(records.read_bytes()).hexdigest()
