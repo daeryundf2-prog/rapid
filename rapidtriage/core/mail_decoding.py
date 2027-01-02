@@ -279,13 +279,17 @@ def parse_mail_date(value: str) -> dt.datetime | None:
     A leap second (``10:00:60``) reads as second 59, as in a calendar file.
     """
     # WHY: format: exports and some mailers write ``1:30:00 PM +0900``; the parser takes PM for an unknown zone and stops there.
-    clock = _MERIDIEM_CLOCK.sub(_day_clock, value, count=1)
+    clock = _MERIDIEM_CLOCK.sub(_day_clock, value, count=1).strip()
     if invalid_time_offset(clock):
         return None
+    clock = re.sub(r"([+-]\d{2}):(\d{2})(?=\s|\(|$)", r"\1\2", clock, count=1)
+    clock = re.sub(r"([\sT]\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1)
     try:
-        moment = parsedate_to_datetime(re.sub(r"(\s\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1))
+        if re.match(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:", clock):
+            return dt.datetime.fromisoformat(clock)
+        moment = parsedate_to_datetime(clock)
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
-    if moment.tzinfo is None and re.search(r"\s-0000\s*(?:\(|$)", value):
+    if moment.tzinfo is None and re.search(r"\s-0000\s*(?:\(|$)", clock):
         return moment.replace(tzinfo=dt.timezone.utc)
     return moment
