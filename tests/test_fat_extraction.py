@@ -404,6 +404,19 @@ class ExfatTests(ExtractionCase):
         self.assertEqual(row["modified"], "2024-05-01T12:34:56.500000+09:00")
         self.assertEqual((result["volume_name"], result["stats"]["errors"]), ("Authorized USB", 0))
 
+    def test_a_deleted_folders_second_cluster_is_not_an_orphan(self) -> None:
+        volume = ExfatBuilder(128, per_cluster_shift=0)
+        folder = volume.mkdir(volume.root, "삭제", deleted=True)
+        for number in range(4):
+            volume.add(folder, f"{number}월 업무보고서 최종 파일.txt", b"report", deleted=True)
+        self.assertEqual(len(folder.entries), volume.cluster_size)
+        volume.add(folder, "증거.txt", b"body", deleted=True)
+        result = self.extract(volume.image())
+        rows = result["fat_extraction"]["deleted_recovery"]["files"]
+        self.assertEqual((result["stats"]["deleted_files"], result["stats"]["fat_orphan_folders"]), (5, 0))
+        self.assertEqual(len({row["directory_entry_offset"] for row in rows}), 5)
+        self.assertEqual(self.files()[self.log()["삭제/증거.txt"]["output_path"]], b"body")
+
     def test_a_folder_no_entry_leads_to_is_found_by_its_checksums(self) -> None:
         volume = ExfatBuilder(600)
         folder = volume.mkdir(volume.root, "사진", deleted=True)
