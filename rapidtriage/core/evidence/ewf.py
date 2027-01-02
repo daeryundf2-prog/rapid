@@ -40,12 +40,7 @@ class EwfAdapter:
 
         missing = missing_e01_tools()
         supported = source.suffix.lower() in self.supported_suffixes
-        direct_ewf_read = supported and source.is_file() and missing == ["ewfmount"] and _sleuthkit_reads_ewf(source)
-        native_decode = supported and source.is_file() and not direct_ewf_read and bool(missing) and native_e01_available()
         segment_set_profile = build_e01_segment_set_profile(source) if source.is_file() and supported else None
-        whole = segment_set_profile is None or bool(segment_set_profile["contiguous"])
-        # WHY: only the built-in reader is used for an incomplete set; the external tools say nothing about its missing evidence.
-        ready = supported and ((not missing or direct_ewf_read or native_decode) if whole else native_e01_available())
         report_grade = image_report_grade_assessment("#22", E01_REPORT_GRADE_BLOCKERS)
         source_integrity = describe_source_integrity(source) if source.is_file() else None
         e01_intake_profile = build_e01_intake_profile(
@@ -53,20 +48,25 @@ class EwfAdapter:
             source_integrity=source_integrity,
             segment_set_profile=segment_set_profile,
         )
+        readable = e01_intake_profile["processing_decision"]["can_continue_to_dependency_preflight"]
+        whole = segment_set_profile is not None and segment_set_profile["contiguous"]
+        # Only the built-in reader reports missing segments.
+        direct_ewf_read = readable and whole and missing == ["ewfmount"] and _sleuthkit_reads_ewf(source)
+        external = whole and (not missing or direct_ewf_read)
+        native_decode = readable and not external and native_e01_available()
+        ready = readable and (external or native_decode)
         tool_preflight = collect_tool_preflight(E01_REQUIRED_TOOLS) if supported else None
         preflight_summary = e01_preflight_summary(tool_preflight or [], missing_tools=missing) if supported else None
-        failure_guidance = (
-            None
-            if ready
-            else e01_failure_guidance(
-                "E01 direct input requires external tools: " + ", ".join(missing)
-                if missing
-                else f"unsupported E01 image extension or unreadable path: {source}"
-                )
-        )
+        failure_guidance = None
+        if not readable:
+            failure_guidance = e01_failure_guidance("Corrupt or unreadable EWF segment header")
+        elif not ready:
+            failure_guidance = e01_failure_guidance(
+                "E01 direct input requires external tools: " + ", ".join(missing) if missing else "Damaged or incomplete EWF set"
+            )
         ingest_workflow = build_e01_ingest_workflow_profile(
             source,
-            supported=supported and source.is_file(),
+            supported=readable,
             ready=ready,
             preflight_summary=preflight_summary,
             segment_set_profile=segment_set_profile,
@@ -94,7 +94,13 @@ class EwfAdapter:
             "python_native_ewf_extraction": bool(native_decode),
             "encrypted_volume_unlock_workflow": False,
         }
-        message, warnings = _readiness_message(direct_ewf_read=direct_ewf_read, native_decode=native_decode, ready=ready)
+        if readable:
+            message, warnings = _readiness_message(direct_ewf_read=direct_ewf_read, native_decode=native_decode, ready=ready)
+        else:
+            support_level = "unsupported"
+            scan_strategy = "unsupported"
+            message = "E01/Ex01 이미지 조각의 헤더를 읽을 수 없습니다. 첫 조각과 파일 손상 여부를 확인하세요."
+            warnings = [message]
         warnings += [*(segment_set_profile or {}).get("warnings", ()), *acquisition_error_warnings(segment_set_profile or {})]
         return EvidenceAdapterResult(
             adapter=self.name,
@@ -108,14 +114,9 @@ class EwfAdapter:
             message=message,
             support_level=support_level,
             scan_strategy=scan_strategy,
-            next_actions=(
-                ["Run rapidtriage run IMAGE.E01 --mode hacking --output-dir OUTPUT."]
-                if ready
-                else [
-                    "Install a Sleuth Kit build with EWF support (native Windows builds work) or libewf (ewfmount); WSL2 is another option.",
-                    "Alternatively mount/export the E01/Ex01 with a trusted forensic tool and scan the resulting folder.",
-                ]
-            ),
+            next_actions=failure_guidance["next_actions"] if failure_guidance else [
+                "Run rapidtriage run IMAGE.E01 --mode hacking --output-dir OUTPUT."
+            ],
             warnings=warnings,
             external_validation_required=True,
             source_integrity=source_integrity,
@@ -167,7 +168,7 @@ class EwfAdapter:
                     "segment_set_profile": segment_set_profile or {},
                     "tool_preflight": tool_preflight or [],
                     "missing_tools": missing,
-                    "warnings": [] if ready else [_EXTRACTION_DISABLED_WARNING],
+                    "warnings": [] if ready else warnings,
                     "workflow_manifest": ingest_workflow,
                     "native_capabilities": native_capabilities,
                     "limitations": E01_REPORT_GRADE_BLOCKERS,
