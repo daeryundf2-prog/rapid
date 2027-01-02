@@ -188,6 +188,35 @@ class BuildNativeAccelTests(unittest.TestCase):
 
 
 class HatchBuildTagTests(unittest.TestCase):
+    def test_standalone_helper_does_not_pin_the_python_abi(self) -> None:
+        hook_module = load_hatch_build()
+        with tempfile.TemporaryDirectory() as tmp:
+            native = Path(tmp) / "rapidtriage" / "native"
+            native.mkdir(parents=True)
+            helper = native / ("rapid-tinyasr.exe" if sys.platform == "win32" else "rapid-tinyasr")
+            license_file = native / "tinyasr-LICENSE.txt"
+            license_file.write_bytes(b"license")
+            hook = hook_module.NativeEnginesBuildHook()
+            hook.target_name, hook.root = "wheel", tmp
+            build_data: dict[str, object] = {"force_include": {}}
+            hook.initialize("standard", build_data)
+            self.assertEqual(build_data, {"force_include": {}})
+            helper.touch()
+            with unittest.mock.patch.dict("os.environ", {"MACOSX_DEPLOYMENT_TARGET": "11.0"}):
+                hook.initialize("standard", build_data)
+            self.assertEqual(build_data["force_include"], {
+                str(path): f"rapidtriage/native/{path.name}" for path in (helper, license_file)
+            })
+            self.assertFalse(build_data["pure_python"])
+            if sys.platform == "darwin":
+                self.assertRegex(str(build_data["tag"]), r"^py3-none-macosx_11_0_(arm64|x86_64)$")
+            else:
+                platform_tag = sysconfig.get_platform().replace("-", "_").replace(".", "_")
+                self.assertEqual(build_data["tag"], f"py3-none-{platform_tag}")
+            license_file.unlink()
+            with self.assertRaisesRegex(RuntimeError, "no staged license"):
+                hook.initialize("standard", {"force_include": {}})
+
     def test_macos_tag_is_the_deployment_target(self) -> None:
         hook = load_hatch_build()
         self.assertEqual(hook.macos_platform_tag("arm64", None), "macosx_11_0_arm64")

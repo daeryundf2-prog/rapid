@@ -91,6 +91,7 @@ from .mailbox_items import (
 from .media import (
     build_media_cue_package,
 )
+from .media_transcript import register_transcript_routes
 from .runops import (
     build_archived_source_api_preview,
     build_directory_metadata,
@@ -663,6 +664,7 @@ def build_media_router(
     _register_recycle_routes(router, store)
     _register_sqlite_routes(router, store)
     _register_media_routes(router, store)
+    register_transcript_routes(router, store)
     _register_ocr_routes(router, store)
     _register_metadata_routes(router, store)
     return router
