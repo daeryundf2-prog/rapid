@@ -78,6 +78,19 @@ class OutputTests(unittest.TestCase):
         self.assertTrue(hit["source_verification_profile"]["source_hash_available"])
         self.assertEqual(hit["advanced_search_hit_manifest"]["source_sha256"], digest)
 
+    def test_source_manifest_needs_a_valid_digest_for_the_named_file(self):
+        digest = hashlib.sha256(b"example").hexdigest()
+        self.save("files", candidates=[dict(path="memo.txt", hashes={"sha256": "unavailable"})])
+        hit = self.search("files", "memo")["matches"][0]
+        self.assertFalse(hit["source_verification_profile"]["source_hash_available"])
+        self.assertEqual(hit["advanced_search_hit_manifest"]["source_sha256"], "")
+        rows = [dict(path="memo.docx", artifact_type="document-metadata-risk",
+                     details=dict(source_path=path, source_hashes={"sha256": digest}))
+                for path in ("memo.docx", "other.docx")]
+        self.save("artifacts_generic-documents", artifacts=rows)
+        hits = self.search("artifacts", "memo")["matches"]
+        self.assertEqual([row["advanced_search_hit_manifest"]["source_sha256"] for row in hits], [digest, ""])
+
     def client(self):
         from types import SimpleNamespace
 
