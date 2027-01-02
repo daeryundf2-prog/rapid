@@ -70,6 +70,14 @@ def build_ios_backup_scope_profile(
     }
 
 
+def _mapping_complete(validation: Mapping[str, object]) -> bool:
+    return bool(
+        validation.get("opened_readonly") and validation.get("file_mapping_columns_present")
+        and not validation.get("sqlite_error") and not validation.get("damaged_pages")
+        and not validation.get("truncated_by_row_limit")
+    )
+
+
 def build_ios_backup_root_profile(
     manifest_path: Path,
     rows: Sequence[Mapping[str, object]],
@@ -128,8 +136,7 @@ def build_ios_backup_root_profile(
         "encrypted_backup_unlock": "authority-required-if-encrypted",
         "validation_status": "inventory-ready"
         if all(file.get("sha256") and not file.get("metadata_error") for file in root_files.values())
-        and validation.get("opened_readonly") and validation.get("file_mapping_columns_present")
-        and not validation.get("truncated_by_row_limit")
+        and _mapping_complete(validation)
         else "review-required",
         "reporting_status": "backup-root-inventory-not-content-decode",
     }
@@ -352,7 +359,7 @@ def build_ios_backup_report_grade_validation_plan(
             "id": "manifest-files-table-readonly-open",
             "label": "Manifest.db Files table opened read-only",
             "status": "complete"
-            if validation.get("opened_readonly") and validation.get("files_table_present") and not scope_profile.get("truncated_by_row_limit")
+            if _mapping_complete(validation)
             else "review-required",
             "required_before_report": True,
             "manifest_row_count": manifest_row_count,
@@ -397,7 +404,7 @@ def build_ios_backup_report_grade_validation_plan(
         {
             "id": "app-database-candidate-map",
             "label": "App database/message/media candidate map from Manifest.db",
-            "status": "review-required" if scope_profile.get("truncated_by_row_limit")
+            "status": "review-required" if not _mapping_complete(validation)
             else "complete" if deep_parser_manifest.get("manifest_sha256") else "pending-deep-parser-manifest",
             "required_before_report": True,
             "deep_parser_manifest_sha256": optional_text(deep_parser_manifest.get("manifest_sha256")),

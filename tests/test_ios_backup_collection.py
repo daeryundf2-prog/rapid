@@ -138,6 +138,29 @@ class BackupCollectionTests(unittest.TestCase):
             ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
             self.assertEqual("app-database-candidate-map" in ready, not cut)
 
+    def test_broken_manifest_cannot_confirm_an_empty_candidate_map(self):
+        for damage in ("schema", "data", "columns"):
+            with self.subTest(damage=damage):
+                root = self.backup("Backup")
+                path = root / "Manifest.db"
+                with closing(sqlite3.connect(path)) as db:
+                    if damage == "columns":
+                        db.execute("ALTER TABLE Files RENAME COLUMN relativePath TO other")
+                    page_size = db.execute("PRAGMA page_size").fetchone()[0]
+                if damage != "columns":
+                    with path.open("r+b") as handle:
+                        handle.truncate(200 if damage == "schema" else page_size)
+                        if damage == "data":
+                            handle.seek(page_size)
+                            handle.write(bytes(page_size))
+                source = self.source(root)
+                self.assertEqual(source["collection_status"], "unreadable-partial")
+                self.assertEqual(source["row_count"], int(damage == "columns"))
+                self.assertEqual(source["ios_backup_root_profile"]["validation_status"], "review-required")
+                ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
+                self.assertNotIn("manifest-files-table-readonly-open", ready)
+                self.assertNotIn("app-database-candidate-map", ready)
+
     def test_companion_stat_failure_is_not_a_missing_file_or_a_failed_manifest(self):
         from rapidtriage.artifacts.mobile.ios.backup import (
             build_ios_backup_root_profile,

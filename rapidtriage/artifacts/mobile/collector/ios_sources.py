@@ -46,7 +46,7 @@ def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
 def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
     database_copy = DatabaseCopy()
     manifest_rows: list[dict[str, object]] = []
-    validation = {
+    validation: dict[str, object] = {
         "manifest_db_present": True,
         "opened_readonly": False,
         "files_table_present": False,
@@ -58,7 +58,10 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
-            columns = {name.lower() for name in sqlite_columns(connection, "Files") if name.isascii()}
+            errors: list[sqlite3.Error] = []
+            columns = {name.lower() for name in sqlite_columns(connection, "Files", errors=errors) if name.isascii()}
+            if errors:
+                raise errors[0]
             validation["files_table_present"] = bool(columns)
             validation["file_mapping_columns_present"] = {"fileid", "domain", "relativepath"}.issubset(columns)
             if columns:
@@ -90,6 +93,13 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
                         )
     except sqlite3.Error as error:
         validation["sqlite_error"] = str(error)[:240]
+    if snapshot_provenance.get("damaged_pages"):
+        validation["damaged_pages"] = True
+    problem = validation.get("sqlite_error")
+    if not problem and not validation["file_mapping_columns_present"]:
+        problem = "Manifest.db: Files table or required mapping columns missing"
+    if not problem and validation.get("damaged_pages"):
+        problem = "Manifest.db: damaged pages"
     source_hashes = database_copy.hashes or compute_hashes(path)
     root_profile = build_ios_backup_root_profile(path, manifest_rows, validation)
     scope_profile = build_ios_backup_scope_profile(manifest_rows, validation)
@@ -126,6 +136,13 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
             "event_type": "ios-backup-source",
             "timestamp": "",
             "row_count": len(manifest_rows),
+            **({
+                "parser_error": True,
+                "collection_status": "unreadable-partial",
+                "coverage_status": "partial",
+                "reason": problem,
+                "reason_ko": "Manifest.db 파일 목록의 일부 또는 전체를 읽지 못했습니다.",
+            } if problem else {}),
             "sqlite_snapshot_provenance": snapshot_provenance,
             **database_copy.citation(),
             "ios_backup_scope_profile": scope_profile,
