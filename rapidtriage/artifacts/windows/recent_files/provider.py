@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 
@@ -57,7 +58,9 @@ class WindowsRecentFilesProvider:
 
     def _collect_user(self, user_root: Path) -> Iterable[ArtifactRecord]:
         recent_root = user_root.joinpath(*RECENT_ROOT)
-        yield from self._isolated(recent_root, lambda: self._collect_recent_folder(user_root, recent_root))
+        for artifact_type, suffix, parts in RECENT_SUFFIXES:
+            folder = recent_root.joinpath(*parts)
+            yield from self._isolated(folder, partial(self._collect_recent_folder, user_root, folder, artifact_type, suffix))
         # Shortcuts outside Recent (Desktop, Start Menu, SendTo, Quick
         # Launch, WinX ...) are the same Shell Link format, scoped with a
         # ``location`` label so they are not mistaken for recent-file use.
@@ -66,17 +69,13 @@ class WindowsRecentFilesProvider:
             artifact_type = "recent-shortcut" if location == "office-recent" else "shell-shortcut"
             yield from self._records_for(candidate, artifact_type, user_root, location)
 
-    def _collect_recent_folder(self, user_root: Path, recent_root: Path) -> Iterable[ArtifactRecord]:
-        if not recent_root.is_dir():
+    def _collect_recent_folder(self, user_root: Path, folder: Path, artifact_type: str, suffix: str) -> Iterable[ArtifactRecord]:
+        if not folder.is_dir():
             return
-        for artifact_type, suffix, extra_parts in RECENT_SUFFIXES:
-            scan_root = recent_root.joinpath(*extra_parts)
-            if not scan_root.is_dir():
-                continue
-            matches = (item for item in scan_root.iterdir() if item.name.lower().endswith(suffix))
-            for candidate in sorted(matches, key=lambda item: item.name.lower()):
-                if candidate.is_file():
-                    yield from self._records_for(candidate, artifact_type, user_root, "recent")
+        matches = (item for item in folder.iterdir() if item.name.lower().endswith(suffix))
+        for candidate in sorted(matches, key=lambda item: item.name.lower()):
+            if candidate.is_file():
+                yield from self._records_for(candidate, artifact_type, user_root, "recent")
 
     def _collect_all_users_start_menu(self, start_menu: Path) -> Iterable[ArtifactRecord]:
         if not start_menu.is_dir():
