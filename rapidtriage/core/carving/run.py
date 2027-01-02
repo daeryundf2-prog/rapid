@@ -141,6 +141,7 @@ def run_bounded_carving(
         fingerprints,
         source_root,
         inventory,
+        checks_containers=any(signature.group == "zip" and not signature.fallback for signature in signatures),
         max_scan_bytes=max_scan_bytes,
         extensions=allowed_extensions,
         max_candidates=max_candidates,
@@ -313,6 +314,7 @@ def _prior_progress(
     source_root: Path,
     inventory: SourceInventory,
     *,
+    checks_containers: bool,
     max_scan_bytes: int,
     extensions: set[str],
     max_candidates: int,
@@ -330,7 +332,7 @@ def _prior_progress(
         if checkpoint_path.is_file():
             state = _load_checkpoint(
                 checkpoint_path, fingerprints, source_root, inventory, max_scan_bytes=max_scan_bytes,
-                extensions=extensions, max_candidates=max_candidates, extract=extract,
+                extensions=extensions, max_candidates=max_candidates, extract=extract, checks_containers=checks_containers,
             )
             if result_revision(state) != CARVE_RESULT_REVISION:
                 return _read_from_start(state, output_dir, source_root, existing_extracts=existing_extracts)

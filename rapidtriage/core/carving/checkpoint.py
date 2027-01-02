@@ -35,7 +35,7 @@ from .sources import (
 CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v3"
 CARVE_RESULT_REVISION = 3
 """What carving finds in the same bytes: raised when a format is read differently (2: EML header names in any letter case, MIME
-boundaries, 3: Office parts beyond the ZIP probe). A checkpoint of another revision, or without one (1), is not continued."""
+boundaries, 3: Office parts beyond the ZIP probe). Re-scan when the selected formats changed since the checkpoint (1 if absent)."""
 CARVE_CHECKPOINT_NAME = "rapidtriage-carve.checkpoint.json"
 CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
 _UNREAD_REASONS = ("read-error:", "stat-error:", "scan-io-error:")
@@ -206,7 +206,7 @@ def _pending_directories(state: dict[str, Any], inventory: SourceInventory, foun
 
 def _load_checkpoint(
     checkpoint_path: Path, fingerprints: tuple[str, ...], root: Path, inventory: SourceInventory,
-    *, max_scan_bytes: int, extensions: set[str], max_candidates: int, extract: bool,
+    *, max_scan_bytes: int, extensions: set[str], max_candidates: int, extract: bool, checks_containers: bool,
 ) -> dict[str, object]:
     source_stamps = inventory.stamps
     try:
@@ -226,6 +226,9 @@ def _load_checkpoint(
             "cannot resume: carving options changed since the checkpoint was "
             "written; start a fresh carve in a new output directory"
         )
+    # WHY: revision 3 changed only Office/HWPX. Keep verifying and reusing extracts from other scans.
+    if result_revision(state) == 2 and not checks_containers:
+        state["result_revision"] = 3
     saved_root = state.get("root")
     if saved_root != str(root) or not root.exists():
         if (root.is_file() and isinstance(saved_root, str)
