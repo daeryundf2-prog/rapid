@@ -452,6 +452,22 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(result["mode"], "full")
         self.assertEqual(result["doc_count"], EXPECTED_DOCS)
 
+    def test_equal_row_count_cannot_hide_replaced_or_missing_analysis_results(self) -> None:
+        analysis_id = "20251013T000000-aaaaaaaa"
+        directory = self.run_dir / "analyses" / analysis_id
+        build_search_index(self.run_dir, self.summary)
+        rows = directory / "rows.jsonl"
+        rows.write_text(rows.read_text(encoding="utf-8").replace("jpeg", "updated"), encoding="utf-8")
+        self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        meta = index_meta(self.index)
+        self.assertEqual(stale_reasons(meta, self.summary, self.run_dir), [])
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE text LIKE '%updated%'"), 1)
+        rows.unlink()
+        self.assertTrue(stale_reasons(meta, self.summary, self.run_dir))
+        directory.rename(self.run_dir / "removed")
+        self.assertTrue(stale_reasons(meta, self.summary, self.run_dir))
+
     def test_stale_when_an_output_changes(self) -> None:
         build_search_index(self.run_dir, self.summary)
         meta = index_meta(self.index)

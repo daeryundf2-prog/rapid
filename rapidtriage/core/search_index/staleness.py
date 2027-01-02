@@ -184,11 +184,20 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
     if changed:
         reasons.append(f"색인한 뒤 바뀐 출력 파일이 있습니다({len(changed)}개)")
     indexed = {
-        str(item.get("analysis_id")): int(item.get("row_count") or 0)
+        item["analysis_id"]: item
         for item in (meta.get("analyses_indexed") or [])
-        if isinstance(item, Mapping)
+        if isinstance(item, Mapping) and isinstance(item.get("analysis_id"), str)
     }
-    missing = [item for item in indexable_analyses(output_dir, load_state) if indexed.get(str(item["analysis_id"])) != int(item["row_count"])]
+    missing = changed_analyses = 0
+    for item in indexable_analyses(output_dir, load_state):
+        previous = indexed.pop(item["analysis_id"], None)
+        if previous is None or previous.get("row_count") != item["row_count"]:
+            missing += 1
+        elif any(previous.get(field) != item[field] for field in ("kind", "rows_signature")):
+            changed_analyses += 1
     if missing:
-        reasons.append(f"색인에 없는 분석 결과가 있습니다({len(missing)}개)")
+        reasons.append(f"색인에 없는 분석 결과가 있습니다({missing}개)")
+    changed_analyses += len(indexed)
+    if changed_analyses:
+        reasons.append(f"색인한 뒤 바뀌거나 사라진 분석 결과가 있습니다({changed_analyses}개)")
     return reasons

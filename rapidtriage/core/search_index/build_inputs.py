@@ -352,5 +352,11 @@ def indexable_analyses(
         if state.get("status") not in TERMINAL_STATUSES:
             continue
         row_count = int(state.get("row_count") or 0)
-        found.append({"analysis_id": child.name, "kind": str(state.get("kind") or ""), "row_count": row_count, "status": state.get("status")})
+        found.append({
+            "analysis_id": child.name,
+            "kind": str(state.get("kind") or ""),
+            "row_count": row_count,
+            "status": state.get("status"),
+            "rows_signature": source_signature(child / "rows.jsonl"),
+        })
     return found
