@@ -154,6 +154,22 @@ class WindowsArtifactComparisonTests(DatasetCase):
         self.assertIn(("admin_status", "true", "false"),
                       self.mismatches(self.compare([rapid], [{**reference, "IsAdmin": "No"}]), "os_account_field_comparison"))
 
+    def test_event_times_compare_at_the_recorded_filetime_precision(self) -> None:
+        stamp = "2024-05-01T10:00:00.123456"
+        reference = {"EventRecordID": 17, "TimeCreated": "2024-05-01 10:00:00.1234561"}
+        for fields in (
+            {"timestamp": stamp + "1Z"},
+            {"timestamp": stamp + "1+00:00"},
+            {"timestamp": stamp + "+00:00", "timestamp_100ns": stamp + "1Z"},
+        ):
+            rapid = {"details": {"record_id": 17, **fields}}
+            with self.subTest(fields=fields):
+                self.assertEqual(self.compare([rapid], [reference])["status"], "pass")
+                changed = self.compare([rapid], [{**reference, "TimeCreated": stamp + "7+00:00"}])
+                self.assertEqual(changed["status"], "failed")
+                self.assertEqual(self.mismatches(changed, "record_field_comparison"),
+                                 {("event_created_at", "20240501T100000.1234561", "20240501T100000.1234567")})
+
     def test_event_record(self) -> None:
         rapid = {"artifact_type": "eventlog-event", "details": {
             "channel": "Security", "record_id": 77, "event_id": 4624, "provider_name": "Microsoft-Windows-Security-Auditing",
