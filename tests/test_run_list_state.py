@@ -66,6 +66,37 @@ class FailedWriteTests(RunListTests):
             self.assertIsNone(self.finish(store, job.run_id))
         self.assertEqual(self.saved_ids(), [job.run_id])
 
+    def test_a_failed_resume_does_not_leave_a_retry_in_the_old_runs_history(self) -> None:
+        self.state.write_text(json.dumps({"runs": [{
+            "run_id": "old", "status": "interrupted", "request": self.request().to_dict()
+        }]}), encoding="utf-8")
+        store = self.store()
+        old = store.get("old")
+        before, write = self.state.read_bytes(), store_module.write_text_atomic
+
+        def full_on_retry(path: Path, text: str, **options: object) -> None:
+            if len(json.loads(text)["runs"]) > 1:
+                disk_full()
+            write(path, text, **options)
+
+        with mock.patch(WRITE, full_on_retry), mock.patch(RUN) as run, self.assertRaises(OSError):
+            store.retry("old", resume=True)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertEqual(store.list(), [old])
+        self.assertEqual([item["event_type"] for item in old.transition_log], ["job-created"])
+        self.assertIsNone(old.retried_by)
+        self.assertIsNone(old.superseded_by)
+        run.assert_not_called()
+
+    def test_a_worker_refusing_new_jobs_leaves_no_queued_run(self) -> None:
+        store = self.store()
+        store._executor.shutdown()
+        with self.assertRaises(RuntimeError):
+            store.submit(self.request())
+        self.assertIsNone(store.busy_output_dir_job(self.base / "out"))
+        self.assertEqual(store.list(), [])
+        self.assertEqual(self.store().list(), [])
+
     def test_the_api_answers_a_failed_first_write_with_the_cause(self) -> None:
         store = self.store()
         client = TestClient(create_app(store, require_auth=False))

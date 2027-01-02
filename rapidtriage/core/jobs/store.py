@@ -230,14 +230,37 @@ class RunJobStore:
         )
         with self._lock:
             self._raise_if_output_dir_busy_locked(job)
+            previous = self._jobs[retry_of_run_id] if retry_of_run_id else None
+            if previous is not None:
+                if previous.status not in RETRYABLE_RUN_STATUSES:
+                    raise ValueError(RETRY_NOT_ALLOWED_MESSAGE)
+                if request.resume and previous.superseded_by in self._jobs:
+                    raise ValueError(SUPERSEDED_MESSAGE.format(str(previous.superseded_by)[:8]))
+            # The worker needs this lock before it can start. Publish the queue entry and both links together.
+            future = self._executor.submit(self._execute, run_id)
+            if previous is not None:
+                prior_links = previous.retried_by, previous.superseded_by, previous.updated_at
+                append_job_transition(
+                    previous,
+                    event_type="retry-requested",
+                    status=previous.status,
+                    message="Resume submitted" if request.resume else "Retry submitted",
+                    details={"next_retry_attempt": job.retry_attempt, "retry_mode": "resume" if request.resume else "fresh", "actor": owner},
+                )
+                previous.retried_by = run_id
+                if request.resume:
+                    previous.superseded_by = run_id
+                previous.updated_at = now_iso()
             self._jobs[run_id] = job
             try:
                 self._write_state_locked()
             except BaseException:
                 self._jobs.pop(run_id)
+                future.cancel()
+                if previous is not None:
+                    previous.transition_log.pop()
+                    previous.retried_by, previous.superseded_by, previous.updated_at = prior_links
                 raise
-        future = self._executor.submit(self._execute, run_id)
-        with self._lock:
             self._futures[run_id] = future
         return job
 
@@ -795,45 +818,14 @@ class RunJobStore:
         Raises :class:`RunOutputDirBusy` (409) while another queued/running
         run writes into the target directory. ``owner`` (who asked) owns the new run.
         """
-        with self._lock:
-            if run_id not in self._jobs:
-                raise KeyError(run_id)
-            previous = self._jobs[run_id]
-            if previous.status not in RETRYABLE_RUN_STATUSES:
-                raise ValueError(RETRY_NOT_ALLOWED_MESSAGE)
-            request = checked_request or previous.request
-            if resume:
-                output_dir = previous.output_dir()
-                request = replace(
-                    request,
-                    resume=True,
-                    output_dir=str(output_dir) if output_dir is not None else request.output_dir,
-                )
-                busy = self._busy_output_dir_job_locked(output_dir) if output_dir is not None else None
-                if busy:
-                    raise RunOutputDirBusy(busy)
-                if previous.superseded_by in self._jobs:
-                    # WHY: verdict: the folder holds the results and verdicts of the newer run; resuming the old one would write over them.
-                    raise ValueError(SUPERSEDED_MESSAGE.format(str(previous.superseded_by)[:8]))
-            else:
-                request = replace(request, resume=False, output_dir=fresh_retry_output_dir(previous))
-            next_attempt = int(previous.retry_attempt or 0) + 1
-            append_job_transition(
-                previous,
-                event_type="retry-requested",
-                status=previous.status,
-                message="Resume submitted" if resume else "Retry submitted",
-                details={"next_retry_attempt": next_attempt, "retry_mode": "resume" if resume else "fresh", "actor": owner},
-            )
-            self._write_state_locked()
-        job = self.submit(request, retry_of_run_id=previous.run_id, retry_attempt=next_attempt, owner=owner)
-        with self._lock:
-            previous.retried_by = job.run_id
-            if resume:
-                previous.superseded_by = job.run_id
-            previous.updated_at = now_iso()
-            self._save_settled_locked(previous)
-        return job
+        previous = self.get(run_id)
+        request = checked_request or previous.request
+        if resume:
+            output_dir = previous.output_dir()
+            request = replace(request, resume=True, output_dir=str(output_dir) if output_dir is not None else request.output_dir)
+        else:
+            request = replace(request, resume=False, output_dir=fresh_retry_output_dir(previous))
+        return self.submit(request, retry_of_run_id=run_id, retry_attempt=previous.retry_attempt + 1, owner=owner)
 
     def _claim_outputs(self, run_id: str, folder: Path) -> None:
         """Retire earlier views before the first write, after the run passed its input and folder checks."""
@@ -856,9 +848,9 @@ class RunJobStore:
 
     def _execute(self, run_id: str) -> dict[str, object]:
         with self._lock:
-            job = self._jobs[run_id]
-            if job.status == "interrupted":
-                return {}  # interrupt_queued() reached it after a worker had picked it up
+            job = self._jobs.get(run_id)
+            if job is None or job.status == "interrupted":
+                return {}  # The submission was rolled back or interrupted before this worker got the lock.
             job.status = "running"
             job.started_at = now_iso()
             job.updated_at = job.started_at
