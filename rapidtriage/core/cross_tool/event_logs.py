@@ -38,7 +38,8 @@ def evtx_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
         if canonical == "event_created_at":
             precise = first_value(row, ("timestamp_100ns",))
             if precise is not None:
-                value = precise_time_value({"timestamp_100ns": precise}, "timestamp", value)
+                basis = first_value(row, ("timestamp_utc_basis",))
+                value = precise_time_value({"timestamp_100ns": precise, "timestamp_utc_basis": basis}, "timestamp", value)
             fields[canonical] = evtx_timestamp_identity(value, exact=True)
         else:
             fields[canonical] = normalize_field_value(value)

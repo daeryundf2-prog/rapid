@@ -120,3 +120,10 @@ def test_explicit_zone_takes_precedence_over_a_separate_offset(stamp: str, hour:
         event, = extract_artifact_events({"artifacts": [row]}, Path("events.json"))
         assert event["timestamp"] == f"2024-05-01T{hour}:00:00+00:00"
         assert event["timezone"] == "UTC"
+
+
+@pytest.mark.parametrize("clock", ["20240501T190000", "2024-05-01t19:00:00", "2024-05-01T19:00:00"])
+def test_short_offsets_keep_distinct_ticks_of_one_file(clock: str) -> None:
+    candidate = {"path": "a", "fs_timezone": "+09:00", "fs_created_at": clock + ".1234561+09", "fs_modified_at": clock + ".1234567+09"}
+    rows = extract_file_events({"candidates": [candidate]}, Path("files.json"))
+    assert [row["timestamp"] for row in rows] == ["2024-05-01T10:00:00.1234561+00:00", "2024-05-01T10:00:00.1234567+00:00"]

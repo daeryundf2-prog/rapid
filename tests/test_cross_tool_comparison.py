@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.windows.eventlog.normalize import details_from_mapping
 from rapidtriage.core.cross_tool import datasets, event_logs, report
 from rapidtriage.core.cross_tool.comparison import compare_datasets
 from rapidtriage.core.cross_tool.ese import infer_ese_family
@@ -37,6 +38,7 @@ from rapidtriage.core.cross_tool.windows_activity import (
     infer_system_artifact_family,
     infer_user_activity_family,
 )
+from rapidtriage.core.timeline import extract_artifact_events
 
 ALICE = "S-1-5-21-1111-2222-3333-1001"
 
@@ -159,6 +161,8 @@ class WindowsArtifactComparisonTests(DatasetCase):
         reference = {"EventRecordID": 17, "TimeCreated": "2024-05-01 10:00:00.1234561"}
         for fields in (
             {"timestamp": stamp + "1Z"},
+            {"timestamp": "20240501T190000.1234561+0900"},
+            {"timestamp": "2024-05-01t19:00:00.1234561+09"},
             {"timestamp": stamp + "1+00:00"},
             {"timestamp": stamp + "+00:00", "timestamp_100ns": stamp + "1Z"},
         ):
@@ -169,6 +173,20 @@ class WindowsArtifactComparisonTests(DatasetCase):
                 self.assertEqual(changed["status"], "failed")
                 self.assertEqual(self.mismatches(changed, "record_field_comparison"),
                                  {("event_created_at", "20240501T100000.1234561", "20240501T100000.1234567")})
+
+    def test_exported_event_keeps_its_assumed_utc_fraction(self) -> None:
+        reference = {"EventRecordID": 17, "TimeCreated": "2024-05-01 10:00:00.1234561"}
+        details = details_from_mapping(reference, parser="csv", source_format="csv", source_path=self.root / "a.csv",
+                                       source_index=1, source_hashes={})
+        row = {"artifact_type": "eventlog-event", "details": details}
+        event, = extract_artifact_events({"artifacts": [row]}, self.root / "events.json")
+        self.assertEqual(event["timestamp"], "2024-05-01T10:00:00.1234561+00:00")
+        self.assertEqual(event["details"]["timestamp_utc_basis"], "iso-no-offset-assumed-utc")
+        fields = ("record_id", "event_created_at", "timestamp_100ns", "timestamp_utc_basis")
+        rapid = {"details": {key: details[key] for key in fields}}
+        self.assertEqual(self.compare([rapid], [reference])["status"], "pass")
+        changed = dict(reference, TimeCreated="2024-05-01 10:00:00.1234567")
+        self.assertEqual(self.compare([rapid], [changed])["status"], "failed")
 
     def test_event_record(self) -> None:
         rapid = {"artifact_type": "eventlog-event", "details": {
