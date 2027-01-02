@@ -70,7 +70,7 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             parser.error(str(exc))
         audit_output = audit_path_for(output)
         inputs = [Path(value) for group in (args.files, args.docs, args.artifacts) for value in group or []]
-        check_output_paths(parser, (output, report_output, audit_output), (root, *inputs))
+        check_output_paths(parser, (output, report_output, audit_output), (*([root] if root else []), *inputs))
         write_result(payload, output)
         report_output.parent.mkdir(parents=True, exist_ok=True)
         report_output.write_text(build_timeline_report(payload), encoding="utf-8", errors=PLAIN_ERRORS)

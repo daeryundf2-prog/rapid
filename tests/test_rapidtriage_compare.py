@@ -87,7 +87,7 @@ class RapidTriageCompareTests(unittest.TestCase):
                     with self.assertRaises(SystemExit) as stopped:
                         run_cli("compare", *map(str, inputs), "--output", str(target))
                     self.assertEqual(stopped.exception.code, 2)
-                    self.assertIn("입력 파일", errors.getvalue())
+                    self.assertIn("원본 파일", errors.getvalue())
                     self.assertEqual({path: path.read_bytes() for path in root.iterdir()}, before)
 
     def test_parser_exposes_compare_command(self) -> None:
