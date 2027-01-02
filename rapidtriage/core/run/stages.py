@@ -9,7 +9,6 @@ import json
 import os
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -835,7 +834,6 @@ def _run_persist_stage(
         record["plan_status"] = planned[0]
         record["plan_reason"] = planned[1]
     elif options.case_db:
-        @cache
         def legacy_digest() -> str:
             source = Path(input_root.source_path)
             old = evidence_state(source, content_only=True)

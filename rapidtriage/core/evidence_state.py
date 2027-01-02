@@ -56,11 +56,17 @@ class EvidenceState(NamedTuple):
     files_method: str = ""
     """Comparison method stored with the digest, including on case DB import receipts."""
 
+    legacy_digest: str = ""
+    """What the comparison before ``files_method`` gives for the same evidence, on import receipts only: it tells whether the evidence of an older import changed."""
+
     @classmethod
     def recorded(cls, value: object) -> EvidenceState:
         """The state a run summary or an import receipt holds; versions before 2026-12-27 recorded none."""
         if isinstance(value, Mapping) and (value.get("digest") or value.get("reason")):
-            return cls(str(value.get("digest") or ""), str(value.get("reason") or ""), files_method=str(value.get("files_method") or ""))
+            return cls(
+                str(value.get("digest") or ""), str(value.get("reason") or ""),
+                files_method=str(value.get("files_method") or ""), legacy_digest=str(value.get("legacy_digest") or ""),
+            )
         return NO_STATE
 
     def of_part(self, kind: str, source: str, partition: int | None) -> EvidenceState:
@@ -69,7 +75,8 @@ class EvidenceState(NamedTuple):
         return self._replace(digest=hashlib.sha256(part.encode("utf-8", "surrogatepass")).hexdigest()) if self.digest else self
 
     def record(self) -> dict[str, str]:
-        return {"digest": self.digest, "reason": self.reason, **({"files_method": self.files_method} if self.files_method else {})}
+        optional = {"files_method": self.files_method, "legacy_digest": self.legacy_digest}
+        return {"digest": self.digest, "reason": self.reason, **{key: value for key, value in optional.items() if value}}
 
 
 NO_STATE = EvidenceState("", "이전 버전으로 처리해 증거의 상태가 기록되어 있지 않습니다")
