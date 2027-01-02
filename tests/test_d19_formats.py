@@ -79,6 +79,22 @@ class CustomDestinationLinkBoundsTests(unittest.TestCase):
         for rows, folder_index in ((paired, 0), (reversed_, 1)):
             self.assertNotIn(OTHER_TARGET, rows[folder_index].get("embedded_paths") or [])
 
+    def test_namespace_shortcut_icon_is_not_its_target(self) -> None:
+        from rapidtriage.artifacts.windows.recent_files import (
+            parse_lnk_metadata_from_bytes,
+        )
+
+        icon = r"C:\Tools\Icons.exe"
+        link = bytearray(namespace_link()[:-4])
+        struct.pack_into("<I", link, 20, 0x01 | 0x40 | 0x80)
+        link += struct.pack("<H", len(icon)) + icon.encode("utf-16le") + bytes(4)
+        details = parse_lnk_metadata_from_bytes(bytes(link))
+        self.assertEqual(details["icon_location"], icon)
+        self.assertIn(icon, details["embedded_paths"])
+        self.assertFalse(details["validation_checks"]["has_target_path"])
+        rows = self.entries([bytes(link), relative_path_link(OTHER_TARGET)])
+        self.assertEqual([row["target_path"] for row in rows], ["", OTHER_TARGET])
+
 
 def prefetch_acquisition(root: Path, run_count: int) -> tuple[dict[str, object], dict[str, object]]:
     """One compressed v30 Prefetch file per acquisition folder; returns (Rapid row, reference row)."""

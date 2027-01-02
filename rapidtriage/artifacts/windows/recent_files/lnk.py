@@ -80,7 +80,6 @@ def resolve_lnk_target_path(
     id_list_path: str,
     environment_target: str,
     link_flag_names: Sequence[str],
-    embedded_paths: Sequence[str],
 ) -> tuple[str, str]:
     """The link's target path and the structure it was read from (``""`` when none names one)."""
     # WHY: format: an ID list that starts at a drive is the absolute path; RELATIVE_PATH only means something from the link's
@@ -101,9 +100,7 @@ def resolve_lnk_target_path(
         return target_path, "link-target-id-list"
     if string_data.get("relative_path"):
         return target_path, "string-data:relative-path"
-    if embedded_paths:
-        return embedded_paths[0], "embedded-path-string-scan"
-    return target_path, ""
+    return "", ""
 
 
 def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
@@ -134,7 +131,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         (str(block["environment_target"]) for block in extra_data_blocks if block.get("environment_target")), ""
     )
     target_path, target_path_source = resolve_lnk_target_path(
-        link_info, string_data, id_list_path, environment_target, link_flag_names, embedded_paths
+        link_info, string_data, id_list_path, environment_target, link_flag_names
     )
     paths = sorted({item for item in [target_path, *embedded_paths] if item})
     created_filetime = read_u64(data, 0x1C)
