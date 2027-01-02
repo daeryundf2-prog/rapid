@@ -16,6 +16,7 @@ from rapidtriage.core.run.progress import RunProgress
 from rapidtriage.core.search_index.query import parse_query
 from rapidtriage.core.telemetry.derive import query_shape
 from rapidtriage.core.telemetry.export import TelemetryExportError, export_bundle
+from rapidtriage.core.telemetry.funnels import build_report
 from rapidtriage.core.telemetry.recorder import (
     ACTIVE_ENV,
     DIR_ENV,
@@ -81,6 +82,20 @@ class RecorderTests(TelemetryCase):
         self.assertEqual(self.lines(), [])
         telemetry.write_settings(enabled=True, directory=self.dir)
         self.assertTrue(telemetry.record("crash_reported", {"component": "api"}))
+
+    def test_a_damaged_line_does_not_hide_other_events_or_break_metrics(self) -> None:
+        telemetry.record("run_started", {}, run_id="one")
+        path, = self.dir.glob("events-*.jsonl")
+        with path.open("ab") as log:
+            log.write(b'\xff\n{}\n{"ts":"bad","event":"run_started"}\n{"ts":"2025-01-01","event":"run_started"}\n')
+            log.write(b'{"ts":"2025-01-01T10:00Z","event":"run_started","run_hid":[]}\n')
+        telemetry.record("run_finished", {"status": "completed"}, run_id="one")
+        with self.assertLogs("rapidtriage.core.telemetry.recorder", level="WARNING") as warnings:
+            report = build_report(self.lines())
+        self.assertEqual(report["event_count"], 2)
+        self.assertEqual(report["metrics"]["ttr"]["n"], 1)
+        self.assertEqual(len(warnings.output), 5)
+        self.assertIn("line 2", warnings.output[0])
 
     def test_linked_run_events_carry_the_case(self) -> None:
         telemetry.link_run_case("run-linked", "case-9")

@@ -261,15 +261,30 @@ def record(
     return True
 
 
+def _parse_event(line: bytes) -> dict[str, object]:
+    item = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object)
+    if not isinstance(item, dict) or not isinstance(item.get("event"), str) or not item["event"]:
+        raise ValueError("invalid event")
+    stamp = item.get("ts")
+    if not isinstance(stamp, str) or dt.datetime.fromisoformat(stamp).tzinfo is None:
+        raise ValueError("expected a timestamp with an offset")
+    for key in ("install_hid", "session_id", "case_hid", "run_hid"):
+        if item.get(key) is not None and not isinstance(item[key], str):
+            raise ValueError("invalid event id")
+    props = item.get("props", {})
+    if not isinstance(props, dict) or any(isinstance(value, (dict, list)) for value in props.values()):
+        raise ValueError("invalid event properties")
+    return item
+
+
 def iter_events(directory: Path | None = None) -> Iterator[dict[str, object]]:
     """Every parsed record of the local log, oldest file first (unparseable lines are skipped with a warning)."""
     for path in sorted((directory or telemetry_dir()).glob(EVENT_FILE_GLOB)):
-        with path.open(encoding="utf-8") as handle:
+        with path.open("rb") as handle:
             for number, line in enumerate(handle, start=1):
                 try:
-                    item = json.loads(line)
-                except json.JSONDecodeError:
-                    LOGGER.warning("telemetry log %s line %d is not JSON; skipped", path.name, number)
+                    item = _parse_event(line)
+                except (ValueError, RecursionError):
+                    LOGGER.warning("telemetry log %s line %d is invalid; skipped", path.name, number)
                     continue
-                if isinstance(item, dict):
-                    yield item
+                yield item
