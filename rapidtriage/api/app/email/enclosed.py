@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import binascii
 import email
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from email.message import EmailMessage
 from functools import partial
 from pathlib import PurePath
 
+from ....artifacts._mbox import MESSAGE_PARSE_ERRORS
 from ....artifacts.email import attachment_payloads
 from ....core.mail_decoding import MAIL_POLICY, enclosed_mail_bytes, is_enclosed_message
 from ....core.pst.errors import PstError
@@ -17,6 +17,7 @@ from ....core.pst.items import Attachment, StoredItem
 from ....core.pst.mail import to_message
 from ....core.pst.msg import MAX_ATTACHED_MSG_BYTES, MSG_SUFFIXES, MsgFile
 
+ATTACHMENT_READ_ERRORS = (OSError, *MESSAGE_PARSE_ERRORS)
 MAX_ENCLOSURE_DEPTH = 8
 LISTED_ENCLOSED_FILES = 200
 MESSAGE_TYPE = "message/rfc822"
@@ -107,7 +108,7 @@ def enclosed_files(attached: MailAttachment, index: int, *, message_limit: int) 
         opened, numbers, names = pending.pop(0)
         try:
             attachments = mail_attachments(opened(), message_limit=message_limit)
-        except (PstError, OSError, binascii.Error):
+        except ATTACHMENT_READ_ERRORS:
             continue
         for number, attachment in enumerate(attachments, start=1):
             if len(found) >= LISTED_ENCLOSED_FILES:

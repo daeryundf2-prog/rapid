@@ -7,12 +7,13 @@ import hashlib
 import io
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
-from typing import NamedTuple
 from urllib.parse import urlparse
 
-from ....artifacts._mbox import MboxReader
+from ....artifacts._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from ....artifacts.email import (
     attachment_payloads,
     email_date_to_utc,
@@ -32,13 +33,17 @@ from ..constants import (
 from .enclosed import enclosed_files, part_attachment
 
 
-class EmailSource(NamedTuple):
-    """A parsed message with the exact bytes it was parsed from and their offset in the source file."""
+@dataclass(frozen=True)
+class EmailSource:
+    """Parse each mailbox entry independently, after assigning its original ordinal."""
 
-    message: email.message.EmailMessage
     raw: bytes
     raw_offset: int
     truncated: bool = False
+
+    @cached_property
+    def message(self) -> email.message.EmailMessage:
+        return email.message_from_bytes(self.raw, policy=MAIL_POLICY)
 
     def attachments(self) -> list[tuple[email.message.EmailMessage, bytes, dict[str, object]]]:
         return attachment_payloads(self.message, raw=self.raw, raw_offset=self.raw_offset, truncated=self.truncated)
@@ -70,7 +75,7 @@ def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailS
         truncated = record.truncated or bool(diagnostics["source_truncated"] and record.offset + record.size == len(raw))
         if truncated:
             message_size_truncated_count += 1
-        messages.append(EmailSource(email.message_from_bytes(record.raw, policy=MAIL_POLICY), record.raw, record.offset, truncated))
+        messages.append(EmailSource(record.raw, record.offset, truncated))
     diagnostics.update(
         {
             "parse_mode": "bounded-mbox",
@@ -102,7 +107,7 @@ def read_email_messages_with_diagnostics(source_path: Path, suffix: str) -> tupl
                 "parsed_message_count": 1,
             }
         )
-        return [EmailSource(email.message_from_bytes(parse_raw, policy=MAIL_POLICY), parse_raw, 0, message_truncated)], diagnostics
+        return [EmailSource(parse_raw, 0, message_truncated)], diagnostics
     return parse_mbox_messages_with_diagnostics(source_path)
 
 
@@ -153,6 +158,19 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     ``index`` k here, in the collector row and in the source-email-attachment export are the same bytes.
     Subject and body are masked as the file's text is (:func:`~rapidtriage.core.docs.redact_document_text`),
     before the body preview is cut."""
+    try:
+        return _message_summary(source, index, source_path)
+    except MESSAGE_PARSE_ERRORS as exc:
+        return {
+            "index": index,
+            "message_incomplete": True,
+            "message_incomplete_note_ko": f"{index}번째 메일을 해석하지 못했습니다({type(exc).__name__}). 원본을 확인하세요.",
+            "source_offset": source.raw_offset,
+            "attachments": [],
+        }
+
+
+def _message_summary(source: EmailSource, index: int, source_path: Path) -> dict[str, object]:
     message = source.message
     attachments = []
     for attachment_index, (part, payload, provenance) in enumerate(source.attachments(), start=1):

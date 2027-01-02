@@ -7,7 +7,10 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from fastapi import HTTPException
+
 from rapidtriage.api.app.email.attachment_file import _mbox_message, file_attachment
+from rapidtriage.api.app.email.attachments import build_email_attachment_package
 from rapidtriage.api.app.email.messages import parse_mbox_messages_with_diagnostics
 from rapidtriage.api.app.email.preview import build_email_preview
 from rapidtriage.artifacts.cloud import CloudExportProvider
@@ -37,6 +40,26 @@ class MailboxIdentityTests(unittest.TestCase):
                 self.assertEqual(messages[1].raw_offset, raw.index(second))
                 self.assertEqual(_mbox_message(io.BytesIO(raw), 2), second)
                 self.assertEqual([m["Subject"] for m in iter_mail_messages(self.path, "mbox")], ["A", "B"])
+
+    def test_a_broken_mime_header_keeps_its_place_between_readable_messages(self):
+        def package(index):
+            return build_email_attachment_package(
+                run_id="demo", source_path=self.path, suffix=".mbox", message_index=index, attachment_index=1, include_content=True)
+
+        for broken in (b"Content-Disposition: attachment; filename*=utf-8\x00''a.txt",
+                       b"Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain; name*=utf-8\x00''a.txt"):
+            with self.subTest(header=broken):
+                self.path.write_bytes(
+                    b"From a\nSubject: first\n\nhello\n\nFrom b\nSubject: unreadable\n" + broken
+                    + b"\n\nbad\n--b--\nFrom c\nSubject: last\nContent-Type: application/pdf; name=a.pdf\n\nlast")
+                first, failed, last = build_email_preview(self.path, ".mbox")["email"]["messages"]
+                self.assertEqual((first["subject"], failed["index"], last["subject"], last["index"]), ("first", 2, "last", 3))
+                self.assertIn("2번째", failed["message_incomplete_note_ko"])
+                self.assertEqual(package(3)["hashes"]["sha256"], hashlib.sha256(b"last").hexdigest())
+                for read in (package, lambda index: file_attachment(self.path, index, 1)):
+                    with self.assertRaises(HTTPException) as caught:
+                        read(2)
+                    self.assertEqual(caught.exception.status_code, 422)
 
     def test_an_envelope_without_a_full_date_starts_a_message_before_a_mail_header(self):
         for envelope in (b"From joe Sat Jan  3 01:05:34 96\n", b"From joe Sat Jan  3 1996\n"):

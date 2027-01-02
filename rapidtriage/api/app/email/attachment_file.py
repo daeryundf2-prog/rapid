@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import binascii
 import hashlib
 import json
 import logging
@@ -33,6 +32,7 @@ from ..case_workspace import run_output_write_problem
 from ..helpers import resolve_request_reviewer
 from ..search_index_service import run_case, run_case_exists
 from .enclosed import (
+    ATTACHMENT_READ_ERRORS,
     MAX_ENCLOSURE_DEPTH,
     Mail,
     MailAttachment,
@@ -114,7 +114,7 @@ def _chosen(mail: Mail, attachment_index: int, within: Sequence[int]) -> Attachm
                 raise HTTPException(status_code=404, detail="메일이 아닌 첨부에는 첨부가 없습니다")
             mail = attached()
         found = _numbered(mail, attachment_index)
-    except (PstError, OSError, binascii.Error) as exc:
+    except ATTACHMENT_READ_ERRORS as exc:
         raise HTTPException(status_code=422, detail=f"첨부를 읽지 못했습니다: {exc}") from exc
     if found.size is not None and found.size > SAVED_ATTACHMENT_MAX_BYTES:
         raise _too_large("첨부", found.size, SAVED_ATTACHMENT_MAX_BYTES)
