@@ -86,7 +86,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
                             source_hashes=database_copy.hashes,
                             source_format="ios-manifest-db",
                             source_tool="ios-backup",
-                            details=normalize_ios_backup_file(row_dict, validation),
+                            details={**normalize_ios_backup_file(row_dict, validation), **database_copy.citation()},
                         )
     except sqlite3.Error as error:
         validation["sqlite_error"] = str(error)[:240]
@@ -127,6 +127,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
             "timestamp": "",
             "row_count": len(manifest_rows),
             "sqlite_snapshot_provenance": snapshot_provenance,
+            **database_copy.citation(),
             "ios_backup_scope_profile": scope_profile,
             "ios_backup_root_profile": root_profile,
             "ios_backup_deep_parser_manifest": deep_parser_manifest,

@@ -1,5 +1,6 @@
 """Collection of synthetic iOS backup manifests and their companion files."""
 
+import hashlib
 import plistlib
 import sqlite3
 import tempfile
@@ -92,6 +93,27 @@ class BackupCollectionTests(unittest.TestCase):
 
     def source(self, root: Path) -> dict:
         return next(r.details for r in MobileExportProvider().collect(root) if r.artifact_type == "ios-backup-source")
+
+    def test_wal_backed_files_cite_the_snapshot_in_the_row_and_manifest(self):
+        root = self.backup("Backup")
+        path = root / "Manifest.db"
+        wal = root / "Manifest.db-wal"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                PRAGMA journal_mode=WAL;
+                UPDATE Files SET relativePath='Library/SMS/sms.db';
+            """)
+            original = path.read_bytes(), wal.read_bytes()
+            records = list(MobileExportProvider().collect(root))
+            self.assertEqual((path.read_bytes(), wal.read_bytes()), original)
+        row, = [r.details for r in records if r.artifact_type == "ios-backup-file"]
+        self.assertEqual(row["relative_path"], "Library/SMS/sms.db")
+        source = next(r.details for r in records if r.artifact_type == "ios-backup-source")
+        for details in (row, source):
+            snapshot = details["source_snapshot"]
+            self.assertEqual(snapshot, details["ios_backup_parser_manifest"]["source_snapshot"])
+            hashes = {f["name"]: f["sha256"] for f in snapshot["files"]}
+            self.assertEqual(hashes[wal.name], hashlib.sha256(original[1]).hexdigest())
 
     def test_only_an_extra_file_makes_the_manifest_incomplete(self):
         root = self.backup("Backup")
