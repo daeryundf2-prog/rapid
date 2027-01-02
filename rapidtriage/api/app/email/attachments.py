@@ -9,7 +9,6 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ....artifacts.email import attachment_payloads
 from ....core.evidence_text import quote_path as quote
 from ..constants import EMAIL_ATTACHMENT_EXPORT_MAX_BYTES, VIEWER_WORKFLOW_GAP_IDS
 from ..helpers import (
@@ -92,7 +91,7 @@ def build_email_attachment_package(
         raise HTTPException(status_code=404, detail=detail)
     source = sources[message_index - 1]
     message = source.message
-    attachments = attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset)
+    attachments = source.attachments()
     if attachment_index > len(attachments):
         raise HTTPException(status_code=404, detail="attachment_index not found")
     part, payload, provenance = attachments[attachment_index - 1]

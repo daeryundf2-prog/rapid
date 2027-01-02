@@ -3,9 +3,12 @@ import hashlib
 import quopri
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.api.app.email.attachment_file import file_attachment
+from rapidtriage.api.app.email.attachments import build_email_attachment_package
 from rapidtriage.api.app.email.preview import build_email_preview
 from rapidtriage.artifacts.email import EmailArtifactsProvider
 from rapidtriage.artifacts.email_pst import collect_outlook_container
@@ -67,6 +70,33 @@ class MailSourceTests(unittest.TestCase):
                     self.assertEqual((file["within"], file["filename"], file["size"]), ([1], "f.bin", 5))
                     self.assertEqual(b"".join(file_attachment(path, 1, 1, [1]).blocks()), b"abc=1")
                     self.assertEqual(b"".join(file_attachment(path, 1, 1).blocks()), stored)
+
+    def test_short_file_only_message_hashes_only_the_available_bytes(self):
+        raw = b"Subject: file\nContent-Type: application/octet-stream; name=f.bin\n\nABC"
+        path = self.root / "cut.emlx"
+        path.write_bytes(b"%d\n" % (len(raw) + 3) + raw)
+        with zipfile.ZipFile(self.root / "folder.zip", "w") as archive:
+            archive.write(path, path.name)
+        rows = self.messages()
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertTrue(row["message_incomplete"])
+            self.assertEqual(row["incomplete_attachment_count"], 1)
+            self.assertEqual(row["attachments"][0]["hash_scope"], "available-part")
+
+    def test_an_attachment_cut_by_preview_limits_is_not_cited_as_whole(self):
+        raw = b"Subject: file\nContent-Type: application/octet-stream; name=f.bin\n\nABCDEF"
+        for suffix, prefix in ((".eml", b""), (".mbox", b"From a\n")):
+            path = self.root / ("file" + suffix)
+            path.write_bytes(prefix + raw)
+            with self.subTest(suffix=suffix), patch("rapidtriage.api.app.email.messages.EMAIL_PREVIEW_MESSAGE_MAX_BYTES", len(raw) - 3):
+                shown = build_email_preview(path, suffix)["email"]["messages"][0]["attachments"][0]
+                package = build_email_attachment_package(
+                    run_id="example", source_path=path, suffix=suffix, message_index=1, attachment_index=1, include_content=True)
+                for item in (shown, package):
+                    self.assertEqual((item["size"], item["hash_scope"]), (3, "available-part"))
+                self.assertIn(package["incomplete_note_ko"], package["copy_safe_citation"]["text"])
+                self.assertEqual(b"".join(file_attachment(path, 1, 1).blocks()), b"ABCDEF")
 
     def test_quoted(self):
         row = self.pst({(0x0C1A, STRING): "group, unit", (0x0C1F, STRING): '"unit a"@example.test'})

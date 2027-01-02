@@ -36,7 +36,7 @@ MESSAGE_ATTACHMENT_LIMIT = 200
 # --- readpst -----------------------------------------------------------------------------------
 
 
-def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list[dict[str, object]]:
+def mime_attachments(message: EmailMessage, *, raw: bytes | None = None, truncated: bool = False) -> list[dict[str, object]]:
     """Attachments of ``message`` as the ``.eml`` rows list them; an image shown in the body is marked ``inline``.
 
     ``raw`` are the bytes ``message`` was parsed from; with them an enclosed message is hashed as stored in the source.
@@ -44,7 +44,7 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list
     from ..email.message_parts import INCOMPLETE_ATTACHMENT, attachment_payloads
 
     attachments: list[dict[str, object]] = []
-    for part, payload, provenance in attachment_payloads(message, raw=raw, limit=MESSAGE_ATTACHMENT_LIMIT):
+    for part, payload, provenance in attachment_payloads(message, raw=raw, limit=MESSAGE_ATTACHMENT_LIMIT, truncated=truncated):
         try:
             disposition = str(part.get_content_disposition() or "")
             filename = part.get_filename() or ""
@@ -69,7 +69,6 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list
 
 def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes | None = None, truncated: bool = False) -> dict[str, object]:
     from ..email.message_parts import (
-        INCOMPLETE_ATTACHMENT,
         INCOMPLETE_MESSAGE,
         attachment_limit_fields,
         incomplete_fields,
@@ -87,10 +86,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
             html = body_part.get_content_type() == "text/html"
     except (LookupError, ValueError, AttributeError):
         body = ""
-    attachments = mime_attachments(message, raw=raw)
-    # A file-only message has no closing MIME delimiter to reveal a cut at a byte limit.
-    if truncated and attachments and not message.is_multipart():
-        attachments[0].update(INCOMPLETE_ATTACHMENT)
+    attachments = mime_attachments(message, raw=raw, truncated=truncated)
     date_text = header_text(message, "Date")
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
     parsed = parse_mail_date(date_text) if date_text else None

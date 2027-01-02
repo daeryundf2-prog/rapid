@@ -85,7 +85,8 @@ def sender_address_type(value: str) -> str:
 
 
 def attachment_payloads(
-    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0, limit: int = MAX_MESSAGE_ATTACHMENTS
+    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0,
+    limit: int = MAX_MESSAGE_ATTACHMENTS, truncated: bool = False,
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     """(part, hashed bytes, provenance) of every attachment of ``message``, numbered ``index = position + 1``.
 
@@ -94,7 +95,7 @@ def attachment_payloads(
     into the source file); with them an enclosed message is sized and hashed as stored in the source.
     ``provenance["hash_basis"]`` names the hashed byte range (see ``ATTACHMENT_HASH_BASIS``).
     """
-    return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw), limit)
+    return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw), limit, truncated=truncated)
 
 
 INCOMPLETE_ATTACHMENT = {"incomplete": True, "hash_scope": "available-part", "incomplete_note_ko": ATTACHMENT_INCOMPLETE_KO}
@@ -140,6 +141,8 @@ def _attachment_payloads(
     raw_offset: int,
     stored: Mapping[int, tuple[int, int]],
     limit: int = MAX_MESSAGE_ATTACHMENTS,
+    *,
+    truncated: bool = False,
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
     _cut, last = missing_end(message)
@@ -153,19 +156,20 @@ def _attachment_payloads(
         else:
             payload, ended_early = part_bytes(part)
             provenance = {"hash_basis": "decoded-transfer-payload"}
-        if ended_early or id(part) in last:
+        # A file-only message has no closing MIME delimiter to reveal a cut at a byte limit.
+        if ended_early or id(part) in last or (truncated and part is message):
             provenance.update(INCOMPLETE_ATTACHMENT)
         entries.append((part, payload, provenance))
     return entries
 
 
 def attachment_summaries(
-    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0
+    message: EmailMessage, *, raw: bytes | None = None, raw_offset: int = 0, truncated: bool = False
 ) -> list[dict[str, object]]:
     """Entries of ``attachment_payloads``; an image with a Content-ID (signature image) is marked ``inline``
     and an enclosed message (RFC 2046 5.2.1) carries its own headers, body and attachments under
     ``enclosed_message``."""
-    return _attachment_summaries(message, raw, raw_offset, stored_enclosure_spans(message, raw), depth=0)
+    return _attachment_summaries(message, raw, raw_offset, stored_enclosure_spans(message, raw), depth=0, truncated=truncated)
 
 
 def _attachment_summaries(
@@ -175,9 +179,10 @@ def _attachment_summaries(
     stored: Mapping[int, tuple[int, int]],
     *,
     depth: int,
+    truncated: bool = False,
 ) -> list[dict[str, object]]:
     attachments: list[dict[str, object]] = []
-    for index, (part, payload, provenance) in enumerate(_attachment_payloads(message, raw, raw_offset, stored), start=1):
+    for index, (part, payload, provenance) in enumerate(_attachment_payloads(message, raw, raw_offset, stored, truncated=truncated), start=1):
         preview = payload[:EMAIL_ATTACHMENT_PREVIEW_BYTES]
         entry: dict[str, object] = {
             "index": index,

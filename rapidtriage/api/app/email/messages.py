@@ -38,6 +38,10 @@ class EmailSource(NamedTuple):
     message: email.message.EmailMessage
     raw: bytes
     raw_offset: int
+    truncated: bool = False
+
+    def attachments(self) -> list[tuple[email.message.EmailMessage, bytes, dict[str, object]]]:
+        return attachment_payloads(self.message, raw=self.raw, raw_offset=self.raw_offset, truncated=self.truncated)
 
 
 def read_bounded_email_bytes(source_path: Path, *, max_bytes: int | None = None) -> tuple[bytes, dict[str, object]]:
@@ -63,9 +67,10 @@ def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailS
     message_size_truncated_count = 0
     reader = MboxReader(io.BytesIO(raw), message_limit=EMAIL_PREVIEW_MESSAGE_LIMIT, max_bytes=EMAIL_PREVIEW_MESSAGE_MAX_BYTES)
     for record in reader:
-        if record.truncated:
+        truncated = record.truncated or bool(diagnostics["source_truncated"] and record.offset + record.size == len(raw))
+        if truncated:
             message_size_truncated_count += 1
-        messages.append(EmailSource(email.message_from_bytes(record.raw, policy=MAIL_POLICY), record.raw, record.offset))
+        messages.append(EmailSource(email.message_from_bytes(record.raw, policy=MAIL_POLICY), record.raw, record.offset, truncated))
     diagnostics.update(
         {
             "parse_mode": "bounded-mbox",
@@ -83,7 +88,7 @@ def read_email_messages_with_diagnostics(source_path: Path, suffix: str) -> tupl
     if suffix == ".eml":
         raw, diagnostics = read_bounded_email_bytes(source_path)
         parse_raw = raw
-        message_truncated = False
+        message_truncated = bool(diagnostics["source_truncated"])
         if len(parse_raw) > EMAIL_PREVIEW_MESSAGE_MAX_BYTES:
             parse_raw = parse_raw[:EMAIL_PREVIEW_MESSAGE_MAX_BYTES]
             message_truncated = True
@@ -93,11 +98,11 @@ def read_email_messages_with_diagnostics(source_path: Path, suffix: str) -> tupl
                 "message_limit": 1,
                 "message_limit_reached": False,
                 "max_message_bytes": EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
-                "message_size_truncated_count": 1 if diagnostics.get("source_truncated") or message_truncated else 0,
+                "message_size_truncated_count": int(message_truncated),
                 "parsed_message_count": 1,
             }
         )
-        return [EmailSource(email.message_from_bytes(parse_raw, policy=MAIL_POLICY), parse_raw, 0)], diagnostics
+        return [EmailSource(email.message_from_bytes(parse_raw, policy=MAIL_POLICY), parse_raw, 0, message_truncated)], diagnostics
     return parse_mbox_messages_with_diagnostics(source_path)
 
 
@@ -150,9 +155,7 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     before the body preview is cut."""
     message = source.message
     attachments = []
-    for attachment_index, (part, payload, provenance) in enumerate(
-        attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset), start=1
-    ):
+    for attachment_index, (part, payload, provenance) in enumerate(source.attachments(), start=1):
         enclosed = enclosed_files(
             part_attachment(part, payload),
             attachment_index,
