@@ -25,7 +25,7 @@ from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..local_paths import one_spelling
 from ..moved_run import opened_place
 from ..private_files import restrict_to_owner
-from ..run.output_claim import holds_run_results
+from ..run.output_claim import holds_run_results, same_path
 from ..run.plan import (
     MESSAGE_REPORT_STARTED,
     ControlFileError,
@@ -35,11 +35,16 @@ from ..run.plan import (
     plan_counts_brief,
     report_started,
 )
-from ..run.progress import RUN_PROGRESS_FILE_NAME, load_run_progress_view
+from ..run.progress import (
+    RUN_PROGRESS_FILE_NAME,
+    load_run_progress_view,
+    read_run_progress,
+)
 from ..run_summary_file import (
     OUTPUTS_LEFT_OUT,
     PATHS_THERE_KEY,
     RECEIVED_KEY,
+    RUN_SUMMARY_NAME,
     confine_imported_output_dir,
     confine_received_run,
     imported_run_id,
@@ -238,10 +243,8 @@ class RunJobStore:
             if previous is not None:
                 if previous.status not in RETRYABLE_RUN_STATUSES:
                     raise ValueError(RETRY_NOT_ALLOWED_MESSAGE)
-                if request.resume and previous.superseded_by:
-                    if previous.superseded_by not in self._jobs:
-                        raise ValueError(f"이 폴더를 이어받은 처리 작업({previous.superseded_by})이 목록에서 지워졌습니다. 새 폴더에서 다시 실행하세요.")
-                    raise ValueError(SUPERSEDED_MESSAGE.format(previous.superseded_by))
+                if request.resume and (replacement := self._successor_locked(previous)):
+                    raise ValueError(SUPERSEDED_MESSAGE.format(replacement))
             worker = functools.partial(self._execute, prepare_output=prepare_output) if prepare_output else self._execute
             future = self._executor.submit(worker, run_id)
             if previous is not None:
@@ -314,10 +317,46 @@ class RunJobStore:
             return self._jobs[run_id]
 
     def get_for_outputs(self, run_id: str) -> RunJob:
-        job = self.get(run_id)
-        if job.superseded_by:
-            raise RunControlConflict(SUPERSEDED_MESSAGE.format(job.superseded_by))
-        return job
+        with self._lock:
+            job = self._jobs[run_id]
+            if replacement := self._successor_locked(job):
+                raise RunControlConflict(SUPERSEDED_MESSAGE.format(replacement))
+            return job
+
+    def _successor_locked(self, job: RunJob) -> str | None:
+        successor = job.superseded_by
+        if not successor or successor in self._jobs or job.retried_by != successor:
+            return successor
+        return None if self._same_resume_outputs(job, successor) else successor
+
+    @staticmethod
+    def _same_resume_outputs(job: RunJob, successor: str) -> bool:
+        """Check a recorded resume against the folder's writer and evidence identity."""
+        folder = job.output_dir()
+        if folder is None:
+            return False
+        progress = read_run_progress(folder)
+        if progress is None and (folder / RUN_PROGRESS_FILE_NAME).exists():
+            return False
+        writer = (progress or {}).get("run_id")
+        if progress and writer and writer != job.run_id:
+            if writer != successor or progress.get("status") not in ("completed", "cancelled"):
+                return False
+        try:
+            current = json.loads(read_run_summary_bytes(folder / RUN_SUMMARY_NAME))
+        except FileNotFoundError:
+            return not writer or writer == job.run_id
+        except (OSError, ValueError, RecursionError):
+            return False
+        if not isinstance(current, dict):
+            return False
+        root = summary_evidence_root(current)
+        if root and ("\0" in root or not same_path(root, job.request.approved_root or job.request.root)):
+            return False
+        before, now = (job.summary or {}).get("evidence_state"), current.get("evidence_state")
+        if isinstance(before, Mapping) and before.get("digest"):
+            return isinstance(now, Mapping) and before["digest"] == now.get("digest")
+        return True
 
     def read_output(self, run_id: str, output_name: str) -> dict[str, object]:
         output_path = self.output_path(run_id, output_name)
@@ -651,11 +690,21 @@ class RunJobStore:
             self._append_jsonl_locked(self.removed_runs_log_path, self._removed, [record])
             if self._removed_successors is not None:
                 self._removed_successors[run_id] = job.superseded_by if job.origin == "imported" else None
+            previous = self._jobs.get(job.retry_of_run_id) if job.request.resume and job.retry_of_run_id else None
+            if previous is not None and previous.superseded_by != run_id:
+                previous = None
             del self._jobs[run_id]
             try:
+                if previous is not None:
+                    if job.superseded_by:
+                        previous.superseded_by = job.superseded_by
+                    elif self._same_resume_outputs(previous, run_id):
+                        previous.superseded_by = None
                 self._write_state_locked()
             except BaseException:
                 self._jobs[run_id] = job
+                if previous is not None:
+                    previous.superseded_by = run_id
                 raise
             self._futures.pop(run_id, None)
         _invalidate_summary_outputs(job.summary)
@@ -1088,6 +1137,9 @@ class RunJobStore:
                 self._append_jsonl_locked(self.removed_runs_log_path, self._removed, legacy_removed)
         self._jobs = jobs
         for job in jobs.values():
+            if job.superseded_by and not self._successor_locked(job):
+                job.superseded_by = None
+                changed = True
             if job.status in {"cancelled", "interrupted"} and job.summary is None and job.retry_of_run_id:
                 previous = jobs.get(job.retry_of_run_id)
                 cancelled = any(step.get("name") == "prepare" and step.get("status") == "cancelled" for step in job.steps)

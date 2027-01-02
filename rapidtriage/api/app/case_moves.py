@@ -231,7 +231,13 @@ class CaseMoves:
         for jobs in sharing.values():
             # WHY: evidence: a run that goes on from another one writes into the folder of that one, and both share one database of
             # verdicts. Sent twice, a verdict that is given on one of them would be missing on the other.
-            current = [item for item in jobs if not item[0].superseded_by]
+            current = []
+            for job, citation in jobs:
+                try:
+                    self._store.get_for_outputs(job.run_id)
+                except (KeyError, RunControlConflict):
+                    continue
+                current.append((job, citation))
             if not current:
                 missing += [
                     left_out(f"처리 작업 {job.run_id}", f"다른 처리 작업 {job.superseded_by}이 결과 폴더를 이어받아 담지 않음")

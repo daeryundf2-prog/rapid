@@ -13,6 +13,49 @@ from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run_summary_file import RUN_SUMMARY_NAME
 
 
+def test_case_keeps_one_result_after_removing_a_completed_resume(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from rapidtriage.core.run.stages import _run_timeline_stage
+    from tests.test_rapidtriage_case_intake import client_for
+
+    root, out = tmp_path / "자료", tmp_path / "결과"
+    root.mkdir()
+    (root / "invoice.txt").write_text("invoice", encoding="utf-8")
+    state = tmp_path / "runs.json"
+    client, store = client_for(tmp_path, RunJobStore(state_path=state))
+    try:
+        case = client.post("/api/cases", json={"case_number": "A"}).json()["case"]["case_id"]
+        item = client.post(f"/api/cases/{case}/evidence", json={
+            "evidence_number": "1", "source_type": "folder", "path": str(root),
+        }).json()["evidence"]
+        body = {"evidence_citation_id": item["citation_id"], "mode": "fraud", "output_dir": str(out), "wait": True}
+
+        def stop_after_files(input_root, options, state, *args, **kwargs):
+            store.cancel(state.progress.run_id)
+            return _run_timeline_stage(input_root, options, state, *args, **kwargs)
+
+        with patch("rapidtriage.core.run.stages._run_timeline_stage", stop_after_files):
+            first = client.post(f"/api/cases/{case}/runs", json=body).json()["run"]["run_id"]
+        assert store.get(first).status == "cancelled"
+        url = f"/api/runs/{first}"
+        second = client.post(f"{url}/retry", json={"resume": True}).json()["run_id"]
+        store.completion_future(second).result(timeout=60)
+        assert store.get(second).status == "completed"
+        assert client.get(f"{url}/docs").status_code == 409
+        assert client.delete(f"/api/runs/{second}").status_code == 204
+        docs = client.get(f"{url}/docs")
+        assert docs.status_code == 200 and "invoice.txt" in docs.text
+        assert client.get(f"/api/cases/{case}/file").json()["runs"] == 1
+        assert RunJobStore(state_path=state).get(first).superseded_by is None
+        again = client.post(f"{url}/retry", json={"resume": True})
+        assert again.status_code == 202, again.text
+        store.completion_future(again.json()["run_id"]).result(timeout=60)
+    finally:
+        store._executor.shutdown()
+        client.close()
+
+
 def test_a_case_does_not_send_a_later_runs_folder_under_an_earlier_id(tmp_path: Path) -> None:
     store = RunJobStore()
     request = RunRequest(str(tmp_path / "입력"), "fraud", str(tmp_path))

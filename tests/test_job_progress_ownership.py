@@ -11,7 +11,7 @@ import pytest
 
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run.plan import build_run_plan
-from rapidtriage.core.run.progress import RunProgress
+from rapidtriage.core.run.progress import RUN_PROGRESS_FILE_NAME, RunProgress
 
 
 class JobProgressOwnershipTests(unittest.TestCase):
@@ -160,6 +160,71 @@ def test_loading_a_legacy_cancelled_reservation_releases_the_previous_run(tmp_pa
     state.write_text(json.dumps({"runs": [old.to_record(), retry.to_record()]}), encoding="utf-8")
     assert RunJobStore(state_path=state).get_for_outputs("old").superseded_by is None
     assert RunJobStore(state_path=state).get("old").retried_by == "retry"
+
+
+def test_loading_a_removed_resume_restores_only_the_matching_folder(tmp_path):
+    from rapidtriage.core.jobs import RunControlConflict
+    from rapidtriage.core.run_summary_file import RUN_SUMMARY_NAME
+
+    state = tmp_path / "runs.json"
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path))
+    summary = {"root": str(tmp_path), "evidence_state": {"digest": "same"}}
+    old = RunJob("old", request, status="cancelled", superseded_by="retry", retried_by="retry", summary=summary)
+    state.write_text(json.dumps({"runs": [old.to_record()]}), encoding="utf-8")
+    progress = {"run_id": "retry", "status": "completed"}
+    (tmp_path / RUN_PROGRESS_FILE_NAME).write_text(json.dumps(progress), encoding="utf-8")
+    (tmp_path / RUN_SUMMARY_NAME).write_text(json.dumps(summary), encoding="utf-8")
+    reopened = RunJobStore(state_path=state)
+    assert reopened.get_for_outputs("old").superseded_by is None
+    reopened._claim_outputs("different", tmp_path)
+    with pytest.raises(RunControlConflict, match="different"):
+        RunJobStore(state_path=state).get_for_outputs("old")
+
+
+def test_a_fresh_retry_elsewhere_does_not_hide_the_removed_resume_parent(tmp_path):
+    store = RunJobStore()
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path), resume=True)
+    store._jobs["old"] = RunJob("old", request, status="cancelled", superseded_by="retry", retried_by="fresh")
+    store._jobs["retry"] = RunJob("retry", request, status="completed", retry_of_run_id="old")
+    store.remove("retry")
+    assert store.get_for_outputs("old").retried_by == "fresh"
+
+
+def test_failed_removal_keeps_the_resume_in_charge(tmp_path, monkeypatch):
+    from rapidtriage.core.jobs import RunControlConflict
+
+    store = RunJobStore(state_path=tmp_path / "runs.json")
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path), resume=True)
+    store._jobs["old"] = RunJob("old", request, status="cancelled", superseded_by="retry", retried_by="retry")
+    store._jobs["retry"] = RunJob("retry", request, status="completed", retry_of_run_id="old")
+
+    def full():
+        raise OSError("full")
+
+    monkeypatch.setattr(store, "_write_state_locked", full)
+    with pytest.raises(OSError, match="full"):
+        store.remove("retry")
+    with pytest.raises(RunControlConflict, match="retry"):
+        store.get_for_outputs("old")
+    assert store.get_for_outputs("retry").status == "completed"
+
+
+@pytest.mark.parametrize("writer,digest", [("another", "same"), ("retry", "changed")])
+def test_a_removed_resume_cannot_expose_another_writers_files(tmp_path, writer, digest):
+    from rapidtriage.core.jobs import RunControlConflict
+
+    store = RunJobStore()
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path))
+    store._jobs["old"] = RunJob(
+        "old", request, status="cancelled", superseded_by="retry", retried_by="retry",
+        summary={"evidence_state": {"digest": "same"}},
+    )
+    (tmp_path / RUN_PROGRESS_FILE_NAME).write_text(json.dumps({"run_id": writer, "status": "completed"}), encoding="utf-8")
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps({"evidence_state": {"digest": digest}}), encoding="utf-8")
+    with pytest.raises(RunControlConflict):
+        store.get_for_outputs("old")
+    with pytest.raises(ValueError):
+        store.retry("old", resume=True)
 
 
 def test_claim_matches_folder_aliases_and_leaves_other_folders_alone(tmp_path):
