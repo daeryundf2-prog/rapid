@@ -326,8 +326,19 @@ class ReceivedRun(NamedTuple):
 def received_runs(package: Package, folder: Path, digest: str) -> list[ReceivedRun]:
     """Each run of the unpacked package, whose folder is marked as received."""
     found = []
+    seen: set[str] = set()
+
+    def take_id(item: object) -> str:
+        # Both the snapshot lookup and the audit need the original ID, without truncation.
+        value = item.get("run_id") if isinstance(item, Mapping) else None
+        if not isinstance(value, str) or not value.strip() or _said(value, 64) != value or value in seen:
+            raise PackageError("처리 작업 번호가 올바르지 않거나 겹칩니다")
+        seen.add(value)
+        return value
+
     runs = package.manifest.get("runs")
     for run in runs if isinstance(runs, list) else []:
+        run_id = take_id(run)
         place = str(run.get("folder") or "") if isinstance(run, Mapping) else ""
         if not re.fullmatch(r"runs/[1-9][0-9]{0,8}", place) or f"{place}/{RUN_SUMMARY_NAME}" not in package.entries:
             raise PackageError("처리 작업의 요약 파일이 없어 받을 수 없습니다")
@@ -340,11 +351,8 @@ def received_runs(package: Package, folder: Path, digest: str) -> list[ReceivedR
             raise PackageError("이전 처리 작업의 목록이 올바르지 않습니다")
         earlier = []
         for item in listed:
-            run_id = item.get("run_id") if isinstance(item, Mapping) else None
-            if not isinstance(run_id, str) or not run_id.strip() or _said(run_id, 64) != run_id:
-                raise PackageError("이전 처리 작업의 목록이 올바르지 않습니다")
-            earlier.append({key: _said(item.get(key), 64) for key in ("run_id", "status", "started_at", "completed_at")})
-        found.append(ReceivedRun(here, _said(run.get("run_id"), 64), str(run.get("evidence") or ""), earlier))
+            earlier.append({"run_id": take_id(item), **{key: _said(item.get(key), 64) for key in ("status", "started_at", "completed_at")}})
+        found.append(ReceivedRun(here, run_id, str(run.get("evidence") or ""), earlier))
     unnamed = {"/".join(name.split("/", 2)[:2]) for name in package.entries if name.startswith("runs/")} - {
         f"runs/{run.folder.name}" for run in found
     }  # fmt: skip

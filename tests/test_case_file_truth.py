@@ -262,6 +262,14 @@ def test_all_earlier_runs_reach_the_audit_or_the_case_is_refused(given: Path, pc
     for index, invalid in enumerate((["run-1"], " ", "r" * 65)):
         _import(there, with_history(f"bad-id-{index}.rapidcase", [{"run_id": invalid}]), "failed")
         assert _nothing_left(there)
+        path = _changed(
+            given, tmp_path / f"bad-current-{index}.rapidcase", lambda _: None,
+            manifest=lambda head, value=invalid: head["runs"][0].update(run_id=value),
+        )
+        _import(there, path, "failed")
+        assert _nothing_left(there)
+    _import(there, with_history("duplicate.rapidcase", [earlier[0], earlier[0]]), "failed")
+    assert _nothing_left(there)
     result = _import(there, with_history("complete.rapidcase", earlier))["result"]
     received = _audit(there, result["case_id"], "run.received")
     assert [row["run_id"] for row in received["earlier_runs_there"]] == [row["run_id"] for row in earlier]

@@ -77,3 +77,22 @@ def test_broken_note_links_do_not_import_a_partial_case(intake: CaseIntake, dama
     with pytest.raises(CaseDatabaseError):
         intake.receive_case(case_id="C-2", rows=rows, case_root="", actor="", received={}, places={}, runs=[], snapshot=lambda *_: {})
     assert [case["case_id"] for case in intake.list_cases()] == ["C-1"]
+
+
+@pytest.mark.parametrize("damage", ["unknown_id", "duplicate_id", "other_evidence"])
+def test_a_transferred_run_cannot_lose_or_swap_its_snapshot(intake: CaseIntake, tmp_path: Path, damage: str) -> None:
+    from rapidtriage.core.case_db.intake import RunOfCase
+
+    citation = _add_evidence(intake, tmp_path)
+    saved = {"run_id": "original", "evidence_citation_id": citation, "snapshot_json": '{"forced_link":{"reason":"checked"}}'}
+    rows = {**intake.case_rows("C-1"), "runs": [saved]}
+    if damage == "duplicate_id":
+        rows["runs"].append({**saved, "snapshot_json": "{}"})
+    elif damage == "other_evidence":
+        saved["evidence_citation_id"] = "different"
+    linked = RunOfCase("here", "unknown" if damage == "unknown_id" else "original", citation, [])
+    with pytest.raises(CaseDatabaseError, match="처리 작업"):
+        intake.receive_case(
+            case_id="C-2", rows=rows, case_root="", actor="", received={}, places={}, runs=[linked], snapshot=lambda *args: args[-1],
+        )
+    assert [case["case_id"] for case in intake.list_cases()] == ["C-1"]

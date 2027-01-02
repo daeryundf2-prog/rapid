@@ -588,13 +588,19 @@ class CaseIntake:
             _audit(connection, case_id, "case.received", target_type="case", target_id=case_id, actor=actor,
                    params={**received, "case_number_there": wanted, "case_number": number, "evidence": named})
             added = self._case_payload(self._case_row(connection, case_id))
-            fixed = {row.get("run_id", ""): row for row in _rows(rows.get("runs"))}
+            snapshots = _rows(rows.get("runs"))
+            fixed = {row.get("run_id", ""): row for row in snapshots}
+            if len(fixed) != len(snapshots):
+                raise CaseDatabaseError("사건 기록에 같은 처리 작업 번호가 두 번 있습니다")
             for run in runs:
                 if run.evidence_there not in named:
                     raise CaseDatabaseError("어느 증거를 처리했는지 알 수 없는 처리 작업이 있습니다")
                 citation_id = named[run.evidence_there]
                 evidence = self._evidence_payload(connection.execute(f"{_EVIDENCE_SELECT} WHERE e.citation_id = ?", (citation_id,)).fetchone())
-                row = fixed.get(run.run_id_there, {})
+                # A different snapshot could drop or misattribute the examiner's forced-link reason.
+                row = fixed.get(run.run_id_there)
+                if row is None or row.get("evidence_citation_id") != run.evidence_there:
+                    raise CaseDatabaseError("처리 작업의 번호나 증거가 사건 기록과 다릅니다")
                 try:
                     there = json.loads(row.get("snapshot_json") or "{}")
                 except (ValueError, RecursionError):
