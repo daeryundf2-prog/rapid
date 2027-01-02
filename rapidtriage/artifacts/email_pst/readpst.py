@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import email
 import hashlib
+import io
 import os
 import re
 from collections.abc import Mapping
 from email.message import EmailMessage
 from pathlib import Path
 
-from ...core.mail_decoding import parse_mail_date, part_text, unknown_charset
+from ...core.mail_decoding import (
+    parse_mail_date,
+    part_text,
+)
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
+from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .calendar import parse_ics_events, parse_vcards
 from .constants import EXPORT_ITEM_LIMIT, ICS_MAX_BYTES, MBOX_MAX_BYTES
 from .records import (
@@ -30,7 +35,7 @@ MESSAGE_ATTACHMENT_LIMIT = 200
 # --- readpst -----------------------------------------------------------------------------------
 
 
-def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list[dict[str, object]]:
+def mime_attachments(message: EmailMessage, *, raw: bytes | None = None, truncated: bool = False) -> list[dict[str, object]]:
     """Attachments of ``message`` as the ``.eml`` rows list them; an image shown in the body is marked ``inline``.
 
     ``raw`` are the bytes ``message`` was parsed from; with them an enclosed message is hashed as stored in the source.
@@ -38,7 +43,7 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list
     from ..email.message_parts import INCOMPLETE_ATTACHMENT, attachment_payloads
 
     attachments: list[dict[str, object]] = []
-    for part, payload, provenance in attachment_payloads(message, raw=raw, limit=MESSAGE_ATTACHMENT_LIMIT):
+    for part, payload, provenance in attachment_payloads(message, raw=raw, limit=MESSAGE_ATTACHMENT_LIMIT, truncated=truncated):
         try:
             disposition = str(part.get_content_disposition() or "")
             filename = part.get_filename() or ""
@@ -61,19 +66,41 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list
     return attachments
 
 
-def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes | None = None) -> dict[str, object]:
-    from ..email.message_parts import attachment_limit_fields, incomplete_fields
+def _adds_words(markup: str, plain: str) -> bool:
+    """Whether the visible HTML text has a word that ``plain`` lacks at that place; the plain copy can also spell out link targets."""
+    words = re.finditer(r"\w+", plain)
+    return not all(any(word[0] == found[0] for found in words) for word in re.finditer(r"\w+", markup))
 
-    body, charset, html = "", "", False
-    try:
-        body_part = message.get_body(preferencelist=("plain", "html"))
-        if body_part is not None:
-            charset = unknown_charset(body_part)
-            body = part_text(body_part)
-            html = body_part.get_content_type() == "text/html"
-    except (LookupError, ValueError, AttributeError):
-        body = ""
-    attachments = mime_attachments(message, raw=raw)
+
+def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes | None = None, truncated: bool = False) -> dict[str, object]:
+    from ..email.message_parts import (
+        INCOMPLETE_MESSAGE,
+        attachment_limit_fields,
+        incomplete_fields,
+        message_body_parts,
+        unknown_body_charsets,
+    )
+    from ..email.values import strip_html
+
+    bodies = []
+    for part in message_body_parts(message):
+        try:
+            text = part_text(part)
+        except (LookupError, ValueError, AttributeError):
+            continue
+        if isinstance(text, str) and text.strip():
+            bodies.append((text, part.get_content_type() == "text/html"))
+    plain = [text for text, markup in bodies if not markup]
+    if plain:
+        # WHY: evidence: most mail holds the same text twice, as plain text and as HTML; only an HTML copy that says more is part of the body.
+        bodies = [(text, markup) for text, markup in bodies if not markup or all(_adds_words(strip_html(text), copy) for copy in plain)]
+    # WHY: Stripping HTML from a lone body would change its digest.
+    if len(bodies) == 1:
+        body, html = bodies[0]
+    else:
+        body = "\n".join(strip_html(text) if markup else text for text, markup in bodies)
+        html = False
+    attachments = mime_attachments(message, raw=raw, truncated=truncated)
     date_text = header_text(message, "Date")
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
     parsed = parse_mail_date(date_text) if date_text else None
@@ -101,15 +128,15 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
         "attachments": attachments,
         **attachment_limit_fields(message, attachments, limit=MESSAGE_ATTACHMENT_LIMIT),
         **incomplete_fields(message, attachments, raw),
+        **(INCOMPLETE_MESSAGE if truncated else {}),
         "deleted_state": deleted,
-        **body_fields(str(body), html=html),
-        **({"body_unknown_charsets": [charset]} if charset else {}),
+        **body_fields(body, html=html),
+        **unknown_body_charsets(message),
     }
 
 
 def split_mbox(data: bytes) -> list[bytes]:
-    chunks = re.split(rb"(?:^|\n)From [^\n]*\n", data)
-    return [chunk for chunk in chunks if chunk.strip()]
+    return [message.raw for message in MboxReader(io.BytesIO(data), message_limit=None, max_bytes=len(data))]
 
 
 def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, int]]:
@@ -146,10 +173,14 @@ def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> t
                         if counts["messages"] >= EXPORT_ITEM_LIMIT:
                             counts["truncated"] = 1
                             break
-                        parsed = email.message_from_bytes(chunk, policy=HEADER_POLICY)
-                        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=chunk)  # type: ignore[arg-type]
-                        message["export_item"] = f"{item}#{index + 1}"
-                        rows = message_records(message, base=base)
+                        try:
+                            parsed = email.message_from_bytes(chunk, policy=HEADER_POLICY)
+                            message = mbox_message(parsed, folder=folder, deleted=deleted, raw=chunk)  # type: ignore[arg-type]
+                            message["export_item"] = f"{item}#{index + 1}"
+                            rows = message_records(message, base=base)
+                        except MESSAGE_PARSE_ERRORS:
+                            counts["errors"] += 1
+                            continue
                         counts["messages"] += 1
                         counts["attachments"] += len(rows) - 1
                         records.extend(rows)

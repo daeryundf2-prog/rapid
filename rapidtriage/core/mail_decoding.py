@@ -36,6 +36,15 @@ _KOREAN_HEADER_LABEL = re.compile(
 )
 
 
+_CLOCK_OFFSET = re.compile(r"(?<!\d)\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\s*([+-])(\d{2}):?(\d{2})(?!\d)")
+
+
+def invalid_time_offset(value: str) -> bool:
+    """Both datetime and the mail parser carry excess offset minutes into the hour."""
+    zone = _CLOCK_OFFSET.search(value)
+    return zone is not None and (int(zone[2]) >= 24 or int(zone[3]) >= 60)
+
+
 class _DateParsing:
     """A date whose numbers overflow ``datetime`` keeps its text and gets a defect, as any other invalid date does.
 
@@ -46,8 +55,10 @@ class _DateParsing:
     @classmethod
     def parse(cls, value, kwds):  # type: ignore[no-untyped-def]
         try:
+            if isinstance(value, str) and invalid_time_offset(value):
+                raise ValueError
             super().parse(value, kwds)
-        except OverflowError:
+        except (ValueError, OverflowError):
             DateHeader.parse("", kwds)
             kwds["defects"][-1] = errors.InvalidDateDefect("Invalid date value or format")
             kwds["decoded"] = value
@@ -167,18 +178,25 @@ def enclosed_mail_bytes(part: EmailMessage, stored: bytes) -> bytes:
     return stored
 
 
-def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) -> Iterator[EmailMessage]:
+def is_named_part(message: EmailMessage, part: EmailMessage) -> bool:
+    """A file name on a child identifies a file. A root text part may name the body itself."""
+    return part is not message and bool(part.get_filename())
+
+
+def iter_attachment_parts(
+    message: EmailMessage, parts: Iterable[EmailMessage], *, body_parts: set[EmailMessage] | None = None
+) -> Iterator[EmailMessage]:
     """The files and enclosed messages among ``parts``, a top-down walk of ``message``.
 
     RFC 2183 2: Content-Disposition is optional, so a part without ``attachment`` counts when it has a file
-    name or is no text. Not listed: unnamed alternatives of the body (RFC 2046 5.1.4) and unnamed text.
+    name or is no text. When the reader supplies its body selection, also list any text outside it.
     A message that is itself one file (not multipart, no text) is that file.
     """
     alternatives: set[int] = set()
     for part in parts:
         if part.get_content_type() == "multipart/alternative" and part.is_multipart():
             alternatives.update(id(child) for child in part.iter_parts())
-        if part is message and part.is_multipart():
+        if part is message and part.is_multipart() and not is_enclosed_message(part):
             continue
         maintype = part.get_content_maintype()
         if part.get_content_disposition() == "attachment" or is_enclosed_message(part):
@@ -186,7 +204,7 @@ def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) 
         elif part.is_multipart() or maintype == "multipart":
             continue
         elif maintype == "text":
-            if part is not message and part.get_filename():
+            if is_named_part(message, part) or (body_parts is not None and part not in body_parts and part.get_payload()):
                 yield part
         elif id(part) not in alternatives or part.get_filename():
             yield part
@@ -263,11 +281,23 @@ def parse_mail_date(value: str) -> dt.datetime | None:
     A leap second (``10:00:60``) reads as second 59, as in a calendar file.
     """
     # WHY: format: exports and some mailers write ``1:30:00 PM +0900``; the parser takes PM for an unknown zone and stops there.
-    clock = _MERIDIEM_CLOCK.sub(_day_clock, value, count=1)
+    clock = _MERIDIEM_CLOCK.sub(_day_clock, value, count=1).strip()
+    if invalid_time_offset(clock):
+        return None
+    clock = re.sub(r"([\sT]\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1)
     try:
-        moment = parsedate_to_datetime(re.sub(r"(\s\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1))
+        if re.match(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:", clock):
+            # WHY: Python 3.10 expects an attached ±HH:MM offset even when mail exports include a space.
+            if clock.endswith("Z"):
+                clock = clock[:-1].rstrip() + "+00:00"
+            elif zone := re.search(r"([+-]\d{2}):?(\d{2})$", clock):
+                clock = clock[:zone.start()].rstrip() + f"{zone[1]}:{zone[2]}"
+            return dt.datetime.fromisoformat(clock)
+        clock = re.sub(r"([+-]\d{2}):?(\d{2})(?=\(|\s|$)", r"\1\2", clock, count=1)
+        clock = re.sub(r"([+-]\d{4})(?=\()", r"\1 ", clock, count=1)
+        moment = parsedate_to_datetime(clock)
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
-    if moment.tzinfo is None and re.search(r"\s-0000\s*(?:\(|$)", value):
+    if moment.tzinfo is None and re.search(r"\s-0000\s*(?:\(|$)", clock):
         return moment.replace(tzinfo=dt.timezone.utc)
     return moment

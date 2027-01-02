@@ -47,10 +47,7 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
 
 def extract_email_text_body(message: email.message.Message) -> str:
     """Join body sections in MIME order, selecting one rendition of each alternative."""
-    bodies = list(message_body_parts(message))
-    if not message.is_multipart() and message.get_content_type() in {"text/plain", "text/html"}:
-        bodies = [message]
-    allowed = {id(part) for part in bodies}
+    allowed = {id(part) for part in message_body_parts(message)}
 
     def render(part: email.message.Message, depth: int = 0) -> str:
         if depth > MAX_BODY_DEPTH:

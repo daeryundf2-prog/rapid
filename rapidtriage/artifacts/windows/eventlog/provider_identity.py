@@ -9,6 +9,11 @@ from ....core.eventlog_channels import SCM_PROVIDERS
 # category: 104 from Kernel-Cache, 1/3/22 from non-Sysmon providers, or 21/24
 # from non-TerminalServices providers stay generic "event" (parser-quality r1 C3).
 PROVIDER_SECURITY_AUDITING = "Microsoft-Windows-Security-Auditing"
+SECURITY_LOGON_PROVIDERS = frozenset({
+    PROVIDER_SECURITY_AUDITING.casefold(),
+    "microsoft windows security auditing.",
+    "microsoft windows security auditing",
+})
 PROVIDER_EVENTLOG = "Microsoft-Windows-Eventlog"
 PROVIDER_SERVICE_CONTROL_MANAGER = "Service Control Manager"
 PROVIDER_TERMINAL_LSM = "Microsoft-Windows-TerminalServices-LocalSessionManager"

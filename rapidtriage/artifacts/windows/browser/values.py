@@ -191,6 +191,14 @@ def browser_int(value: object) -> int | None:
         return None
 
 
+def browser_flag(value: object) -> bool | None:
+    return {0: False, 1: True}.get(browser_int(value))
+
+
+def column_presence(columns: set[str], name: str) -> str:
+    return f"length({name}) > 0" if name in columns else "NULL"
+
+
 def row_number(value: object) -> int | None:
     """Row id of a table; None for a cell that holds no whole number."""
     return value if isinstance(value, int) else browser_int(value)
@@ -255,10 +263,3 @@ def chromium_transition_profile(value: object) -> dict[str, object]:
 def select_columns(connection: sqlite3.Connection, table: str, wanted: Sequence[str]) -> str:
     present = sqlite_table_columns(connection, table)
     return ", ".join(column_or_null(present, name) for name in wanted)
-
-
-def first_existing(paths: Sequence[Path]) -> Path | None:
-    for path in paths:
-        if path.is_file():
-            return path
-    return None

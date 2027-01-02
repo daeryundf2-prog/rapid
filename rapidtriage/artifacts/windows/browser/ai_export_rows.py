@@ -17,7 +17,7 @@ from ..._shared import JSON_READ_ERRORS, normalize_key, stable_json_sha256
 from ..common import isoformat_from_timestamp
 from .ai_storage import role_to_direction, useful_conversation_text
 from .constants import MAX_AI_CONVERSATION_ROWS
-from .urls import detect_ai_service
+from .urls import infer_ai_service_from_text
 
 MESSAGE_TEXT_KEYS = ("content", "text", "message", "body", "parts")
 CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
@@ -437,8 +437,8 @@ def infer_ai_service_from_payload(value: Any) -> str:
     if not isinstance(value, Mapping):
         return ""
     for key in ("service", "provider", "source", "product", "model", "model_slug"):
-        service = detect_ai_service(str(value.get(key) or ""), "")
+        service = infer_ai_service_from_text(str(value.get(key) or ""))
         if service:
             return service
     title = str(value.get("title") or value.get("name") or "")
-    return detect_ai_service(title, "")
+    return infer_ai_service_from_text(title)

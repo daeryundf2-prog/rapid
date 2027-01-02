@@ -22,6 +22,8 @@
   경로가 짧은 새 출력 폴더에 다시 처리하세요. 검색 색인과 휴지통에서도 이런 파일이 원본에 없다고 단정하지 않습니다.
 - Mac에서 예전 사건을 다시 처리할 때 증거가 같은지 확인할 수 없으면 이전 판정과 책갈피를 따로 보여 줍니다.
   보고서에 넣기 전에 해당 기록을 확인하세요.
+- 예전 사건을 열면 저장한 결과가 그대로 보입니다. 아래 수정 사항을 반영하려면 원본을 다시 처리하세요.
+  중간에 멈춘 작업은 **이어서 실행**을 쓰면 바뀐 부분을 다시 읽습니다. 다시 처리한 뒤에는 값이 달라져 검토 표시가 옮겨지지 않은 행을 확인하세요.
 
 - 파일 추출 of several files goes on past one that cannot be read, and lists it with the reason. One such file stopped it with an error.
 
@@ -38,6 +40,15 @@
 - 제출할 수 있는 항목 수와 해시·출처가 빠진 항목을 바로잡았습니다. 내보낸 목록의 표지에는 읽지 못한 자료가 모두 표시됩니다.
 - 추출이나 내보내기 도중 쓰기가 끊겨도 기존 사본을 보존합니다. 다른 USB를 연결한 뒤 원본이 같은지 확인할 수 없으면 새 출력 폴더를 안내합니다.
 - 너무 짧아 읽을 수 없는 E01·Ex01은 접수할 때 알립니다. RAW 이미지에서는 빠진 조각과 암호화된 파티션을 구분해 안내합니다.
+- 휴대폰 문자 표의 첫 줄이 길거나 텔레그램 대화에 사진과 알림이 섞여도 읽을 수 있는 메시지를 남깁니다.
+  휴대폰 백업이나 문자 표를 끝까지 읽지 못하면 처리 결과에 알립니다.
+- 윈도우에서 계정이 다른 사람의 로그오프나 권한을 하나로 묶지 않습니다. USB 장치가 여럿이면 번호 일부만 보고 한 대를 고르지 않습니다.
+- 윈도우 설치 기록의 101번째 이후 USB 장치도 목록에 나옵니다. 바로가기의 아이콘 경로를 열어 본 파일로 잘못 표시하지 않습니다.
+- 브라우저의 주소 표를 읽지 못해도 다른 표에 남은 방문과 다운로드를 보여 줍니다. 방문하지 않은 북마크나 뉴스 제목만으로 사이트 방문을 세지 않습니다.
+- 메일 한 통이 깨져도 뒤의 메일과 첨부를 읽습니다. 잘린 첨부의 해시에는 읽은 부분만 계산했다고 표시합니다.
+  전달한 메일과 첨부 문서 안의 링크를 보낸 사람이 본문에 쓴 링크와 구분합니다.
+- SQLite 미리보기에서 사용 중인 페이지를 삭제 후보로 잘못 세던 경우를 줄였습니다. SQLite와 메일 변환 보고서가 원본을 덮어쓰는 경우에는 작업을 막습니다.
+
 - `rapidtriage verify` passes the unchanged folder of a case that came from another PC. It failed on the mark that the import puts there.
 - A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
 - A `$MFT` bitmap that cannot be read whole is told: 처리 문제 says that missing files could not be looked for. Nothing was said.

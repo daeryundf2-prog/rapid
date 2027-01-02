@@ -11,7 +11,7 @@ from email.utils import getaddresses, parseaddr
 from typing import NamedTuple
 
 from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
-from ..mail_decoding import parse_mail_date
+from ..mail_decoding import invalid_time_offset, parse_mail_date
 from .base import (
     WALL_CLOCK,
     FlagContext,
@@ -144,6 +144,8 @@ def header_date(row: RowView) -> dt.datetime | None:
         return None
     moment = parse_mail_date(text)
     if moment is None:
+        if invalid_time_offset(text):
+            return None
         return parse_time(text, UNDECLARED_WALL_CLOCK_TIMEZONE)  # ISO-8601 (normalised PST rows)
     return moment if moment.tzinfo else moment.replace(tzinfo=WALL_CLOCK)
 
@@ -480,7 +482,9 @@ def account_address(mailbox: str) -> str:
 
 def message_time(row: RowView) -> dt.datetime | None:
     """Submit / delivery time of a normalised PST row, else the Date header."""
-    return row.time("submit_time", "delivery_time") or header_date(row) or row.time("date")
+    moment = row.time("submit_time", "delivery_time") or header_date(row)
+    # WHY: Generic timestamp parsing could accept a Date header with an invalid offset.
+    return moment if moment is not None or isinstance(row.get("date"), str) else row.time("date")
 
 
 def mailbox_time(row: RowView, now: dt.datetime) -> dt.datetime | None:
@@ -592,7 +596,7 @@ class ExternalBulkAttachments(Rule):
             external = sorted({target for target in fact.targets if org_domain(target.rsplit("@", 1)[-1]) != owner_org})
             if external:
                 try:
-                    day = (fact.moment if is_wall_clock(fact.moment) else fact.moment + offset).date()
+                    day = (fact.moment if is_wall_clock(fact.moment) else fact.moment.astimezone(dt.timezone.utc) + offset).date()
                 except OverflowError:
                     day = fact.moment.date()
                 days[(fact.mailbox, day)].append((fact.ref, fact.count, external))

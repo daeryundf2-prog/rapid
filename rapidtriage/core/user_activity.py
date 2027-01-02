@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import re
+import stat
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
@@ -377,10 +378,16 @@ def classify_row(
     user_raw, direct, basis = classify_user(details, evidence_roots)
     target = _first_present(details, rule.target_fields)
     category = rule.category
+    if kind == "recent-files":
+        attributes = details.get("file_attributes")
+        if details.get("target_is_directory") is True or (isinstance(attributes, int) and attributes & stat.FILE_ATTRIBUTE_DIRECTORY):
+            category = FOLDER_OPEN
     if category == WEB_VISIT and target.lower().startswith("file:"):
         # WHY: evidence semantics: browser history also keeps local files that were opened, which are no web visits.
         category = DOCUMENT_OPEN
     other = next(((name, label) for name, label in rule.other_times if details.get(name)), ("", ""))
+    if category == FOLDER_OPEN and other[0] == "target_modified_at":
+        other = (other[0], "대상 폴더 수정 시각")
     time_field = next((name for name in rule.time_fields if details.get(name) not in (None, "")), "")
     app = rule.app_literal or _first_present(details, rule.app_fields)
     return ActivityRow(

@@ -346,7 +346,7 @@ def handle_known_good_index(args: argparse.Namespace, parser: argparse.ArgumentP
 def handle_email_external_parse(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_email_external_parse(
-                source_path=resolved_path(args.source),
+                source_path=Path(args.source),
                 output_dir=resolved_path(args.output_dir),
                 preferred_tool=args.preferred_tool,
                 timeout_seconds=args.timeout_seconds,

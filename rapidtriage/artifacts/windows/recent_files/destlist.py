@@ -6,6 +6,8 @@ import re
 import struct
 import uuid
 from collections.abc import Mapping, Sequence
+from ipaddress import ip_address
+from pathlib import PureWindowsPath
 
 from ....core.filetime import filetime_to_iso_7
 from ..._shared import filetime_to_iso, stable_json_sha256
@@ -167,7 +169,7 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
         }
 
     lnk_stream_names = {
-        str(stream.get("name") or "")
+        str(stream.get("name") or "").casefold()
         for stream in ole_streams
         if str(stream.get("name") or "").lower() != "destlist"
     }
@@ -538,6 +540,75 @@ def unique_stream_starts(destinations: Sequence[Mapping[str, object]]) -> dict[s
     return {name: index for name, index in starts.items() if index >= 0}
 
 
+def _comparison_path(path: str) -> PureWindowsPath:
+    if path.startswith("\\\\?\\"):
+        if path[4:8].lower() == "unc\\":
+            path = "\\\\" + path[8:]
+        elif path[5:7] == ":\\":
+            path = path[4:]
+    return PureWindowsPath(path)
+
+
+def _same_component(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    for short, long in ((left, right), (right, left)):
+        match = re.fullmatch(r"([^ .~]{1,6})~[1-9][0-9]*(\.[^ .]{1,3})?", short)
+        if match and len(short.split(".")[0]) <= 8 and "~" not in long:
+            stem, dot, extension = long.rpartition(".")
+            if not dot:
+                stem, extension = long, ""
+            suffix = "." + extension[:3] if extension else ""
+            return stem.replace(" ", "").replace(".", "").startswith(match[1]) and suffix == (match[2] or "")
+    return False
+
+
+def _ip_host(host: str) -> bool:
+    try:
+        ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _possible_alias(left: PureWindowsPath, right: PureWindowsPath) -> bool:
+    """Compare only the two spellings found under one DestList number, without resolving any host."""
+    a, b = left.drive.lower(), right.drive.lower()
+    parts, other = left.parts[1:], right.parts[1:]
+    if a != b:
+        if not a.startswith("\\\\"):
+            a, b, parts, other = b, a, other, parts
+        if not a.startswith("\\\\"):
+            return False
+        host, _, share = a[2:].partition("\\")
+        if not share or host in {"?", "."}:
+            return False
+        if b.startswith("\\\\"):
+            server, _, folder = b[2:].partition("\\")
+            if share != folder or server in {"?", "."} or _ip_host(host) == _ip_host(server):
+                return False
+        elif len(other) == len(parts) + 1:
+            parts = (share, *parts)
+    return len(parts) == len(other) and all(_same_component(x.lower(), y.lower()) for x, y in zip(parts, other))
+
+
+def destlist_path_conflict(entry: Mapping[str, object], destination: Mapping[str, object]) -> bool:
+    recorded = str(entry.get("path") or entry.get("path_candidate") or "")
+    target = str(destination.get("target_path") or "")
+    if not recorded or not target or recorded == target:
+        return False
+    left, right = _comparison_path(recorded), _comparison_path(target)
+    if not left.is_absolute():
+        return False
+    if right.is_absolute():
+        if left == right:
+            return False
+        number = entry.get("entry_number")
+        same_entry = isinstance(number, int) and f"{number:x}" == str(destination.get("stream_name") or "").lower()
+        return not (same_entry and _possible_alias(left, right))
+    return bool(left.name and right.name and right.name != ".." and left.name.lower() != right.name.lower())
+
+
 def enrich_destinations_with_destlist_candidates(
     destinations: list[dict[str, object]],
     destlist_candidates: object,
@@ -561,6 +632,9 @@ def enrich_destinations_with_destlist_candidates(
         if len(matches) != 1:
             continue
         match = matches[0]
+        if destlist_path_conflict(match, destinations[index]):
+            destinations[index]["destlist_path_conflict"] = True
+            continue
         destinations[index].update(
             {
                 "destlist_entry_index_candidate": match.get("index"),
