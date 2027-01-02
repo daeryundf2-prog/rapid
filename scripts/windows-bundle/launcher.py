@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import hashlib
 import os
 import socket
@@ -65,8 +66,11 @@ def take_lock(descriptor: int) -> bool:
     os.lseek(descriptor, LOCK_OFFSET, os.SEEK_SET)
     try:
         msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-    except OSError:
-        return False
+    except OSError as exc:
+        winerror = getattr(exc, "winerror", None)
+        if winerror == 33 or (winerror is None and exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}):
+            return False
+        raise
     return True
 
 
@@ -156,9 +160,16 @@ def start(argv: list[str]) -> int:
 def serve(args: argparse.Namespace, lock: int) -> int:
     from rapidtriage.cli import app_main
 
-    if not take_lock(lock):
-        os.lseek(lock, 0, os.SEEK_SET)
-        running = os.read(lock, 16).decode("ascii", errors="replace")
+    try:
+        acquired = take_lock(lock)
+        if not acquired:
+            os.lseek(lock, 0, os.SEEK_SET)
+            running = os.read(lock, 16).decode("ascii", errors="replace")
+    except OSError as exc:
+        return fail(f"콘솔 잠금 파일을 확인할 수 없습니다 ({exc}).", "드라이브 연결과 폴더 권한을 확인한 뒤 다시 실행하세요.")
+    if not acquired:
+        if not running.isdecimal() or not 1 <= int(running) <= 65535:
+            return fail("콘솔 잠금 파일에서 포트 번호를 확인할 수 없습니다.", "먼저 시작한 콘솔 창을 확인하고 잠시 뒤 다시 실행하세요.")
         if not (args.no_browser or os.environ.get("RAPIDTRIAGE_NO_BROWSER")) and ask_to_open_browser(running):
             print("RapidTriage가 이미 실행 중이어서 그 화면을 브라우저에 다시 열었습니다.")
             return 0
