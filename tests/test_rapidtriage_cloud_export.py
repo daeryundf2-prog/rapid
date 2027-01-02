@@ -21,6 +21,15 @@ from rapidtriage.cli import build_parser, main
 
 
 class RapidTriageCloudExportTests(unittest.TestCase):
+    def test_mail_in_a_parent_folder_does_not_turn_an_icloud_account_into_mail(self) -> None:
+        from rapidtriage.artifacts.cloud.icloud_export import icloud_product_family
+
+        for root in ("/cases/mail-review/Apple", r"C:\검토\mail-review\Apple"):
+            with self.subTest(root=root):
+                source = f"{root}/Apple ID Account Information.json"
+                self.assertEqual(icloud_product_family(service="apple-export", artifact_type="cloud-account", source_path=source), "account")
+                self.assertEqual(icloud_product_family(service="apple-export", artifact_type="cloud-mail", source_path=source), "icloud-mail")
+
     def test_parser_exposes_cloud_export_collector_kind(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
