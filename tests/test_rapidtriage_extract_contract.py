@@ -218,6 +218,25 @@ with copy_stage(Path(sys.argv[1])) as staged:
                 self.assertEqual(error.exception.code, 2)
                 self.assertEqual(target.read_bytes(), b"1200")
 
+    def test_delayed_write_error_cannot_publish_a_new_copy_or_replace_a_previous_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "copies"
+            out.mkdir()
+            source = root / "note.txt"
+            source.write_bytes(b"complete in cache")
+            target = out / source.name
+            payload = {"command": "files", "root": tmp, "candidates": [{"path": source.name}]}
+            for overwrite in (False, True):
+                if overwrite:
+                    target.write_bytes(b"previous")
+                with patch("rapidtriage.core.extract.os.fsync", side_effect=OSError(errno.EIO, "write failed")):
+                    with self.assertRaisesRegex(OSError, "write failed"):
+                        run_extract(root / "files.json", out, payload=payload, overwrite=overwrite)
+                self.assertEqual(list(out.iterdir()), [target] if overwrite else [])
+                if overwrite:
+                    self.assertEqual(target.read_bytes(), b"previous")
+
     def test_interrupted_copy_leaves_the_previous_export_or_a_clean_retry(self) -> None:
         def interrupted(source: Path, target: Path) -> None:
             target.write_bytes(source.read_bytes()[:4096])
