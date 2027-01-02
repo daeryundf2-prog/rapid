@@ -12,7 +12,7 @@ from pathlib import Path
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from .._shared import optional_text
 from .._written_time import DayMonthOrder, is_clock_only, is_day_only
-from .constants import TIMESTAMP_KEYS
+from .constants import CSV_SUFFIXES, TIMESTAMP_KEYS
 from .helpers import csv_message_timestamp, first_value
 
 # WHY: export format: a Telegram file has the exact UTC timestamp beside the local one; a report may split date and clock.
@@ -46,7 +46,7 @@ class ExportTimes:
     """Reads the time cells of the rows of one export file."""
 
     def __init__(self, path: Path, rows: Sequence[Mapping[str, object]] = ()) -> None:
-        self._csv = path.suffix.lower() == ".csv"
+        self._csv = path.suffix.lower() in CSV_SUFFIXES
         self._order = DayMonthOrder(lambda: rows)
 
     def cell(self, value: object) -> dict[str, str]:

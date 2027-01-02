@@ -20,6 +20,7 @@ from .constants import (
     CONTACT_MOBILE_KEYS,
     CONTACT_NAME_KEYS,
     CONTACT_PHONE_KEYS,
+    CSV_SUFFIXES,
     FILE_KEYS,
     HEALTH_KEYS,
     LOCATION_KEYS,
@@ -70,7 +71,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     # WHY: format: a JSON log names every field of its schema on every line; an empty party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
     filled = present = keys
-    if path.suffix.lower() != ".csv":
+    if path.suffix.lower() not in CSV_SUFFIXES:
         present = {key for key, value in row.items() if value is not None}
         filled = {key for key in present if not isinstance(row[key], str) or row[key].strip()}
     message_fields = present if filled.intersection(MESSAGE_KEYS) else filled

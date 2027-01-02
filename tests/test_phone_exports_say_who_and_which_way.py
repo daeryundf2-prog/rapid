@@ -31,6 +31,31 @@ class PhoneExportTests(unittest.TestCase):
     def facts(self, kind: str, *names: str) -> list[tuple[object, ...]]:
         return [tuple(row.get(name, "") for name in names) for row in self.rows(kind)]
 
+    def test_standalone_tables_use_the_header_separator(self) -> None:
+        self.put("messages.tsv", "date\ttext\tsender\n2026-03-10\thi\t01000000000\n")
+        self.put("calls.csv", "number;date;duration;type\n01000000000;1773120000000;12;1\n")
+        self.put("SMS.tsv", "date|text|sender\n2026-03-10|test|01000000000\n")
+        self.assertEqual(self.facts("mobile-message", "message_text"), [("hi",)])
+        self.assertEqual(self.facts("mobile-call", "call_type"), [("수신",)])
+        self.assertIn("SMS.tsv", str(self.provider.not_read))
+
+    def test_phone_table_separator_comes_from_the_header(self) -> None:
+        self.put("x.ufd", "")
+        for ext, sep in (("tsv", "\t"), ("csv", ";")):
+            with self.subTest(ext=ext):
+                self.put(f"SMS.{ext}", "address|date|type|body\n01000000000|1773120000000|1|".replace("|", sep)
+                         + '"a,;\t""b""\nend"\n', "utf-16")
+                self.put(f"calls.{ext}", "number|date|duration|type\n01000000000|1773120000000|12|1\n".replace("|", sep))
+                self.assertEqual(self.facts("mobile-message", "message_text", "direction"), [('a,;\t"b"\nend', "incoming")])
+                self.assertEqual(self.facts("mobile-call", "call_type"), [("수신",)])
+            for path in self.root.glob(f"*.{ext}"):
+                path.unlink()
+
+    def test_unrecognized_separator_reaches_collection_results(self) -> None:
+        self.put("x.ufd", "")
+        self.put("SMS.csv", "address|date|body\n01000000000|2026-03-10|test\n")
+        self.assertRegex(str(self.rows("collection-error")), "delimiter|separator")
+
     def test_the_direction_of_an_android_message(self) -> None:
         self.put("x.ufd", "")
         lines = "".join(f"0101111000{kind},,1773120000000,{kind},글{kind}\n" for kind in (1, 2, 3, 5, 9))
