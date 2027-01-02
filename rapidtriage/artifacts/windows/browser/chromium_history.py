@@ -151,25 +151,25 @@ def extract_chromium_history_and_downloads(
 
 
 def _chromium_history(connection: sqlite3.Connection) -> list[dict[str, object]]:
-    has_visits = sqlite_table_exists(connection, "visits")
     url_columns = sqlite_table_columns(connection, "urls")
     last_visit = "urls.last_visit_time" if "last_visit_time" in url_columns else "NULL"
     typed_count = "urls.typed_count" if "typed_count" in url_columns else "NULL"
-    # WHY: format: ``visits`` has no visit_duration before Chrome 20.
-    visit_duration = column_or_null(sqlite_table_columns(connection, "visits"), "visit_duration")
-    visit_join = (
-        f"""
+    visit_join = ""
+    metadata = "NULL AS matched_time, NULL AS transition, NULL AS visit_duration"
+    if "last_visit_time" in url_columns and sqlite_table_exists(connection, "visits"):
+        fields = select_columns(connection, "visits", ("url", "visit_time", "transition", "visit_duration"))
+        # A URL's last visit may be missing or shared by several visit rows.
+        visit_join = f"""
             LEFT JOIN (
-                SELECT url, transition, {visit_duration}, MAX(visit_time) AS max_visit_time
-                FROM visits
-                GROUP BY url
-            ) AS latest_visit ON latest_visit.url = urls.id
+                SELECT v.url, v.visit_time, v.transition, v.visit_duration
+                FROM (SELECT {fields} FROM visits) AS v
+                JOIN urls AS u ON u.id = v.url AND u.last_visit_time = v.visit_time
+                WHERE v.visit_time > 0
+                GROUP BY v.url, v.visit_time
+                HAVING COUNT(*) = 1
+            ) AS matched ON matched.url = urls.id AND matched.visit_time = urls.last_visit_time
         """
-        if has_visits
-        else ""
-    )
-    transition_column = "latest_visit.transition" if has_visits else "NULL"
-    duration_column = "latest_visit.visit_duration" if has_visits else "NULL"
+        metadata = "matched.visit_time AS matched_time, matched.transition, matched.visit_duration"
     history_rows = []
     for row in connection.execute(
         f"""
@@ -180,8 +180,7 @@ def _chromium_history(connection: sqlite3.Connection) -> list[dict[str, object]]
             urls.visit_count AS visit_count,
             {typed_count} AS typed_count,
             {last_visit} AS last_visit_time,
-            {transition_column} AS transition,
-            {duration_column} AS visit_duration
+            {metadata}
         FROM urls
         {visit_join}
         WHERE urls.url IS NOT NULL AND urls.url != ''
@@ -203,7 +202,7 @@ def _chromium_history(connection: sqlite3.Connection) -> list[dict[str, object]]
             # 0 is Chromium's LINK core; only NULL is unknown.
             "transition": "" if row["transition"] is None else str(row["transition"]),
             "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
-            "visit_duration_micros": numbers["visit_duration_micros"],
+            "visit_duration_micros": numbers["visit_duration_micros"] if row["matched_time"] is not None else None,
             "query_hint": extract_query_hint(row["url"] or ""),
             **unread,
         })

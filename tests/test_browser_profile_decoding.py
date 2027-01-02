@@ -618,6 +618,25 @@ class CloudSyncDatabaseTests(_Temp):
 
 
 class LegacyChromiumDownloadTests(_Temp):
+    def test_only_a_unique_visit_at_the_recorded_time_supplies_transition_and_duration(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(f"""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+                INSERT INTO urls VALUES(1, 'https://a.test/', '', 2, {WEBKIT_US}),
+                                       (2, 'https://b.test/', '', 2, {WEBKIT_US}),
+                                       (3, 'https://c.test/', '', 2, {WEBKIT_US});
+                INSERT INTO visits VALUES(1, 1, {WEBKIT_US - 1}, 1, 123),
+                                         (2, 2, {WEBKIT_US}, 1, 456), (3, 2, {WEBKIT_US}, 8, 789),
+                                         (4, 3, {WEBKIT_US}, 0, 321), (5, 3, {WEBKIT_US + 1}, 1, 654);
+            """)
+        history, _ = extract_chromium_history_and_downloads(path)
+        self.assertEqual(
+            [(r["source_row_id"], r["transition_core"], r["visit_duration_micros"]) for r in history],
+            [(1, "", None), (2, "", None), (3, "LINK", 321)],
+        )
+
     def test_partial_url_table_does_not_hide_downloads_visits_or_searches(self) -> None:
         path = self.root / "History"
         with closing(sqlite3.connect(path)) as db:
