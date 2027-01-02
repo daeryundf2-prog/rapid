@@ -8,20 +8,23 @@ import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 
-from ..earlier_decisions import ANSWER_TABLE, CONFIRMED
-from ..review_conflict import HISTORY_VERSION_SQL
 from ..review_verdict import verdict_select_sql
-from ..schema import has_table
 from .drafts import (
     CLAIM_LABELS,
     KIND_LABELS,
     MEMORY_KINDS,
     MEMORY_STATES,
-    UNRESOLVED_TARGET,
     CaseMemoryError,
     _json,
 )
-from .reads import _entries, _Verdicts, _with_row_factory, stale_sources
+from .reads import (
+    _cited_rows_sql,
+    _cited_verdicts,
+    _entries,
+    _Verdicts,
+    _with_row_factory,
+    stale_sources,
+)
 from .schema import memory_tables_present
 
 # WHY: brief size (rapid-case-memory-study §3.3, §5.5): default 2,000 tokens, at most 4,000 (below the
@@ -35,44 +38,6 @@ ONE_LINE_CHARS = 60
 BRIEF_STALE_LINES = 5
 BRIEF_SOURCE_LINES = 3
 BRIEF_ORDER = ("open_item", "decision", "fact", "hypothesis")
-
-
-def _cited_rows_sql(connection: sqlite3.Connection) -> str:
-    """The immutable citation and the row whose verdict the examiner confirmed it for."""
-    columns, join = "s.target_id AS current_id, '' AS confirmed_at", ""
-    if has_table(connection, ANSWER_TABLE):
-        columns = "COALESCE(a.row_id, s.target_id) AS current_id, a.answered_at AS confirmed_at"
-        join = (
-            f" LEFT JOIN {ANSWER_TABLE} a ON a.case_id = e.case_id AND a.answer = '{CONFIRMED}' "
-            "AND a.target_type = s.target_type AND a.target_id = s.target_id"
-        )
-    return (
-        "SELECT s.entry_id, s.ordinal, s.target_type, s.target_id, s.verdict_status, s.verdict_version, "
-        f"s.collection, s.kind, s.locator, e.case_id, e.state, {columns} FROM case_memory_source s "
-        f"JOIN case_memory_entry e ON e.id = s.entry_id{join} WHERE e.case_id = ?"
-    )
-
-
-def _brief_verdicts(connection: sqlite3.Connection, case_id: str) -> _Verdicts:
-    """Read the current verdict of each distinct active citation once for the whole snapshot."""
-    rows = connection.execute(
-        "SELECT cited.target_type, cited.target_id, review_mark.status, "
-        f"{verdict_select_sql(connection)}, {HISTORY_VERSION_SQL} AS version "
-        "FROM (SELECT DISTINCT target_type, target_id, current_id "
-        f"FROM ({_cited_rows_sql(connection)}) WHERE state = 'active') cited "
-        "LEFT JOIN review_mark ON review_mark.case_id = ? AND review_mark.target_type = cited.target_type "
-        "AND review_mark.target_id = cited.current_id",
-        (case_id, case_id),
-    )
-    return {
-        (row["target_type"], row["target_id"]): {
-            "status": str(row["status"] or "unreviewed"), "version": int(row["version"] or 0),
-            "by": str(row["status_by"] or ""), "at": str(row["status_at"] or ""),
-        } if row["target_type"] != UNRESOLVED_TARGET and row["target_id"] else {
-            "status": "", "version": 0, "by": "", "at": "",
-        }
-        for row in rows
-    }
 
 
 def estimate_tokens(text: str) -> int:
@@ -358,7 +323,7 @@ def _build_brief_snapshot(
     active = [entry for entry in entries if entry["state"] == "active"]
     counts = {state: sum(1 for entry in entries if entry["state"] == state) for state in MEMORY_STATES}
     by_kind = {kind: sum(1 for entry in active if entry["kind"] == kind) for kind in MEMORY_KINDS}
-    verdicts = _brief_verdicts(connection, case_id) if any(entry["sources"] for entry in active) else {}
+    verdicts = _cited_verdicts(connection, case_id) if any(entry["sources"] for entry in active) else {}
     if present:
         digest, event_mark, history_mark = _brief_digest(connection, case_id, entries, budget, verdicts)
     else:
