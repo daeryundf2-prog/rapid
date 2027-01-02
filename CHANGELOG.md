@@ -12,15 +12,18 @@
   files are copied out all the same into a FAT32 or exFAT drive, for a split raw image, for an image with a part that cannot be read, for a FAT,
   exFAT or UDF volume and without the Rust engine; the report says why.
 - Such a run that was cut off goes on with the files where they are. When the image, the chosen partition or the prepared list does not fit
-  any more, it stops and says why, and deletes nothing.
+  any more, it stops and says why, and deletes nothing. A run with `--overwrite` prepares the image anew when the other way is chosen.
 - A file that the image does not give while such a run reads it is named in 처리 문제 and in the report, and the run ends as partly done.
 
 ### Changed
 
 - 파일 추출 of several files goes on past one that cannot be read, and lists it with the reason. One such file stopped it with an error.
 
+- `rapidtriage extract` ends with exit code 1 and says why when a file could not be read, or when every chosen file is missing. It ended with 0.
+
 ### Fixed
 
+- `rapidtriage verify` passes the unchanged folder of a case that came from another PC. It failed on the mark that the import puts there.
 - A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
 - A `$MFT` bitmap that cannot be read whole is told: 처리 문제 says that missing files could not be looked for. Nothing was said.
 

@@ -3,23 +3,33 @@
 from __future__ import annotations
 
 import errno
+import hashlib
+import io
+import json
 import os
 import random
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts.windows.av_ahnlab import collect_ahnlab_v3
+from rapidtriage.cli import main
 from rapidtriage.core import e01_extract_engine, e01_lazy, on_demand_open
+from rapidtriage.core.audit import write_audit_record
 from rapidtriage.core.case_package import (
     PackageError,
     plan_export,
+    received_runs,
     send,
+    unpack_package,
     write_package,
 )
 from rapidtriage.core.case_package.send import RunToSend
@@ -115,6 +125,146 @@ class PackedFilesTests(unittest.TestCase):
                     self.assertEqual(b"".join(pieces), member.source.read_bytes())
                     self.assertLessEqual(len(opened), done + 2)
             self.assertEqual(sorted(opened), [member.name for member in members])
+
+
+class CommandTests(unittest.TestCase):
+    """A command that comes upon the files of an earlier on-demand run, while no console shows them."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.run_folder = self.base / "run"
+        self.tree = self.run_folder / "_e01" / "fs"
+        self.file = self.tree / "docs" / "a.txt"
+        self.file.parent.mkdir(parents=True)
+        # Zeros that a power cut left, with the mark of the reader that was cut off.
+        self.file.write_bytes(bytes(12))
+        e01_lazy.write_plan(e01_lazy.plan_path_for(self.tree), [], {"extract_dir": str(self.tree)})
+        (self.tree.parent / e01_lazy.FILLED_FILE_NAME).touch()
+        (self.run_folder / "rapidtriage-run-summary.json").write_text(
+            json.dumps({"command": "run", "output_dir": str(self.run_folder), "source": {"analysis_root": str(self.tree)}, "root": str(self.tree)}), encoding="utf-8"
+        )
+        self.listing = self.base / "files.json"
+        self.listing.write_text(json.dumps({"command": "files", "root": str(self.tree), "candidates": [{"path": str(self.file)}]}), encoding="utf-8")
+        for target, name, value in ((on_demand_open, "open_shared", lambda _path: mock.Mock(is_placeholder=lambda: False)), (e01_lazy, "_Server", self._server)):
+            patched = mock.patch.object(target, name, value)
+            patched.start()
+            self.addCleanup(patched.stop)
+        self.addCleanup(e01_lazy._SERVERS.clear)
+        self.addCleanup(on_demand_open.detach, self.tree)
+        self.problem = ""
+
+    def _server(self, extract_dir: Path, *, reviewing: bool) -> object:
+        def serve() -> None:
+            if self.problem:
+                raise OSError(errno.EIO, self.problem, str(extract_dir))
+            # The real server is another process, whose opening the finder does not see.
+            with mock.patch.object(on_demand_open._local, "asking", True, create=True):
+                self.file.write_bytes(b"real content")
+            on_demand_open.attach(extract_dir, "pipe", "00")
+
+        return mock.Mock(serve=serve, reviewing=reviewing)
+
+    def _command(self, *words: str) -> tuple[int, str]:
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            try:
+                code = main(list(words))
+            except SystemExit as exc:
+                code = int(exc.code or 0)
+        return code, output.getvalue() + errors.getvalue()
+
+    def test_an_extraction_gives_the_content_of_the_image(self) -> None:
+        code, text = self._command("extract", str(self.listing), str(self.base / "out"))
+        self.assertEqual(code, 0, text)
+        self.assertEqual([path.read_bytes() for path in (self.base / "out").rglob("a.txt")], [b"real content"])
+
+    def test_an_extraction_without_the_content_fails_and_says_why(self) -> None:
+        self.problem = "다른 Rapid이 읽고 있습니다"
+        code, text = self._command("extract", str(self.listing), str(self.base / "out"))
+        self.assertEqual(code, 1)
+        self.assertIn(self.problem, text)
+        self.assertEqual(list((self.base / "out").rglob("a.txt")), [])
+
+    def test_a_hash_is_that_of_the_content_or_none(self) -> None:
+        words = ("source-read", str(self.run_folder), "--path", str(self.file), "--hash", "--output", str(self.base / "read.json"))
+        self.problem = "다른 Rapid이 읽고 있습니다"
+        code, text = self._command(*words)
+        self.assertNotEqual(code, 0)
+        self.assertIn(self.problem, text)
+        self.assertFalse((self.base / "read.json").exists())
+        self.problem = ""
+        code, text = self._command(*words)
+        self.assertEqual(code, 0, text)
+        self.assertIn(hashlib.sha256(b"real content").hexdigest(), (self.base / "read.json").read_text(encoding="utf-8"))
+
+    def test_a_command_that_goes_on_past_the_file_fails_too(self) -> None:
+        def handler(*_arguments: object) -> int:
+            with suppress(OSError):
+                self.file.read_bytes()
+            return 0
+
+        self.problem = "다른 Rapid이 읽고 있습니다"
+        with mock.patch.dict("rapidtriage.cli.HANDLERS", {"compare": handler}):
+            code, text = self._command("compare", str(self.listing), str(self.listing))
+        self.assertEqual(code, 1, text)
+        self.assertIn(self.problem, text)
+
+    def test_a_plan_in_the_evidence_starts_nothing(self) -> None:
+        inner = self.tree / "Cases" / "_e01" / "fs"
+        inner.mkdir(parents=True)
+        e01_lazy.plan_path_for(inner).touch()
+        self.assertEqual(e01_lazy.tree_of(inner / "a.txt"), self.tree)
+        e01_lazy.plan_path_for(self.tree).unlink()
+        (self.tree.parent / "rapidtriage-e01-stage-status.json").touch()
+        self.assertIsNone(e01_lazy.tree_of(inner / "a.txt"))
+
+
+class ReceivedRunTests(unittest.TestCase):
+    """``rapidtriage verify`` on the PC that took a case file in."""
+
+    def _received(self, base: Path) -> Path:
+        run = base / "run"
+        stage = run / "_e01"
+        (stage / "fs").mkdir(parents=True)
+        plan, catalog, rows = stage / e01_lazy.PLAN_FILE_NAME, stage / "catalog.jsonl", run / "rows.jsonl"
+        for path in (plan, catalog, rows):
+            path.write_bytes(path.name.encode())
+        write_audit_record(run / "rapidtriage-run-audit.json", command="run", options={"output_dir": str(run)}, output_files=[(path.name, path) for path in (plan, catalog, rows)])
+        plan.unlink()
+        catalog.unlink()
+        (stage / "fs" / "a.txt").write_bytes(b"text")
+        names = ("rapidtriage-run-audit.json", "rows.jsonl", "_e01/fs/a.txt")
+        (run / "rapidtriage-received.json").write_text("{}", encoding="utf-8")
+        listed = {name: hashlib.sha256((run / name).read_bytes()).hexdigest() for name in names}
+        (run / "rapidtriage-received-files.json").write_text(json.dumps({"files": listed}), encoding="utf-8")
+        return run
+
+    def test_an_unchanged_run_passes_and_every_changed_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self._received(Path(tmp).resolve())
+            result = verify_deliverable(run)
+            self.assertEqual(result["verdict"], "passed", result)
+            for name in ("rows.jsonl", "_e01/fs/a.txt"):
+                before = (run / name).read_bytes()
+                (run / name).write_bytes(b"changed")
+                self.assertEqual([(item["name"], item["status"]) for item in verify_deliverable(run)["items"] if item["status"] != "pass"], [(name, "changed")])
+                (run / name).unlink()
+                self.assertEqual([(item["name"], item["status"]) for item in verify_deliverable(run)["items"] if item["status"] != "pass"], [(name, "missing")])
+                (run / name).write_bytes(before)
+            (run / "added.txt").write_bytes(b"added")
+            self.assertEqual(verify_deliverable(run)["verdict"], "failed")
+
+    def test_files_that_the_sender_left_out_are_told_and_not_taken_for_damage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self._received(Path(tmp).resolve())
+            listed = json.loads((run / "rapidtriage-received-files.json").read_text(encoding="utf-8"))
+            del listed["files"]["rows.jsonl"]
+            (run / "rapidtriage-received-files.json").write_text(json.dumps(listed), encoding="utf-8")
+            (run / "rows.jsonl").unlink()
+            result = verify_deliverable(run)
+        self.assertEqual((result["verdict"], [item["name"] for item in result["items"] if item["status"] != "pass"]), ("incomplete", ["rows.jsonl"]))
 
 
 @WINDOWS
@@ -217,6 +367,67 @@ class FinishedRunTests(unittest.TestCase):
         self.assertEqual(verdicts[0]["verdict"], "passed", verdicts[0])
         self.assertEqual(verdicts[1]["verdict"], "passed", [item for item in verdicts[1]["items"] if item["status"] != "pass"])
 
+    def test_a_file_that_a_thread_reads_does_not_hold_up_the_next_server(self) -> None:
+        reading, done = threading.Event(), threading.Event()
+
+        def read() -> None:
+            with (self.tree / LOG).open("rb") as stream:
+                stream.read(1)
+                reading.set()
+                done.wait(100)
+
+        thread = threading.Thread(target=read)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(done.set)
+        self.assertTrue(reading.wait(60))
+        server = e01_lazy._SERVERS[os.fspath(self.tree)]
+        server.process.kill()
+        server.process.wait()
+        started = time.monotonic()
+        self.assertEqual((self.tree / "large.bin").read_bytes(), random.Random(3).randbytes(3 << 20))
+        self.assertLess(time.monotonic() - started, 60)
+        self.assertEqual((self.tree / LOG).read_bytes(), self.log)
+
+    def test_commands_after_a_power_cut_read_the_image(self) -> None:
+        self._power_cut()
+        listing, out = self.base / "files.json", self.base / "extracted"
+        self.addCleanup(shutil.rmtree, out, ignore_errors=True)
+        listing.write_text(json.dumps({"command": "files", "root": str(self.tree), "candidates": [{"path": str(self.tree / LOG)}]}), encoding="utf-8")
+        environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        environment.pop(on_demand_open.TREES_ENV, None)
+
+        def command(*words: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([sys.executable, "-m", "rapidtriage", *words], env=environment, capture_output=True, text=True, encoding="utf-8", timeout=200)
+
+        done = command("extract", str(listing), str(out))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([path.read_bytes() for path in out.rglob("v3_event.log")], [self.log])
+        done = command("source-read", str(self.run_folder), "--path", str(self.tree / LOG), "--hash", "--output", str(self.base / "read.json"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(hashlib.sha256(self.log).hexdigest(), (self.base / "read.json").read_text(encoding="utf-8"))
+        self._missing_image()
+        done = command("extract", str(listing), str(out), "--overwrite")
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("이미지가 처리할 때의 위치에 없습니다", done.stderr)
+
+    def test_a_received_run_is_verified_like_the_one_that_was_sent(self) -> None:
+        for on_demand, output in self.runs.items():
+            for extracted in (True, False):
+                with self.subTest(on_demand=on_demand, extracted=extracted), tempfile.TemporaryDirectory() as tmp:
+                    target = Path(tmp).resolve() / "case.rapidcase"
+                    plan = plan_export(CASE, [RunToSend("r", output, "E-1")], [], extracted=extracted)
+                    write_package(plan, target, actor="", created_at="", progress=lambda *_a: None, cancelled=threading.Event())
+                    folder = target.with_name("received")
+                    package, _case, digest = unpack_package(
+                        target, folder, expected_sha256="", progress=lambda *_a: None, cancelled=threading.Event()
+                    )
+                    (run,) = received_runs(package, folder, digest)
+                    self.assertFalse((run.folder / "_e01" / "catalog.jsonl").exists())
+                    result = verify_deliverable(run.folder)
+                    left = [item for item in result["items"] if item["status"] != "pass"]
+                    self.assertEqual(result["verdict"], "passed" if extracted or on_demand else "incomplete", left[:5])
+
     def _packed(self, output: Path, *, extracted: bool = True) -> tuple[dict[str, bytes], list[dict[str, str]]]:
         plan = plan_export(CASE, [RunToSend("r", output, "E-1")], [], extracted=extracted)
         target = self.base / "case.rapidcase"
@@ -254,6 +465,37 @@ class FinishedRunTests(unittest.TestCase):
             path.write_bytes(files[name])
         self.assertEqual(e01_lazy.ensure_lazy_trees_below(other / "runs" / "1"), 0)
         self.assertEqual((other / "runs/1/_e01/fs" / LOG).read_bytes(), self.log)
+
+
+@WINDOWS
+class OverwrittenRunTests(unittest.TestCase):
+    def test_a_run_that_replaces_another_reads_the_image_as_it_was_asked_to(self) -> None:
+        if missing := _serving_missing():
+            self.skipTest(missing)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}):
+            base = Path(tmp).resolve()
+            build_disk_image(base / "disk.raw", bulk_files=10, bulk_dirs=1, seed=3)
+            write_e01(base / "disk.E01", (base / "disk.raw").read_bytes())
+            for image in ("disk.raw", "disk.E01"):
+                output = base / f"{image}-run"
+                contents = []
+                for on_demand in (True, True, False, False, True):
+                    with self.subTest(image=image, number=len(contents), on_demand=on_demand):
+                        execute_run_request(RunRequest(
+                            root=str(base / image), mode="fraud", output_dir=str(output), case_db=False, read_image_on_demand=on_demand, overwrite=True,
+                        ))  # fmt: skip
+                        self.assertEqual(bool(e01_lazy.plans_below(output)), on_demand)
+                        (stage,) = (path for path in output.iterdir() if path.is_dir() and any((path / name).is_dir() for name in e01_lazy.TREE_NAMES))
+                        (tree,) = (stage / name for name in e01_lazy.TREE_NAMES if (stage / name).is_dir())
+                        if not on_demand:
+                            (base / image).rename(base / "away")
+                        try:
+                            contents.append({path.relative_to(tree): path.read_bytes() for path in tree.rglob("*") if path.is_file()})
+                        finally:
+                            if not on_demand:
+                                (base / "away").rename(base / image)
+                        self.assertEqual(contents[-1], contents[0])
+                e01_lazy.stop_lazy_tree(tree)
 
 
 if __name__ == "__main__":

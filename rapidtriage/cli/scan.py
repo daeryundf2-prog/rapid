@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from ..artifacts.email_external import (
@@ -197,6 +198,15 @@ def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
         print(f"Saved extract manifest JSON: {manifest_output}")
         print(f"Saved audit JSON: {audit_output}")
         print(f"Selected: {payload['summary']['selected_count']}  Extracted: {payload['summary']['extracted_count']}")
+        unread = [entry for entry in payload["skipped"] if entry["reason"] == "unreadable"]
+        missing = [entry for entry in payload["skipped"] if entry["reason"] == "missing"]
+        if unread or missing and not payload["entries"]:
+            first = (unread or missing)[0]
+            print(
+                f"꺼내지 못한 파일이 {len(unread or missing):,}개 있습니다. {first['original_path']}: {first.get('detail') or '파일이 없음'}",
+                file=sys.stderr,
+            )
+            return 1
         return 0
 
 

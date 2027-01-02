@@ -20,12 +20,14 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ... import __version__
-from ..e01_lazy import trees_unreadable
+from ..e01_extract_engine import E01_CATALOG_FILE_NAME
+from ..e01_lazy import PLAN_FILE_NAME, trees_unreadable
 from ..evidence_text import json_text
 from ..files import MOBILE_INNER_DIR_NAME
 from ..link_safe_walk import info_is_link
 from ..run.output_claim import RUN_LOCK_NAME
 from ..run_summary_file import (
+    RECEIVED_FILES_NAME,
     RECEIVED_NAME,
     RUN_SUMMARY_NAME,
     read_run_summary_bytes,
@@ -186,8 +188,9 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
                 if extracted:
                     add(plan.members, name, entry.path, found)
                 continue
-            if only_for_one_pc(inside):
-                if "/" in inside or not inside.startswith((RUN_LOCK_NAME, RECEIVED_NAME)):
+            # WHY: evidence: the list that the plan was made from holds the first 4 KB of every file, also when the files are to stay here.
+            if only_for_one_pc(inside) or entry.name == E01_CATALOG_FILE_NAME and os.path.exists(os.path.join(os.path.dirname(entry.path), PLAN_FILE_NAME)):
+                if "/" in inside or not inside.startswith((RUN_LOCK_NAME, RECEIVED_NAME, RECEIVED_FILES_NAME)):
                     plan.left_out.append(left_out(name, "원본 이미지를 바로 읽는 기록이라 이 PC에서만 씀"))
                 continue
             if _TEMPORARY.fullmatch(entry.name):
