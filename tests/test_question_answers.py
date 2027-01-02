@@ -15,7 +15,7 @@ pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
-from rapidtriage.api.app.pagination import docs_page
+from rapidtriage.api.app.pagination import DEFAULT_PAGE_LIMIT, docs_page
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.docs.formats import LISTED_DOC_EXTS
 from rapidtriage.core.files.categories import CATEGORY_RULES
@@ -43,6 +43,7 @@ def docx(text: str) -> bytes:
 
 class Run:
     def __init__(self, output_dir: Path) -> None:
+        self.output_dir = output_dir
         self.client = TestClient(create_app(RunJobStore(), require_auth=False), base_url="http://127.0.0.1")
         imported = self.client.post("/api/runs/import", json={"output_dir": str(output_dir)})
         assert imported.status_code == 201, imported.text
@@ -60,8 +61,18 @@ class Run:
         held = self.get("artifacts", {"limit": 1})["artifacts"]
         return [kind for kind in ("email", "email-clients", "cloud-export") if kind in held]
 
-    def opened(self, rows: dict, *, offset: int = 0, limit: int = 1000) -> tuple[int, list[dict]]:
-        """What the console lists for a question's ``rows``: the total it reports and the rows themselves."""
+    def opened(self, rows: dict) -> tuple[int, list[dict]]:
+        """Return the reported total and all pages the console can open for a question."""
+        total, listed = self.open_page(rows, offset=0, limit=DEFAULT_PAGE_LIMIT)
+        assert len(listed) == min(total, DEFAULT_PAGE_LIMIT)
+        for offset in range(DEFAULT_PAGE_LIMIT, total, DEFAULT_PAGE_LIMIT):
+            page_total, page = self.open_page(rows, offset=offset, limit=DEFAULT_PAGE_LIMIT)
+            assert page_total == total
+            assert len(page) == min(total - offset, DEFAULT_PAGE_LIMIT)
+            listed.extend(page)
+        return total, listed
+
+    def open_page(self, rows: dict, *, offset: int, limit: int) -> tuple[int, list[dict]]:
         window = {"offset": offset, "limit": limit}
         if rows["collection"] == "files":
             page = self.get("files", {"scope": rows["category"], **window})
@@ -70,7 +81,7 @@ class Run:
             page = self.get("docs", {"all": 1, **window})
             return page["pagination"]["total"], page["candidates"]
         if rows["collection"] == "timeline":
-            page = self.get("timeline", window)
+            page = self.get("timeline", {"view": "list", **window})
             return page["pagination"]["total"], page["events"]
         kinds = [rows["kind"]] if "kind" in rows else self.mail_kinds() if rows.get("category") == "mail" else []
         types = rows.get("types", [])
@@ -141,6 +152,9 @@ def test_every_question_counts_the_rows_it_opens(name: str, request: pytest.Fixt
         total, listed = run.opened(question["rows"])
         assert (question["id"], question["count"]) == (question["id"], total)
         assert len(listed) == total
+        if question["id"] == "time":
+            timeline = run.output_dir / "rapidtriage-timeline.json"
+            assert listed == json.loads(timeline.read_text(encoding="utf-8"))["events"]
 
 
 def test_an_image_answers_with_the_files_of_the_evidence(image_run: Run) -> None:
@@ -196,7 +210,7 @@ def test_every_document_format_of_the_file_list_is_in_the_document_list(tmp_path
 def test_pages_of_the_deleted_files_join_without_a_gap(image_run: Run) -> None:
     rows = image_run.questions()["hidden"]["rows"]
     total, listed = image_run.opened(rows)
-    paged = [row for at in range(0, total, 2) for row in image_run.opened(rows, offset=at, limit=2)[1]]
+    paged = [row for at in range(0, total, 2) for row in image_run.open_page(rows, offset=at, limit=2)[1]]
     assert [row["path"] for row in paged] == [row["path"] for row in listed]
     page = image_run.get("files", {"scope": "deleted", "extension": "docx"})
     assert [row["recovery"]["original_relative_path"] for row in page["deleted"]] == ["Users/kim/Documents/퇴사 전 정리.docx"]
