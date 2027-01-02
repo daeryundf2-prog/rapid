@@ -43,6 +43,19 @@ class VisitedAddressTests(unittest.TestCase):
         self.assertEqual([row["source_index"] for row in extract_ai_usage(history)], [0, 1])
         self.assertEqual([row["category"] for row in summarize_internet_usage(history)], ["ai", "ai", "web", "web", "web"])
 
+    def test_only_bing_search_with_the_conversation_switch_counts_as_chat(self) -> None:
+        history = [{"url": f"https://{path}"} for path in (
+            "www.bing.com/search?q=weather&showconv=1",
+            "bing.com/search?showconv=1&q=weather",
+            "www.bing.com/search?q=showconv=1",
+            "www.bing.com/search?q=chat&showconv=10",
+            "www.bing.com/search?q=chat&showconv=0",
+            "bing.com/search/other?showconv=1",
+            "bing.com.example/search?showconv=1",
+        )]
+        self.assertEqual([row["source_index"] for row in extract_ai_usage(history)], [0, 1])
+        self.assertEqual([r["category"] for r in summarize_internet_usage(history)[:5]], ["ai", "ai", "search", "search", "search"])
+
     def test_unrelated_bytes_do_not_change_the_search_terms_encoding(self) -> None:
         url = "https://google.com/search?q=%ED%95%9C%EA%B8%80%2B&extra=%FF"
         self.assertEqual(extract_query_hint(url), "한글+")

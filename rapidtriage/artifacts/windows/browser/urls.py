@@ -106,7 +106,8 @@ def detect_ai_service(url: str, title: str = "") -> str:
         if not host_matches(host, domain):
             continue
         if domain == "bing.com" and host not in ("chat.bing.com", "copilot.bing.com") and folder not in ("chat", "copilot"):
-            continue
+            if parsed.path.strip("/").lower() != "search" or "1" not in parse_qs(parsed.query).get("showconv", ()):
+                continue
         if domain == "notion.so" and folder != "ai":
             continue
         return service
