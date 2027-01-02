@@ -35,7 +35,7 @@ def prepare(source: Path, work: Path) -> None:
     """Use only the pinned commit's tracked library files; not the working copy or models."""
     upstream = work / "upstream"
     upstream.mkdir()
-    # WHY: `git archive` also asks for files outside its paths, which the blobless clone of the guide does not have.
+    # WHY: `git archive` also asks for files outside its paths, which the blobless clone in docs/offline-transcription.md does not have.
     subprocess.run(
         ["git", "-c", "protocol.allow=never", "-c", "core.autocrlf=false", f"--work-tree={upstream}", "checkout", "--quiet",
          UPSTREAM, "--", "Cargo.toml", "src", "LICENSE"],
@@ -68,7 +68,7 @@ def build(source: Path, stage_dir: Path, *, test: bool = False) -> Path:
     with tempfile.TemporaryDirectory(prefix="rapid-tinyasr-") as tmp:
         work = Path(tmp).resolve()
         prepare(source, work)
-        # Keep machine-specific paths out of the executable distributed in the wheel/bundle.
+        # WHY: artifact: the distributed executable must not name folders of the machine that built it.
         env = dict(os.environ)
         encoded = env.get("CARGO_ENCODED_RUSTFLAGS")
         flags = encoded.split("\x1f") if encoded else env.get("RUSTFLAGS", "").split()

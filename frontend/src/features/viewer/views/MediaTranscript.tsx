@@ -55,7 +55,7 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
   const here = busy === "generate" || current?.running?.here === true;
   const waiting = here || Boolean(current?.running);
 
-  // The job goes on when this file is left or the long request breaks off, so its state comes from the server.
+  // WHY: evidence: the job goes on when this file is left or the long request breaks off, so its state comes from the server.
   useEffect(() => {
     if (!waiting) return;
     const controller = new AbortController();
@@ -64,7 +64,7 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
         (next) => {
           if (!controller.signal.aborted) setLive(next);
         },
-        () => {}, // Asked again after the next interval.
+        () => {},
       );
     }, POLL_MS);
     return () => {
@@ -250,7 +250,7 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
   );
 }
 
-/** A state that screen readers are told when it changes; `more` changes every few seconds and is only shown. */
+/** WHY: a live region that changes every few seconds is never read to its end, so `more` is only shown (https://www.w3.org/TR/wai-aria-1.2/#aria-live). */
 function StatusText({ children, more = "" }: { children: string; more?: string }) {
   useEffect(() => announce(children), [children]);
   return (
@@ -332,7 +332,7 @@ function TranscriptResults({ transcript, canSeek, onSeek }: CueNavigation & { tr
                 type="search"
                 value={query}
                 onKeyDown={(event) => {
-                  // Enter also confirms Korean IME composition; leave it alone in that case.
+                  // WHY: Enter also confirms Korean IME composition (https://www.w3.org/TR/uievents/#events-compositionevents).
                   if (
                     event.key === "Enter" &&
                     !event.nativeEvent.isComposing &&

@@ -443,4 +443,4 @@ jobs:
           RAPIDTRIAGE_REQUIRE_TINYASR: "1"
         run: |
           python -m pip install -e .
-          python -m unittest -v tests.test_offline_stt.PublishedModelTests
+          python -m unittest -v tests.test_tinyasr_models

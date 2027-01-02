@@ -82,8 +82,10 @@ def running() -> Running | None:
 class Segment(TypedDict):
     start: float
     end: float
-    text: str  # Empty where TinyASR heard a voice and wrote no word.
-    low_confidence: bool | None  # Whisper's own scores; TinyASR gives none, so its segments say nothing about it.
+    # WHY: format: empty where TinyASR heard a voice and wrote no word.
+    text: str
+    # WHY: format: from Whisper's own scores; None from TinyASR, which gives none.
+    low_confidence: bool | None
 
 
 class Transcript(TypedDict):
@@ -154,7 +156,8 @@ def tinyasr_status() -> ModelStatus:
     if not _runtime():
         return "runtime-missing"
     root = model_dir()
-    if _running:  # A running job has read the hashes; the viewer asks every few seconds while it waits.
+    # WHY: a running job has checked the digest of each model, and the viewer asks every few seconds while it waits.
+    if _running:
         return "ready" if all(_present(root / asset.filename, asset) for asset in ASSETS) else "model-missing"
     return "ready" if all(_verified(root, asset) for asset in ASSETS) else "model-missing"
 
@@ -213,7 +216,7 @@ def install_tinyasr_models(root: Path) -> None:
                 for asset in missing:
                     archive = staging / f"{asset.filename}.gz"
                     request = urllib.request.Request(MODEL_ORIGIN + archive.name, headers={"User-Agent": "RapidTriage"})
-                    with urllib.request.urlopen(request, timeout=30) as response:  # nosec B310: pinned HTTPS origin
+                    with urllib.request.urlopen(request, timeout=30) as response:
                         _copy_verified(response, archive, asset.compressed_size, asset.compressed_sha256)
                     with gzip.open(archive, "rb") as compressed:
                         _copy_verified(compressed, staging / asset.filename, asset.size, asset.sha256)
@@ -240,7 +243,7 @@ def _ffmpeg(path: Path) -> list[str]:
         executable, "-nostdin", "-hide_banner", "-v", "error",
         "-protocol_whitelist", "file,pipe", "-format_whitelist", MEDIA_FORMATS,
         "-i", str(path), "-map", "0:a:0", "-vn",
-        # Raw PCM cannot otherwise represent a video track that starts before its audio.
+        # WHY: format: raw PCM cannot otherwise represent a video track that starts before its audio.
         "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "16000",
     ]
 
@@ -294,7 +297,8 @@ def _transcribe_tinyasr(path: Path, executable: str, root: Path, job: Running) -
                     segments = _tinyasr_segments(engine.stdout, job)
                     engine.wait()
                 except SpeechError:
-                    job.check()  # A stopped engine may leave half a line.
+                    # WHY: format: an engine that was stopped may leave half a JSONL row, which is no fault to report.
+                    job.check()
                     raise
                 finally:
                     expired = not deadline.is_alive()
@@ -326,7 +330,7 @@ def _transcribe_whisper(path: Path, output: Path, language: str, job: Running) -
     whisper = load_whisper()
     if whisper is None:
         raise SpeechError("로컬 openai-whisper 패키지가 설치되어 있지 않습니다", 503)
-    # This is the existing Whisper engine and decoding path. Loading a verified *path* never fetches missing weights.
+    # WHY: evidence PCs stay offline: a model named by its path is never fetched, one named "small" is.
     model = whisper.load_model(str(weights))
     with tempfile.TemporaryDirectory(prefix="whisper-", dir=output) as temp:
         wav_path = Path(temp) / "audio.wav"
@@ -384,7 +388,7 @@ def transcribe(source: Path, report: Path, language: str) -> Transcript:
             model=model, model_sha256=model_hash, vad_sha256=vad_hash,
             generated_at=dt.datetime.now(dt.timezone.utc).isoformat(), segments=segments,
         )
-        # A failed decode, error on close or disk-full never replaces the previous complete result.
+        # WHY: evidence: a failed decode, an error on close or disk-full never replaces the previous complete result.
         with tempfile.TemporaryDirectory(prefix="transcript-", dir=report.parent) as temp:
             staging = Path(temp) / "transcript.json"
             staging.write_text(json.dumps(transcript, ensure_ascii=False) + "\n", encoding="utf-8")

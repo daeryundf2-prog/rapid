@@ -241,7 +241,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_viewer_sort_scan.py
           fi
-          RAPIDTRIAGE_REQUIRE_TINYASR=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_offline_stt.py" -v PublishedModelTests
+          RAPIDTRIAGE_REQUIRE_TINYASR=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_tinyasr_models.py" -v
           "$venv_python" -m rapidtriage doctor --no-write-probe
 
       - name: Upload the wheel

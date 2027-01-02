@@ -6,8 +6,6 @@ import gzip
 import hashlib
 import io
 import json
-import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -86,21 +84,6 @@ class OfflineSpeechTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad), self.assertRaises(stt.SpeechError):
                 stt._tinyasr_segments([first, bad], stt.Running(Path("call.wav")))
-
-
-@unittest.skipUnless(os.environ.get("RAPIDTRIAGE_REQUIRE_TINYASR") == "1", "downloads the published models")
-class PublishedModelTests(unittest.TestCase):
-    def test_the_staged_helper_runs_the_pinned_models_and_hears_nothing_in_silence(self) -> None:
-        helper = stt._runtime()
-        self.assertIsNotNone(helper, "scripts/build-tinyasr.py did not stage the helper")
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp) / "모델"
-            stt.install_tinyasr_models(root)
-            heard = subprocess.run(
-                [str(helper), *(str(root / asset.filename) for asset in stt.ASSETS)],
-                input=bytes(4 * 16_000 * 5), capture_output=True, check=False,
-            )
-        self.assertEqual((heard.returncode, heard.stdout), (0, b""), heard.stderr)
 
 
 @unittest.skipIf(TestClient is None, "FastAPI required for media transcript API tests")
@@ -219,7 +202,3 @@ class TranscriptRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 403, response.text)
             response = self.client.post(self.base_url + "/source-transcript-model")
             self.assertEqual(response.status_code, 403, response.text)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -192,9 +192,9 @@ export interface MediaCue {
 export interface TranscriptSegment {
   start: number;
   end: number;
-  /** Empty where the engine heard a voice and wrote no word. */
+  /** WHY: format: empty where the engine heard a voice and wrote no word. */
   text: string;
-  /** Whisper's own scores; null from an engine that gives none. */
+  /** WHY: format: from Whisper's own scores; null from an engine that gives none. */
   low_confidence: boolean | null;
 }
 
@@ -218,7 +218,7 @@ export type TranscriptLanguage = "ko" | "auto";
 export interface TranscriptStatus {
   tinyasr: "ready" | "model-missing" | "runtime-missing";
   ffmpeg: boolean;
-  /** The one transcription the server does at a time; `here` when it is of this file, `seconds` how far it got. */
+  /** WHY: format: the one transcription the server does at a time; `here` when it is of this file, `seconds` how far it got. */
   running: { here: boolean; seconds: number } | null;
   transcript: Transcript | null;
 }
