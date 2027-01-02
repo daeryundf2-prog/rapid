@@ -13,6 +13,7 @@ from ..core.evidence import identify_evidence
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.indicators import IndicatorSummaryError, build_indicator_summary
 from ..core.input_root import resolve_input_root
+from ..core.json_stream import JsonStreamError
 from ..core.keyword_packs import (
     KeywordPackError,
     keyword_pack_selection_profile,
@@ -36,7 +37,8 @@ def _run_summary_file(run_output: Path) -> Path:
 
 
 def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = resolved_path(args.root)
+        # With all three exports supplied, an omitted root is not an evidence directory.
+        root = None if args.root is None and args.files and args.docs and args.artifacts else resolved_path(args.root or ".")
         output = resolved_path(args.output)
         report_output = (
             resolved_path(args.report)
@@ -45,7 +47,7 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         )
         audit_output = audit_path_for(output)
         try:
-            with scratch_outside(root, output.parent):
+            with scratch_outside(root or Path.cwd(), output.parent):
                 payload = run_timeline(
                     root=root,
                     output_paths=(output, report_output, audit_output),
@@ -55,7 +57,7 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                     artifacts_inputs=[Path(value) for value in (args.artifacts or [])],
                     rule_set=rule_set,
                 )
-        except TimelineError as exc:
+        except (TimelineError, JsonStreamError, UnicodeDecodeError, OSError) as exc:
             parser.error(str(exc))
         write_result(payload, output)
         report_output.parent.mkdir(parents=True, exist_ok=True)
@@ -72,7 +74,7 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                 "output": str(output),
                 "report": str(report_output),
             },
-            input_root=resolve_input_root(root, kind=args.input_kind),
+            input_root=resolve_input_root(root, kind=args.input_kind) if root is not None else None,
             input_files=[
                 *[(f"files:{index}", Path(path)) for index, path in enumerate(args.files or [], start=1)],
                 *[(f"docs:{index}", Path(path)) for index, path in enumerate(args.docs or [], start=1)],

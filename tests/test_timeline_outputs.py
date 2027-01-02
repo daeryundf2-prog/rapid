@@ -50,3 +50,48 @@ def test_timeline_export_cannot_replace_its_inputs(tmp_path: Path, target: str) 
         main(["timeline-export", str(tmp_path), "--output", str(output)])
     assert error.value.code == 2
     assert output.read_bytes() == before
+
+
+def test_repeat_export_from_json_inputs_without_scanning_the_working_directory(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    args = ["timeline"]
+    for command in ("files", "docs", "artifacts"):
+        path = tmp_path / f"{command}.json"
+        path.write_text(json.dumps({"command": command}), encoding="utf-8")
+        args.extend([f"--{command}", str(path)])
+    assert main(args) == 0
+    assert main(args) == 0
+    audit = json.loads(audit_path_for(Path("rapidtriage-timeline.json")).read_text(encoding="utf-8"))
+    assert audit["provenance"]["input_root"] is None
+    assert len(audit["provenance"]["input_files"]) == 3
+    with pytest.raises(SystemExit) as error:
+        main([*args, "--output", "docs.json"])
+    assert error.value.code == 2
+    assert json.loads(Path("docs.json").read_text(encoding="utf-8")) == {"command": "docs"}
+
+
+@pytest.mark.parametrize("rows", [None, b'{"artifact_type":', b"\xff", b"{}\n"])
+def test_unreadable_record_stream_leaves_previous_timeline_intact(tmp_path: Path, rows: bytes | None) -> None:
+    root = tmp_path / "evidence"
+    root.mkdir()
+    artifacts = tmp_path / "artifacts.json"
+    artifacts.write_text('{"command":"artifacts","record_count":2,"records_file":"rows.jsonl"}', encoding="utf-8")
+    if rows is not None:
+        (tmp_path / "rows.jsonl").write_bytes(rows)
+    output = tmp_path / "out.json"
+    output.write_bytes(b"previous")
+    with pytest.raises(SystemExit) as error:
+        main(["timeline", str(root), "--artifacts", str(artifacts), "--output", str(output)])
+    assert error.value.code == 2
+    assert output.read_bytes() == b"previous"
+    assert not audit_path_for(output).exists()
+
+
+def test_report_path_cannot_be_the_directory_of_the_timeline(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    root.mkdir()
+    report = tmp_path / "report"
+    with pytest.raises(SystemExit) as error:
+        main(["timeline", str(root), "--output", str(report / "out.json"), "--report", str(report)])
+    assert error.value.code == 2
+    assert not report.exists()
