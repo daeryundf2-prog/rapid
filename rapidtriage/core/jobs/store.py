@@ -252,6 +252,7 @@ class RunJobStore:
                 previous.retried_by = run_id
                 if request.resume:
                     previous.superseded_by = run_id
+                    job.resume_pending = True
                 previous.updated_at = now_iso()
             self._jobs[run_id] = job
             try:
@@ -653,6 +654,7 @@ class RunJobStore:
             append_jsonl(log_path, records)
 
     def _release_unclaimed_locked(self, job: RunJob) -> None:
+        job.resume_pending = False
         future = self._futures.get(job.run_id)
         if job.status == "queued" and future is not None:
             future.cancel()
@@ -864,13 +866,20 @@ class RunJobStore:
                 job for job in self._jobs.values()
                 if job.run_id != run_id and not job.superseded_by and same_folder(job)
             ]
-            if not earlier:
+            # A resume reserves its predecessor at submission. Only this save makes the transfer final.
+            writer = self._jobs.get(run_id)
+            pending = writer if writer and writer.resume_pending else None
+            if not earlier and pending is None:
                 return
+            if pending is not None:
+                pending.resume_pending = False
             for job in earlier:
                 job.superseded_by = run_id
             try:
                 self._write_state_locked()
             except BaseException:
+                if pending is not None:
+                    pending.resume_pending = True
                 for job in earlier:
                     job.superseded_by = None
                 raise
@@ -1040,7 +1049,7 @@ class RunJobStore:
         self._jobs = jobs
         for job in jobs.values():
             if job.status in ACTIVE_JOB_STATUSES:
-                if job.status == "queued":
+                if job.status == "queued" or job.resume_pending:
                     self._release_unclaimed_locked(job)
                 # Plan P2 §3.2: a run the server was executing when it stopped
                 # is "중단됨"; "이어서 실행" (retry resume) reuses its completed tasks.

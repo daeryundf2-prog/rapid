@@ -160,3 +160,32 @@ def test_removing_the_writer_does_not_make_an_older_run_resumable(tmp_path):
         reopened.completion_future(fresh.run_id).result(timeout=10)
     assert fresh.output_dir() != tmp_path
     assert reopened.get("old").superseded_by == "new"
+
+
+def test_restart_releases_a_resume_only_before_it_claims_the_folder(tmp_path):
+    from rapidtriage.core.jobs import RunControlConflict, RunJob
+
+    state = tmp_path / "runs.json"
+    out = tmp_path / "결과"
+    out.mkdir()
+    store = RunJobStore(state_path=state)
+    request = RunRequest(str(tmp_path / "자료"), "fraud", str(out))
+    store._jobs["old"] = RunJob("old", request, status="cancelled")
+    before, after = tmp_path / "before.json", tmp_path / "after.json"
+
+    def prepare(request, *, on_output_claimed, **kwargs):
+        before.write_bytes(state.read_bytes())
+        on_output_claimed(out)
+        after.write_bytes(state.read_bytes())
+        raise OSError("write failed")
+
+    with patch("rapidtriage.core.jobs.store.execute_run_request", prepare):
+        job = store.retry("old", resume=True)
+        with pytest.raises(OSError, match="write failed"):
+            store.completion_future(job.run_id).result(timeout=10)
+    preparing = RunJobStore(state_path=before)
+    assert preparing.get(job.run_id).status == "interrupted"
+    assert preparing.get_for_outputs("old").retried_by == job.run_id
+    for saved in (after, state):
+        with pytest.raises(RunControlConflict, match=job.run_id):
+            RunJobStore(state_path=saved).get_for_outputs("old")
