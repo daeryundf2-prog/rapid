@@ -798,8 +798,9 @@ def _open_document_runs(root: ET.Element) -> Iterator[str]:
             yield " "
         if node.text:
             yield node.text
-        child_inline = inline or tag in {"p", "h"}
-        stack.extend((child, child_inline) for child in reversed(node))
+        if len(node):
+            child_inline = inline or tag in {"p", "h"}
+            stack.extend((child, child_inline) for child in reversed(node))
 
 
 def _xml_text(root: ET.Element) -> Iterator[str]:

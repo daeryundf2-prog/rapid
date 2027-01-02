@@ -22,7 +22,9 @@ try:
         build_source_search,
         encode_source_search_resume_token,
     )
-    from rapidtriage.api.app.runops.resume_tokens import decode_source_search_resume_token
+    from rapidtriage.api.app.runops.resume_tokens import (
+        decode_source_search_resume_token,
+    )
     from rapidtriage.api.app.runops.text_scan import (
         search_plain_text_file,
         search_text_content,
