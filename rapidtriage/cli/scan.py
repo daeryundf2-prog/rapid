@@ -272,6 +272,7 @@ def handle_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
         except CompareError as exc:
             parser.error(str(exc))
         audit_output = checked_audit_path(parser, output, *compare_paths_input)
+        input_names = [str(path) for path in compare_paths_input]
         for target, protected in ((output, compare_paths_input), (audit_output, [*compare_paths_input, output])):
             if output_conflicts(target, protected):
                 parser.error(f"비교 결과나 감사 기록이 입력 파일이나 다른 출력과 겹치거나 하드 링크입니다: {target}")
