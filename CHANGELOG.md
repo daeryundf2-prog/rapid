@@ -18,12 +18,25 @@
 
 ### Changed
 
+- Windows에서 이미지를 바로 읽을 때 경로가 너무 길어 빠진 파일도 미처리 수에 포함합니다. 예전 목록에 빠진 파일이 있으면
+  경로가 짧은 새 출력 폴더에 다시 처리하세요. 검색 색인과 휴지통에서도 이런 파일이 원본에 없다고 단정하지 않습니다.
+- Mac에서 예전 사건을 다시 처리할 때 증거가 같은지 확인할 수 없으면 이전 판정과 책갈피를 따로 보여 줍니다.
+  보고서에 넣기 전에 해당 기록을 확인하세요.
+
 - 파일 추출 of several files goes on past one that cannot be read, and lists it with the reason. One such file stopped it with an error.
 
 - `rapidtriage extract` ends with exit code 1 and says why when a file could not be read, or when every chosen file is missing. It ended with 0.
 
 ### Fixed
 
+- 사건을 옮길 때 빠진 이미지 조각을 알리고, 이전 해시로 일치 여부를 확인할 수 없으면 그 판정을 해제합니다.
+  메모 번호가 겹치거나 이력이 끊긴 사건 파일은 일부만 저장하지 않고 가져오기를 중단합니다.
+- 결과 폴더를 다른 작업이 이어받으면 예전 작업 번호로 새 파일이 열리거나 내보내지지 않습니다.
+  대기 중에 취소하면 이전 결과와 보고서의 사건 번호가 그대로 남습니다.
+- 검토 목록에서 취소한 표시와 담당자만 정한 항목을 뺐습니다. 메모와 보고서에는 다시 확인한 기록의 현재 판정이 나옵니다.
+- 제출할 수 있는 항목 수와 해시·출처가 빠진 항목을 바로잡았습니다. 내보낸 목록의 표지에는 읽지 못한 자료가 모두 표시됩니다.
+- 추출이나 내보내기 도중 쓰기가 끊겨도 기존 사본을 보존합니다. 다른 USB를 연결한 뒤 원본이 같은지 확인할 수 없으면 새 출력 폴더를 안내합니다.
+- 너무 짧아 읽을 수 없는 E01·Ex01은 접수할 때 알립니다. RAW 이미지에서는 빠진 조각과 암호화된 파티션을 구분해 안내합니다.
 - `rapidtriage verify` passes the unchanged folder of a case that came from another PC. It failed on the mark that the import puts there.
 - A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
 - A `$MFT` bitmap that cannot be read whole is told: 처리 문제 says that missing files could not be looked for. Nothing was said.
