@@ -556,8 +556,12 @@ def prefetch_volume_candidates_from_table(
     candidates = []
     for volume in volumes:
         device_path = str(volume.get("volume_device_path") or "")
-        upper = device_path.upper()
-        samples = [path for path in referenced_paths if upper and path.upper().startswith(upper)]
+        upper = device_path.rstrip("\\").upper()
+        prefix = upper + "\\"
+        samples = [
+            path for path in referenced_paths
+            if upper and ((name := path.upper()) == upper or name.startswith(prefix))
+        ]
         candidates.append(
             {
                 "volume_device_path": device_path,

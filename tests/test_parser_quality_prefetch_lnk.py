@@ -161,6 +161,18 @@ class PrefetchParserQualityTests(unittest.TestCase):
             (prefetch_dir / name).write_bytes(data)
         return list(WindowsPrefetchProvider().collect(root))
 
+    def test_volume_references_stop_at_the_device_name_boundary(self) -> None:
+        volume = r"\Device\HarddiskVolume1"
+        own = volume.lower() + r"\tools\CMD.EXE"
+        other = volume + r"0\other.dll"
+        blob = build_scca(paths=[own, other], volume_device=volume, run_times=RUN_TIMES)
+        rows = self.collect({"CMD.EXE-6D6290C5.pf": blob})
+        details = next(row.details for row in rows if row.artifact_type == "prefetch-file")
+        (candidate,) = details["volume_candidates"]
+        self.assertEqual(candidate["sample_referenced_paths"], [own])
+        self.assertEqual(candidate["referenced_path_count"], 1)
+        self.assertEqual([item["path"] for item in details["referenced_files"]], [own, other])
+
     def test_v31_metrics_offset_0x128_reads_run_count_at_0xc8(self) -> None:
         blob = build_scca(
             paths=KOREAN_PATHS,
