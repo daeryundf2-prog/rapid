@@ -227,6 +227,21 @@ class DamageTests(MsgCase):
                 self.assertEqual(row["damage_counts"], {"attachment-unreadable": 1})
                 self.assertIn("첨부 0x0", row["read_problems"][0])
 
+    def test_a_short_attachment_stream_cannot_supply_the_whole_files_hash(self) -> None:
+        item = mail("견적", attachments=[attached("견적.pdf", b"PDF123456789"), attached("정상.txt", b"abc")])
+        tree = msg_tree(item)
+        tree["__attach_version1.0_#00000000"]["__substg1.0_37010102"] = b"PDF"
+        data = bytes(write_compound(tree).data)
+        message = self.rows(data)[0].details
+        cut, intact = message["attachments"]
+        self.assertEqual((cut["filename"], cut["size"], cut["sha256"]), ("견적.pdf", None, ""))
+        self.assertIn("12바이트", cut["read_error"])
+        self.assertEqual(message["damage_counts"], {"attachment-unreadable": 1})
+        self.assertEqual((intact["size"], intact["sha256"]), (3, sha256(b"abc")))
+        omitted, saved = to_message(MsgFile(data).item, attachment_limit=1024).iter_attachments()
+        self.assertTrue(omitted["X-Rapid-Not-Included"])
+        self.assertEqual(saved.get_payload(decode=True), b"abc")
+
     def test_a_lost_property_list_keeps_the_stored_texts(self) -> None:
         tree = msg_tree(self.ITEM)
         del tree["__properties_version1.0"]

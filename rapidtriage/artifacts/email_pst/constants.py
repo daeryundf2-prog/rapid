@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 PARSER_VERSION = "email-pst-normalizer-v3"
 NATIVE_PARSER_VERSION = "email-pst-native-v3"
-MSG_PARSER_VERSION = "email-msg-native-v2"
+MSG_PARSER_VERSION = "email-msg-native-v3"
 ICS_PARSER_VERSION = "ics-vevent-v2"
 PROVIDER_NAME = "email-artifacts"
 ICS_MAX_BYTES = 32 * 1024 * 1024
