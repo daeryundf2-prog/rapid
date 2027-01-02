@@ -73,9 +73,7 @@ function paletteRoute(id: string) {
 export function commandFeatures() {
   const client = new QueryClient();
   const unregister = registerBuiltinCommands(client);
-  const timeline = renderHook(() =>
-    useTimelineCommands({ current: { range: null, extent: null, tz: "utc" } }, false),
-  );
+  const timeline = renderHook(() => useTimelineCommands({ range: null, extent: null, tz: "utc" }));
   try {
     const grid = {
       get current(): GridCommandHost {

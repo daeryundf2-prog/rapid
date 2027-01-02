@@ -13,7 +13,7 @@ import { keyLabel } from "../../shortcuts";
 import { formatTimeRange } from "../../utils/time";
 import { axisTicks, bucketAriaLabel, clockChangeNote, rangeOf, type TimeBucket } from "./histogram";
 import { TimelineJump } from "./TimelineJump";
-import { applyRange, rangeText, type StripState, useTimelineCommands } from "./timelineCommands";
+import { applyRange, rangeText, useTimelineCommands } from "./timelineCommands";
 import {
   familyFallback,
   histogramCounts,
@@ -84,10 +84,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
   // The anchor is the bar's time span, not its index: the bars change under it (range, zoom data,
   // time zone), and an index would then close the range on a time the analyst never anchored.
   const [keyAnchor, setKeyAnchor] = useState<TimeBucket | null>(null);
-  const live = useRef<StripState>({ range, extent, tz });
-  live.current = { range, extent, tz };
-
-  useTimelineCommands(live, Boolean(range && extent));
+  const { previousReason, nextReason } = useTimelineCommands({ range, extent, tz });
 
   if (histogram.isPending || displayed.isPending)
     return (
@@ -193,23 +190,23 @@ export function TimelineStrip({ runId }: { runId: string }) {
           <Icon name={folded ? "chevron-down" : "chevron-up"} />
         </button>
         <span className="tl-strip-actions">
-          <DisabledReason reason={wholeSpan}>
+          <DisabledReason reason={wholeSpan ?? previousReason}>
             <button
               type="button"
               className="icon-btn"
               aria-label="이전 구간"
-              title={wholeSpan ? undefined : `이전 구간 (${keyLabel(KEY_MAP.timelinePrev)})`}
+              title={previousReason ? undefined : `이전 구간 (${keyLabel(KEY_MAP.timelinePrev)})`}
               onClick={() => void runCommand("timeline.prev")}
             >
               <Icon name="chevron-left" />
             </button>
           </DisabledReason>
-          <DisabledReason reason={wholeSpan}>
+          <DisabledReason reason={wholeSpan ?? nextReason}>
             <button
               type="button"
               className="icon-btn"
               aria-label="다음 구간"
-              title={wholeSpan ? undefined : `다음 구간 (${keyLabel(KEY_MAP.timelineNext)})`}
+              title={nextReason ? undefined : `다음 구간 (${keyLabel(KEY_MAP.timelineNext)})`}
               onClick={() => void runCommand("timeline.next")}
             >
               <Icon name="chevron-right" />
