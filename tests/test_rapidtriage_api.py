@@ -4568,14 +4568,14 @@ class RapidTriageApiTests(unittest.TestCase):
         full = {"artifact_type": "media-image", "path": compact["path"],
                 "details": {**compact["details"], **profile["media-image"]["details"]}}
         compact["indexed_row_sha256"] = stable_payload_sha256(full)
-        details = _tag_report(compact, profile)["details"]
+        details = _tag_report(compact, profile, None)["details"]
         self.assertEqual(details["width"], 641)
         self.assertNotIn("private_key", details)
         profile["media-image"]["details"]["width"] = 999
-        self.assertNotIn("width", _tag_report(compact, profile)["details"])
+        self.assertNotIn("width", _tag_report(compact, profile, None)["details"])
         for flag in ("recovered", "is_deleted", "deleted_state"):
             row = {"artifact_type": "chat-message", "details": {flag: True, "message_text_preview": "private"}}
-            self.assertNotIn("message_text_preview", _tag_report(row, {})["details"])
+            self.assertNotIn("message_text_preview", _tag_report(row, {}, None)["details"])
 
     def test_tagged_report_is_explicit_scoped_and_does_not_dump_unrelated_details(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
