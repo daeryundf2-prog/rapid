@@ -254,14 +254,16 @@ def run_before_resume(output_dir: Path) -> dict[str, object]:
 
 def _relink_bookmarks(
     database: CaseDatabase, output_dir: Path, outputs: Mapping[str, object], case_id: str,
-    current: int, evidence: EvidenceState, *, made_now: Collection[int],
+    current: int, evidence: EvidenceState, *, made_now: Collection[int], legacy_digest: Callable[[], str] | None,
 ) -> dict[str, list[dict[str, object]]]:
     from ..case import CaseBookmarkError
     from ..review_carryover.resume_bookmarks import relink_case_bookmarks
 
     try:
         with database.connect() as connection:
-            return relink_case_bookmarks(connection, output_dir, outputs, case_id, current=current, evidence=evidence, made_now=made_now)
+            return relink_case_bookmarks(
+                connection, output_dir, outputs, case_id, current=current, evidence=evidence, made_now=made_now, legacy_digest=legacy_digest,
+            )
     except (OSError, CaseBookmarkError) as exc:
         return {"moved": [], "not_moved": [{"reason": str(exc)}]}
 
@@ -274,6 +276,7 @@ def build_run_case_db(
     run_id: str = "",
     input_fingerprint: str | None = None,
     evidence: EvidenceState = NO_STATE,
+    legacy_digest: Callable[[], str] | None = None,
     docs_reused: bool = False,
     source: Mapping[str, object] | None = None,
     docs_text_spool: Path | None = None,
@@ -365,6 +368,7 @@ def build_run_case_db(
                 if not same_rows:
                     index_run_rows(connection, previous, outputs)
                 record["reused"] = True
+                current = previous
                 contents = output_contents(outputs)
                 # WHY: provenance: the files were written anew with the same rows; the receipt has to name them for the next verdict.
                 if outputs_moved(connection, previous, outputs) or recorded_output_contents(connection).get(previous) != contents:
@@ -372,8 +376,8 @@ def build_run_case_db(
                         case_id=case_id, action=RUN_OUTPUTS_MOVED_ACTION, target_type="evidence_source", target_id=str(previous),
                         params_json=json_text(run_import_attribution(previous, outputs, contents), sort_keys=True),
                     )
-            elif earlier is not None:
-                marks = carry_marks(connection, case_id, current)
+            if earlier is not None and (not record.get("reused") or legacy_digest is not None):
+                marks = carry_marks(connection, case_id, current, legacy_digest=legacy_digest)
                 if marks["linked"] or marks["not_linked"]:
                     record["review_marks"] = marks
                     importer.add_audit_event(
@@ -385,7 +389,10 @@ def build_run_case_db(
                 record["same_rows_of_earlier_imports"] = same
             connection.execute("RELEASE run_import")
         reused = bool(record.get("reused"))
-        moved = _relink_bookmarks(database, output_dir, outputs, case_id, previous if reused else current, evidence, made_now=() if reused else (current,))
+        moved = _relink_bookmarks(
+            database, output_dir, outputs, case_id, current, evidence,
+            made_now=() if reused else (current,), legacy_digest=legacy_digest,
+        )
         if any(moved.values()):
             record["bookmarks"] = moved
             database.add_audit_event(

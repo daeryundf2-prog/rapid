@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sqlite3
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ..bookmark_state import EARLIER_KEY, set_aside
@@ -62,6 +62,7 @@ _LISTS_BY_PATH = {
 def relink_case_bookmarks(
     connection: sqlite3.Connection, output_dir: Path, outputs: Mapping[str, object], case_id: str,
     *, current: int, evidence: EvidenceState, made_now: Collection[int] = (),
+    legacy_digest: Callable[[], str] | None = None,
 ) -> dict[str, list[dict[str, object]]]:
     """Point every bookmark whose row moved at the same evidence row; ``{"moved": [...], "not_moved": [...]}``.
 
@@ -96,7 +97,7 @@ def relink_case_bookmarks(
                 continue
             for _output, source_id in imports:
                 if source_id not in reasons:
-                    reasons[source_id] = why_not_same(import_evidence(connection, case_id, source_id), evidence)
+                    reasons[source_id] = why_not_same(import_evidence(connection, case_id, source_id), evidence, legacy_digest=legacy_digest)
             # WHY: evidence: an import of a stopped run also read the output files that the run before it had finished.
             imports = [item for item in imports if reasons[item[1]] != UNFINISHED] or imports
             # WHY: evidence: changed evidence can give an output with the same content, so the import before the bookmark and the

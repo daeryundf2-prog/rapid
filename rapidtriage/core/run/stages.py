@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -25,7 +26,7 @@ from ..docs import (
     write_result,
 )
 from ..e01_lazy import forget_unread_files
-from ..evidence_state import EvidenceState, stable_state
+from ..evidence_state import EvidenceState, evidence_state, stable_state
 from ..extract import build_disabled_extract_payload, run_extract
 from ..files import release_evidence_listings, run_files_scan
 from ..indicators import build_indicator_summary
@@ -834,6 +835,14 @@ def _run_persist_stage(
         record["plan_status"] = planned[0]
         record["plan_reason"] = planned[1]
     elif options.case_db:
+        @cache
+        def legacy_digest() -> str:
+            source = Path(input_root.source_path)
+            old = evidence_state(source, content_only=True)
+            if not old.digest or not stable_state(options.evidence_state, source).digest:
+                return ""
+            return old.of_part(input_root.kind, input_root.source_path, options.image_partition).digest
+
         record = build_run_case_db(
             paths.output_dir,
             {**stage_outputs, "indicators": paths.indicators},
@@ -841,6 +850,7 @@ def _run_persist_stage(
             run_id=progress.run_id,
             input_fingerprint=str(proof.fingerprint["fingerprint"]),
             evidence=evidence,
+            legacy_digest=legacy_digest if evidence.files_method == "darwin-v2" else None,
             docs_reused="docs" in state.reused_outputs,
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
             docs_text_spool=paths.docs_text_spool,

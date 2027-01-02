@@ -8,7 +8,7 @@ the reason, takes no part in a report, and an examiner who looked at the present
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -52,12 +52,14 @@ def run_evidence(summary: Mapping[str, object], present_outputs_id: str) -> Evid
     return EvidenceState.recorded(stored)
 
 
-def why_not_same(before: EvidenceState, now: EvidenceState) -> str:
+def why_not_same(before: EvidenceState, now: EvidenceState, *, legacy_digest: Callable[[], str] | None = None) -> str:
     """Why two imports are not proven to hold the same evidence (Korean); empty when they are."""
     for state in (now, before):
         if not state.digest:
             return state.reason
     if before.digest == now.digest:
+        return ""
+    if legacy_digest and not before.files_method and now.files_method == "darwin-v2" and before.digest == legacy_digest():
         return ""
     return METHOD_CHANGED if before.files_method != now.files_method else EVIDENCE_CHANGED
 
@@ -213,7 +215,9 @@ def _left_behind(
     return None
 
 
-def carry_marks(connection: sqlite3.Connection, case_id: str, current: int) -> dict[str, object]:
+def carry_marks(
+    connection: sqlite3.Connection, case_id: str, current: int, *, legacy_digest: Callable[[], str] | None = None
+) -> dict[str, object]:
     """Let the decisions on every earlier import that read the same evidence as ``current`` name its rows.
 
     WHY: evidence: results of a stopped run can lie between two imports of the same evidence, so each import is compared by itself.
@@ -228,7 +232,7 @@ def carry_marks(connection: sqlite3.Connection, case_id: str, current: int) -> d
     sources |= {row[0] for table, row_id in rows for row in connection.execute(f"SELECT evidence_source_id FROM {table} WHERE id = ?", (row_id,))} - {current}
     linked: set[tuple[str, str]] = set()
     for source in sorted(sources):
-        if not why_not_same(import_evidence(connection, case_id, source), now):
+        if not why_not_same(import_evidence(connection, case_id, source), now, legacy_digest=legacy_digest):
             linked |= link_marked_rows(connection, case_id, source, current, linked_at=now_iso(), leave=answered, also=confirmed)
     left = [{"target_type": item.target_type, "target_id": item.target_id, "reason": item.reason} for item in earlier_decisions(connection, case_id)]
     links = RowLinks(connection)
