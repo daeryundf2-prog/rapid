@@ -182,6 +182,22 @@ class FatTests(ExtractionCase):
         self.assertEqual(self.files()[row["output_path"]], body)
         self.assertEqual((row["method"], result["stats"]["deleted_gap_files"]), ("next-free-assumed", 1))
 
+    def test_a_damaged_allocation_map_cannot_give_live_content_to_a_deleted_file(self) -> None:
+        for volume in (FatBuilder(12, 128), FatBuilder(16, 4200), FatBuilder(32, 128), ExfatBuilder(128, per_cluster_shift=0)):
+            with self.subTest(volume=type(volume), bits=getattr(volume, "bits", None)):
+                partial = volume.add(volume.root, "앞부분.txt", b"A" * 512 + b"old", deleted=True)
+                lost = volume.add(volume.root, "덮임.txt", b"old", deleted=True)
+                reused = [partial.clusters[1], lost.clusters[0]]
+                volume.add(volume.root, "현재.txt", b"N" * 515, clusters=reused, moment=STAMP + dt.timedelta(days=1))
+                if isinstance(volume, ExfatBuilder):
+                    volume.used.difference_update(reused)
+                else:
+                    volume.table[reused[-1]] = 0
+                self.extract(volume.image())
+                rows = self.log()
+                self.assertEqual(rows["덮임.txt"]["status"], "deleted-overwritten")
+                self.assertEqual(self.files(), {"현재.txt": b"N" * 515, rows["앞부분.txt"]["output_path"]: b"A" * 512})
+
     def test_a_quick_formatted_card_still_gives_its_folders(self) -> None:
         volume = FatBuilder(32, 66_000)
         top = volume.mkdir(volume.root, "secret")

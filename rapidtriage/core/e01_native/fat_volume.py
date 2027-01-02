@@ -19,6 +19,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any, NamedTuple
 
 from .damaged_files import lost_cause
@@ -325,8 +326,15 @@ class FatFamilyVolume:
     def cluster_offset(self, cluster: int) -> int:
         return self._heap_offset + (cluster - 2) * self.cluster_size
 
+    @cached_property
+    def live_clusters(self) -> ClusterMap:
+        return ClusterMap(self.last_cluster)
+
     def allocated(self, cluster: int) -> bool:
-        """Whether an existing file, a system structure or the bad-cluster mark holds ``cluster``."""
+        """A damaged FAT or bitmap can mark even a cluster read from a live file as free."""
+        return self.live_clusters.holds(cluster) or self._marked_allocated(cluster)
+
+    def _marked_allocated(self, cluster: int) -> bool:
         return self.table[cluster] != 0
 
     @property

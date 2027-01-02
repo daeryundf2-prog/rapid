@@ -144,7 +144,7 @@ class _FatWalk:
         self.on_progress = on_progress
         self.log = log
         self.damaged = damaged
-        self.claims = ClusterMap(volume.last_cluster)
+        self.claims = volume.live_clusters
         self.live: dict[int, tuple[object, str]] = {}
         """``_identity`` and path of each existing file and folder by its first cluster."""
         self.deleted: deque[tuple[FatNode, str, bool]] = deque()
