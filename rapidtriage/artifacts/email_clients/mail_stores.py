@@ -214,16 +214,17 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
                 if start >= 0 and not separator:
                     size += len(line)
                 break
+            available = line[: read_limit - offset]
             if digest is not None:
-                digest.update(line)
+                digest.update(available)
             if separator:
                 if start >= 0:
                     yield MboxMessage(bytes(buffer), start, size, boundaries.enclosed)
                 start, buffer, size, boundaries.enclosed = offset, bytearray(), 0, 0
             elif start >= 0:
                 size += len(line)
-                if len(buffer) + len(line) <= message_limit:
-                    buffer += line
+                if len(buffer) < message_limit:
+                    buffer.extend(available[: message_limit - len(buffer)])
             previous_blank = line_start and line in (b"\n", b"\r\n")
             line_start = line.endswith(b"\n")
             offset += len(line)

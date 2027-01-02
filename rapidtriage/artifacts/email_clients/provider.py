@@ -93,6 +93,7 @@ from .readers import (
 _CAP_TEXT = {
     "profile-mbox-byte-cap": "메일함 전체 크기",
     "mbox-read-cap": "메일함 파일 크기",
+    "message-byte-cap": "메일 한 통의 크기",
     "message-cap": "메일 수",
     "sqlite-row-cap": "데이터베이스 행 수",
     "ese-row-count-cap": "데이터베이스 행 수",
@@ -342,18 +343,22 @@ class EmailClientsProvider:
             return
         digest = hashlib.sha256()
         produced: list[ArtifactRecord] = []
-        parsed = failures = 0
+        parsed = 0
+        all_parsed = True
         for index, message in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
             if run.messages >= MAX_MESSAGES_PER_ROOT:
                 run.cap("message-cap")
                 break
             run.messages += 1
+            if message.truncated and size <= budget:
+                run.cap("message-byte-cap")
+                all_parsed = False
             try:
                 rows = self._message(run, message.raw, store=path, source_format="thunderbird-mbox", folder=folder,
                                      account=account, recovery_method="mbox-parse", offset=message.offset, index=index,
                                      truncated=message.truncated, source_sha256="")
             except MESSAGE_PARSE_ERRORS as exc:
-                failures += 1
+                all_parsed = False
                 run.errors.append(failed_source_record(
                     self.name, path, f"{path.name}의 {index + 1:,}번째 메일을 해석하지 못해 건너뛰었습니다({type(exc).__name__}).",
                     source_format="thunderbird-mbox", source_index=index, source_offset=message.offset, error_type=type(exc).__name__,
@@ -374,10 +379,10 @@ class EmailClientsProvider:
             record.details["source_sha256"] = sha256
             record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
             self._add(run, record)
-        if complete and produced and produced[-1].details["source_index"] == index:
+        if complete and produced and produced[-1].details["source_index"] == index and not message.truncated:
             self._note_cut_end(run, path, produced, whole_headers=headers_end(message.raw))
         run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
-                            "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete and not failures})
+                            "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete and all_parsed})
 
     @staticmethod
     def _table_rows(run: _ClientRun, connection: sqlite3.Connection, table: str) -> list[dict[str, object]]:
