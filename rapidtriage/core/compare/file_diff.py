@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..files.recorded_times import file_modified
+from ..filetime import event_timestamp_utc_ticks
 from ..report_grade import as_mapping
 from .policy import CompareError
 
@@ -76,18 +77,29 @@ def compute_hashes(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str
     return {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
 
+def _modified_order(left: str, right: str) -> int:
+    """Compare instants at 100 ns precision, keeping wall clocks without a zone as written."""
+    a, b = event_timestamp_utc_ticks(left), event_timestamp_utc_ticks(right)
+    if a[1] == b[1] == "iso-offset":
+        return (a > b) - (a < b)
+    return (left > right) - (left < right)
+
+
 def build_field_differences(left: Mapping[str, object], right: Mapping[str, object]) -> list[dict[str, object]]:
     fields = ["exists", "is_file", "size", "extension", "modified_at"]
     rows: list[dict[str, object]] = []
     for field in fields:
         left_value = left.get(field)
         right_value = right.get(field)
+        same = left_value == right_value
+        if field == "modified_at" and isinstance(left_value, str) and isinstance(right_value, str):
+            same = _modified_order(left_value, right_value) == 0
         rows.append(
             {
                 "name": field,
                 "left": left_value,
                 "right": right_value,
-                "status": "same" if left_value == right_value else "different",
+                "status": "same" if same else "different",
             }
         )
     left_hashes = as_mapping(left.get("hashes"))
@@ -127,8 +139,10 @@ def compare_status(left: Mapping[str, object], right: Mapping[str, object]) -> s
 
 def comparison_timestamp(left: Mapping[str, object], right: Mapping[str, object]) -> str:
     timestamps = [str(value) for value in (left.get("modified_at"), right.get("modified_at")) if isinstance(value, str) and value]
+    if len(timestamps) == 2 and _modified_order(*timestamps) < 0:
+        return timestamps[1]
     if timestamps:
-        return max(timestamps)
+        return timestamps[0]
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 

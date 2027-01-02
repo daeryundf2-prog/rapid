@@ -30,6 +30,22 @@ def run_cli(*args: str) -> tuple[int, str]:
 
 
 class RapidTriageCompareTests(unittest.TestCase):
+    def test_compare_uses_the_instant_of_a_recorded_time_with_an_offset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "fs"
+            root.mkdir()
+            stamps = ["2024-01-01T09:00:00+09:00", "2024-01-01T00:00:00.0000000Z", "2024-01-01T00:00:00.0000001Z"]
+            files = [root / f"{i}.txt" for i in range(3)]
+            with open_file_log(existing_log_path(root.parent), EXISTING_FILE_LOG_VERSION, "mft") as write:
+                for index, path in enumerate(files):
+                    path.write_bytes(b"same")
+                    os.utime(path, (1_704_067_200, 1_704_067_200))
+                    write({"output_path": path.name, "record": index + 20, "modified": stamps[index]})
+            self.assertEqual(compare_paths(files[0], files[1])["summary"]["different_field_count"], 0)
+            later = compare_paths(files[0], files[2])
+            self.assertEqual(later["summary"]["different_field_count"], 1)
+            self.assertEqual(later["results"][0]["timestamp"], stamps[2])
+
     def test_compare_keeps_100ns_in_file_and_recorded_times(self) -> None:
         second = 1_704_067_200 * 10**9
         stamps = ["2024-01-01T00:00:00.0000001+00:00", "2024-01-01T00:00:00.0000002+00:00"]
