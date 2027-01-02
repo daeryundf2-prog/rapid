@@ -16,7 +16,7 @@ from pathlib import Path, PureWindowsPath
 
 from ..core.docs import write_result
 from ..core.evidence_text import PLAIN_ERRORS
-from ..core.link_safe_walk import lstat_is_link
+from ..core.link_safe_walk import lstat_is_link, report_path_conflicts
 from ..core.local_paths import path_within
 from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
@@ -33,7 +33,7 @@ from .email import (
 
 EMAIL_EXTERNAL_PARSE_VERSION = "email-external-parser-wrapper-v3"
 EMAIL_EXTERNAL_EVIDENCE_MANIFEST_VERSION = "email-external-parser-evidence-manifest-v1"
-EMAIL_EXTERNAL_EXPORT_REVIEW_PROFILE_VERSION = "email-external-export-review-profile-v1"
+EMAIL_EXTERNAL_EXPORT_REVIEW_PROFILE_VERSION = "email-external-export-review-profile-v2"
 EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES = 2 * 1024 * 1024
 EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES = 200
 EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS = 500
@@ -105,9 +105,9 @@ def run_email_external_parse(
     export_dir = output_dir / "export"
     if overwrite and (
         (export_dir.exists() and _source_uses_export(source_entry, export_dir))
-        or any(target.exists() and target.samefile(source_path) for target in (json_path, markdown_path))
+        or any(report_path_conflicts(target, source_path) for target in (json_path, markdown_path))
     ):
-        raise EmailExternalParserError("email parser output would remove or overwrite the source file")
+        raise EmailExternalParserError("email parser output would remove or overwrite the source file or write through a link")
 
     source_header = read_email_source_header(source_path)
     source_header_profile = email_source_header_profile(suffix, source_header)

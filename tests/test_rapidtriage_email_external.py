@@ -86,7 +86,7 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
             payload["forensic_review"]["export_review_profile_hash"],
             payload["export_review_profile"]["profile_sha256"],
         )
-        self.assertEqual(payload["export_review_profile"]["profile_version"], "email-external-export-review-profile-v1")
+        self.assertEqual(payload["export_review_profile"]["profile_version"], "email-external-export-review-profile-v2")
         self.assertEqual(payload["export_review_profile"]["message_candidate_count"], 1)
         self.assertEqual(payload["export_review_profile"]["folder_candidates"], ["Inbox"])
         self.assertEqual(
@@ -272,6 +272,23 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
                     run_email_external_parse(source_path=source, output_dir=output, overwrite=True, tool_resolver=lambda _: None)
                 self.assertEqual(source.read_bytes(), b"!BDN synthetic")
                 self.assertTrue(old.is_file())
+
+    def test_overwrite_does_not_follow_a_report_link_outside_the_output(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, output = root / "mail.pst", root / "result"
+            source.write_bytes(b"!BDN synthetic")
+            output.mkdir()
+            other = root / "notes.md"
+            other.write_text("keep", encoding="utf-8")
+            try:
+                (output / "email-external-parser.md").symlink_to(other)
+            except OSError as exc:
+                self.skipTest(str(exc))
+            with self.assertRaises(EmailExternalParserError):
+                run_email_external_parse(source_path=source, output_dir=output, overwrite=True, tool_resolver=lambda _: None)
+            self.assertEqual(other.read_text(encoding="utf-8"), "keep")
+            self.assertFalse((output / "email-external-parser.json").exists())
 
     def test_overwrite_preserves_intermediate_file_and_directory_links(self) -> None:
         for directory in (False, True):

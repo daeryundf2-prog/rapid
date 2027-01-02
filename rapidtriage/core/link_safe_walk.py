@@ -94,6 +94,17 @@ def info_is_link(info: os.stat_result) -> bool:
     return tag == 0 or bool(tag & REPARSE_TAG_NAME_SURROGATE) or stat.S_ISDIR(info.st_mode)
 
 
+def report_path_conflicts(report: Path, *sources: Path) -> bool:
+    """Check both report names before writing either file or clearing an earlier export."""
+    try:
+        if lstat_is_link(report):
+            return True
+    except FileNotFoundError:
+        return False
+    # A hard link has no link flag. Compare the existing files, including optional sidecars.
+    return any(source.exists() and report.samefile(source) for source in sources)
+
+
 _SYSTEM_ONLY_FOLDERS = ("system volume information", "windows/system32/logfiles/wmi/rtbackup", "windows/csc", "windows/csc/v2.0.6")
 """WHY: evidence: Windows gives these folders of a volume to its SYSTEM account alone (restore points, event trace backups,
 offline files), so an administrator is refused on every sound volume: 754 folders refused a standard user of one Windows 11

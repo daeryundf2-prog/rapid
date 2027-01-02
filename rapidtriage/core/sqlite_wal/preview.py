@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS, json_sha256
+from ..link_safe_walk import report_path_conflicts
 from .constants import SQLITE_WAL_PREVIEW_VERSION, SqliteWalPreviewError
 from .files import (
     file_row,
@@ -56,7 +57,7 @@ def build_sqlite_wal_preview(
         markdown_path = output_dir / "sqlite-wal-preview.md"
         sources = (*sqlite_sidecar_paths(database_path), database_path.with_name(database_path.name + "-journal"))
         for report in (json_path, markdown_path):
-            if report.is_symlink() or (report.exists() and any(s.exists() and report.samefile(s) for s in sources)):
+            if report_path_conflicts(report, *sources):
                 raise SqliteWalPreviewError(f"SQLite WAL report would overwrite a source or linked file: {report}")
         output_dir.mkdir(parents=True, exist_ok=True)
     safe_copy = build_sqlite_safe_copy(database_path, output_dir=output_dir) if output_dir is not None else missing_safe_copy(database_path)
