@@ -26,6 +26,7 @@ from ..case_db.earlier_decisions import (
     carry_marks,
     import_evidence,
     why_not_same,
+    with_legacy_digest,
 )
 from ..case_db.output_contents import output_contents
 from ..case_db.parallel_fts import parallel_index_workers
@@ -254,7 +255,7 @@ def run_before_resume(output_dir: Path) -> dict[str, object]:
 
 def _relink_bookmarks(
     database: CaseDatabase, output_dir: Path, outputs: Mapping[str, object], case_id: str,
-    current: int, evidence: EvidenceState, *, made_now: Collection[int], legacy_digest: Callable[[], str] | None,
+    current: int, evidence: EvidenceState, *, made_now: Collection[int],
 ) -> dict[str, list[dict[str, object]]]:
     from ..case import CaseBookmarkError
     from ..review_carryover.resume_bookmarks import relink_case_bookmarks
@@ -262,7 +263,7 @@ def _relink_bookmarks(
     try:
         with database.connect() as connection:
             return relink_case_bookmarks(
-                connection, output_dir, outputs, case_id, current=current, evidence=evidence, made_now=made_now, legacy_digest=legacy_digest,
+                connection, output_dir, outputs, case_id, current=current, evidence=evidence, made_now=made_now,
             )
     except (OSError, CaseBookmarkError) as exc:
         return {"moved": [], "not_moved": [{"reason": str(exc)}]}
@@ -295,6 +296,7 @@ def build_run_case_db(
     """
     # WHY: run_case reads the import receipts through this module, so a module-level import is an ImportError.
     from ..case_db.run_case import run_case_in
+    from ..review_carryover.rows import CASE_JSON_FILE_NAME
 
     db_path = output_dir / CASE_DB_FILE_NAME
     started_at = time.time()
@@ -340,6 +342,9 @@ def build_run_case_db(
                 except CaseDatabaseError:
                     # WHY: outputs made anew hold other evidence rows, so the earlier import cannot be completed from them.
                     pass
+            if legacy_digest is not None:
+                evidence = with_legacy_digest(connection, case_id, evidence, legacy_digest, bookmarks=(output_dir / CASE_JSON_FILE_NAME).is_file())
+                summary["evidence_state"] = evidence.record()
             connection.execute("SAVEPOINT run_import")
             if docs_text_spool is not None:
                 if docs_text_spool.is_file():
@@ -376,8 +381,8 @@ def build_run_case_db(
                         case_id=case_id, action=RUN_OUTPUTS_MOVED_ACTION, target_type="evidence_source", target_id=str(previous),
                         params_json=json_text(run_import_attribution(previous, outputs, contents), sort_keys=True),
                     )
-            if earlier is not None and (not record.get("reused") or legacy_digest is not None):
-                marks = carry_marks(connection, case_id, current, legacy_digest=legacy_digest)
+            if earlier is not None and not record.get("reused"):
+                marks = carry_marks(connection, case_id, current)
                 if marks["linked"] or marks["not_linked"]:
                     record["review_marks"] = marks
                     importer.add_audit_event(
@@ -391,7 +396,7 @@ def build_run_case_db(
         reused = bool(record.get("reused"))
         moved = _relink_bookmarks(
             database, output_dir, outputs, case_id, current, evidence,
-            made_now=() if reused else (current,), legacy_digest=legacy_digest,
+            made_now=() if reused else (current,),
         )
         if any(moved.values()):
             record["bookmarks"] = moved

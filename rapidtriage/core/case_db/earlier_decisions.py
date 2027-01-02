@@ -35,7 +35,7 @@ from .schema import has_table
 
 ANSWER_TABLE = "earlier_decision_answer"
 CONFIRMED, SET_ASIDE = "confirmed", "set-aside"
-EVIDENCE_CHANGED = "이 판정을 한 뒤에 증거의 파일 구성, 크기, 시각이나 변경 기록이 달라졌습니다"
+EVIDENCE_CHANGED = "이 판정을 한 뒤에 증거가 바뀌었습니다. 파일의 구성, 내용, 크기, 시각, 변경 기록 가운데 달라진 것이 있습니다"
 METHOD_CHANGED = "증거 상태를 비교하는 방식이 달라 이전 판정 때와 같은 증거인지 확인할 수 없습니다"
 UNFINISHED = "끝나지 않은 처리의 결과라 어떤 증거에서 나왔는지 확인할 수 없습니다"
 COPY_NOT_HASHED = "다른 위치의 증거를 다시 처리했는데 모든 파일의 해시를 계산하지 않아 같은 증거인지 확인할 수 없습니다"
@@ -52,16 +52,18 @@ def run_evidence(summary: Mapping[str, object], present_outputs_id: str) -> Evid
     return EvidenceState.recorded(stored)
 
 
-def why_not_same(before: EvidenceState, now: EvidenceState, *, legacy_digest: Callable[[], str] | None = None) -> str:
+def why_not_same(before: EvidenceState, now: EvidenceState) -> str:
     """Why two imports are not proven to hold the same evidence (Korean); empty when they are."""
     for state in (now, before):
         if not state.digest:
             return state.reason
     if before.digest == now.digest:
         return ""
-    if legacy_digest and not before.files_method and now.files_method == "darwin-v2" and before.digest == legacy_digest():
-        return ""
-    return METHOD_CHANGED if before.files_method != now.files_method else EVIDENCE_CHANGED
+    if before.files_method == now.files_method:
+        return EVIDENCE_CHANGED
+    if before.files_method or not now.legacy_digest:
+        return METHOD_CHANGED
+    return "" if before.digest == now.legacy_digest else EVIDENCE_CHANGED
 
 
 def why_not_same_runs(before: Mapping[str, object], now: Mapping[str, object], present_outputs_id: str) -> str:
@@ -84,6 +86,25 @@ def why_not_same_runs(before: Mapping[str, object], now: Mapping[str, object], p
 def import_evidence(connection: sqlite3.Connection, case_id: str, source_id: int) -> EvidenceState:
     receipt = import_receipt(connection, case_id, source_id)
     return EvidenceState.recorded(receipt[0].get("evidence_state") if receipt is not None else None)
+
+
+def with_legacy_digest(
+    connection: sqlite3.Connection, case_id: str, evidence: EvidenceState, compute: Callable[[], str], *, bookmarks: bool
+) -> EvidenceState:
+    """``evidence`` with its ``legacy_digest`` when the case holds decisions and an import that can be compared by nothing else.
+
+    WHY: performance: ``compute`` reads the whole evidence, so the digest recorded for the same evidence is used again."""
+    earlier = [
+        import_evidence(connection, case_id, int(row[0]))
+        for row in connection.execute("SELECT id FROM evidence_source WHERE case_id = ? AND adapter_name = 'run-output-import' ORDER BY id", (case_id,))
+    ]
+    decided = bookmarks or any(
+        has_table(connection, table) and connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in ("review_mark", "case_memory_source")
+    )
+    if not decided or not evidence.digest or not any(state.digest and not state.files_method for state in earlier):
+        return evidence
+    known = next((state.legacy_digest for state in earlier if state.legacy_digest and state.digest == evidence.digest and state.files_method == evidence.files_method), "")
+    return evidence._replace(legacy_digest=known or compute())
 
 
 def replaced_imports(connection: sqlite3.Connection, case_id: str, present: int | None = None) -> dict[int, int]:
@@ -215,9 +236,7 @@ def _left_behind(
     return None
 
 
-def carry_marks(
-    connection: sqlite3.Connection, case_id: str, current: int, *, legacy_digest: Callable[[], str] | None = None
-) -> dict[str, object]:
+def carry_marks(connection: sqlite3.Connection, case_id: str, current: int) -> dict[str, object]:
     """Let the decisions on every earlier import that read the same evidence as ``current`` name its rows.
 
     WHY: evidence: results of a stopped run can lie between two imports of the same evidence, so each import is compared by itself.
@@ -232,7 +251,7 @@ def carry_marks(
     sources |= {row[0] for table, row_id in rows for row in connection.execute(f"SELECT evidence_source_id FROM {table} WHERE id = ?", (row_id,))} - {current}
     linked: set[tuple[str, str]] = set()
     for source in sorted(sources):
-        if not why_not_same(import_evidence(connection, case_id, source), now, legacy_digest=legacy_digest):
+        if not why_not_same(import_evidence(connection, case_id, source), now):
             linked |= link_marked_rows(connection, case_id, source, current, linked_at=now_iso(), leave=answered, also=confirmed)
     left = [{"target_type": item.target_type, "target_id": item.target_id, "reason": item.reason} for item in earlier_decisions(connection, case_id)]
     links = RowLinks(connection)

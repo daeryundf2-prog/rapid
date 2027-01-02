@@ -82,19 +82,33 @@ class EarlierDecisionTests(ProcessedStickCase):
                 marks, submitted, listed = self.shown()
                 self.assertEqual((marks, submitted, listed["entries"]), (notes, notes, []))
 
-    def test_a_change_of_comparison_method_does_not_claim_the_evidence_was_written_to(self) -> None:
+    def test_legacy_mac_decisions_name_changed_evidence_only_when_the_old_comparison_proves_it(self) -> None:
+        for compared, reason in ((True, EVIDENCE_CHANGED), (False, METHOD_CHANGED)):
+            with self.subTest(compared=compared):
+                shutil.rmtree(self.folder, ignore_errors=True)
+                self.legacy_evidence_written_to(compared, reason)
+
+    def legacy_evidence_written_to(self, compared: bool, reason: str) -> None:
         self.write()
         with mock.patch.object(states, "FILES_METHOD", ""), mock.patch.object(states, "_CHANGE_TIME_SYSTEMS", frozenset()):
             self.process()
             notes = self.decide()
         self.assertEqual(why_not_same(EvidenceState("same"), EvidenceState("same", files_method="darwin-v2")), "")
         self.write(LIVE)
-        with mock.patch.object(states, "FILES_METHOD", "darwin-v2"), mock.patch.object(states, "_file_change", return_value=(self.image.stat().st_size, (1, 2))):
-            self.process(resume=True)
-            marks, submitted, listed = self.shown()
-            self.assertFalse(marks or submitted)
-            self.assertEqual(len(listed["entries"]), 2 * len(notes))
-            self.assertEqual({entry["reason"] for entry in listed["entries"]}, {METHOD_CHANGED})
+        with (
+            mock.patch.object(states, "FILES_METHOD", "darwin-v2"),
+            mock.patch.object(states, "_file_change", return_value=(self.image.stat().st_size, (1, 2))),
+            mock.patch.object(states, "HASHED_BYTES_MAX", states.HASHED_BYTES_MAX if compared else 1),
+            mock.patch.object(states, "_content", wraps=states._content) as content,
+        ):
+            for options, reads in (({"resume": True}, int(compared)), ({"resume": True}, 0), ({"overwrite": True}, 0)):
+                content.reset_mock()
+                self.process(**options)
+                self.assertEqual(content.call_count, reads)
+                marks, submitted, listed = self.shown()
+                self.assertFalse(marks or submitted)
+                self.assertEqual(len(listed["entries"]), 2 * len(notes))
+                self.assertEqual({entry["reason"] for entry in listed["entries"]}, {reason})
 
     def test_a_resume_reads_an_image_from_the_start_when_only_its_state_changed(self) -> None:
         self.write()

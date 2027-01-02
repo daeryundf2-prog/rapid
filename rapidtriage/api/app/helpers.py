@@ -283,15 +283,18 @@ def direct_read_stats_payload(job: RunJob) -> dict[str, int] | None:
     return totals if parsed_any else None
 
 
-def run_progress_payload(job: RunJob) -> dict[str, object] | None:
+def run_progress_payload(job: RunJob, store: RunJobStore | None = None) -> dict[str, object] | None:
     """``rapidtriage-run-progress.json`` of ``job`` as served (or ``None``).
 
     ``load_run_progress_view``: ``live``/``stale`` flags, ``_owner`` dropped,
     and a run whose process died is shown ``interrupted`` (file unchanged).
-    A run whose folder a resumed retry took over gets a ``superseded_by`` stub; an
+    A run whose folder a resumed retry took over gets a ``superseded_by`` stub, whose
+    message needs ``store`` to know whether that retry is still in the list; an
     imported run whose summary file was never recorded has none (its folder is unproven).
     """
-    return None if is_unconfined_import(job) else job_progress_view(job)
+    if is_unconfined_import(job):
+        return None
+    return store.progress_view(job.run_id) if store is not None else job_progress_view(job)
 
 
 def run_not_finished_message(job: RunJob) -> str:
