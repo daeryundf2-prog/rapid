@@ -318,6 +318,9 @@ class SearchIndex:
             )
             count = int(connection.execute(f"SELECT COUNT(*) FROM temp.{table}").fetchone()[0])
             capped = count > TOTAL_CAP
+            if capped:
+                connection.execute(f"DELETE FROM temp.{table} WHERE doc_id = (SELECT MAX(doc_id) FROM temp.{table})")
+                count -= 1
             connection.execute(f"CREATE INDEX temp.{table}_group ON {table}(group_id)")
             # Groups whose primary row did not match (a time window hit only a repeated row): their smallest row.
             connection.execute(

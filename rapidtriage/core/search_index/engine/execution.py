@@ -277,7 +277,7 @@ def _run_query(
                 if isinstance(exc, sqlite3.OperationalError) and not index.budget.expired():
                     raise
                 truncated_reason = truncated_reason or index.budget.reason
-    rows_payload = _page_payload(index, prepared, request, page_rows, review_lookup, materialized=materialized)
+    rows_payload = _page_payload(index, prepared, request, page_rows, review_lookup, materialized=materialized and not capped)
     next_cursor, previous_cursor = _page_cursors(qhash, sort, effective, page_rows, more=more, direction=direction, resumed=after is not None)
     facets: dict[str, object] | None = None
     histogram: dict[str, object] | None = None

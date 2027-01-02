@@ -585,6 +585,20 @@ class FileQueryBoundaryTests(unittest.TestCase):
         result = run_query(self.index, self.meta, QueryRequest(q=f"in:files {condition}"), budget=Budget(15))
         return [row["title"] for row in result["rows"]]
 
+    def test_count_lookahead_does_not_enter_facets_or_hide_times_on_later_pages(self) -> None:
+        self.index_files(*[
+            dict(path=f"log{i}.txt", fs_created_at="2025-05-20T10:00Z", fs_modified_at="2025-05-21T10:00Z")
+            for i in range(4)
+        ])
+        with mock.patch.object(engine.session, "TOTAL_CAP", 4), mock.patch.object(engine.execution, "TOTAL_CAP", 4):
+            request = QueryRequest("in:files", histogram="1d")
+            result = run_query(self.index, self.meta, request, budget=Budget(15))
+            item = run_count(self.index, self.meta, [{"q": request.q}], SearchOptions(), offset=0, budget=Budget(15))["items"][0]
+        self.assertEqual((result["page"]["total"], item["count"]), (2, 2))
+        self.assertEqual(result["facets"]["collection"], [{"key": "files", "count": 2}])
+        self.assertEqual([bucket["count"] for bucket in result["histogram"]["buckets"]], [2, 2])
+        self.assertEqual([row["ts_kinds"] for row in result["rows"]], [["created", "modified"]] * 4)
+
     def test_size_filter_distinguishes_adjacent_byte_counts_above_2_to_53(self) -> None:
         self.index_files({"path": "small.bin", "size": 2**53}, {"path": "large.bin", "size": 2**53 + 1})
         self.assertEqual(self.files(f"size:{2**53 + 1}"), ["large.bin"])
