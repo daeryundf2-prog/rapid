@@ -15,7 +15,11 @@ from ..browser_analytics import (
     analytics_row_time,
     parse_analytics_cookie,
 )
-from .row_records import BrowserRowContext, browser_row_record
+from .row_records import (
+    BrowserRowContext,
+    browser_parse_error_record,
+    browser_row_record,
+)
 from .values import (
     browser_int,
     column_or_null,
@@ -210,8 +214,6 @@ def firefox_cookie_reader(context: BrowserRowContext):
         if not sqlite_table_exists(connection, "moz_cookies"):
             return []
         columns = sqlite_table_columns(connection, "moz_cookies")
-        if "host" not in columns or "name" not in columns:
-            return []
         wanted = (
             "host", "name", "path", "expiry", "lastAccessed", "creationTime", "isSecure", "isHttpOnly",
             "sameSite", "originAttributes",
@@ -260,6 +262,10 @@ def firefox_cookie_reader(context: BrowserRowContext):
                     },
                 )
             )
+        missing = {"host", "name"} - columns
+        if missing:
+            reason = f"moz_cookies 표에서 {', '.join(sorted(missing))} 열을 찾을 수 없습니다."
+            records.append(browser_parse_error_record(context, source, reason=reason))
         records.extend(firefox_analytics_cookie_rows(context, connection, source, columns))
         return records
 

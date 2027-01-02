@@ -7,7 +7,10 @@ from pathlib import Path
 from rapidtriage.artifacts.windows.browser.chromium_profile import (
     chromium_session_rows,
 )
-from rapidtriage.artifacts.windows.browser.cookies import chromium_cookie_reader
+from rapidtriage.artifacts.windows.browser.cookies import (
+    chromium_cookie_reader,
+    firefox_cookie_reader,
+)
 from rapidtriage.artifacts.windows.browser.firefox import firefox_places_reader
 from tests.test_browser_profile_decoding import CONTEXT
 from tests.test_parser_quality_apps import snss_navigation
@@ -53,6 +56,17 @@ class BrowserFieldsTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    def test_incomplete_firefox_cookie_table_keeps_readable_columns(self):
+        cookie, error = read(
+            firefox_cookie_reader,
+            "CREATE TABLE moz_cookies(name, expiry); INSERT INTO moz_cookies VALUES ('test', 1700000000);",
+        )
+        self.assertEqual(cookie.artifact_type, "browser-cookie")
+        self.assertEqual((cookie.details["name"], cookie.details["host"], cookie.details["expires_at"]),
+                         ("test", "", "2023-11-14T22:13:20+00:00"))
+        self.assertEqual(error.artifact_type, "browser-parse-error")
+        self.assertIn("host", error.details["reason"])
 
     def test_title(self):
         for dest in ["", "file:///C:/Lab/"]:
