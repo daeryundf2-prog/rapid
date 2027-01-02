@@ -92,3 +92,26 @@ def test_cli_refuses_ambiguous_diff_names_even_on_overwrite(run: Path, tmp_path:
         main(args)
     assert error.value.code == 2
     assert (run / RUN_SUMMARY_NAME).read_bytes() == b'{"outputs": {}}'
+
+
+def test_rollback_can_replace_a_new_read_only_copy_on_windows(run: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "result.json"
+    source.write_bytes(b'{"status":"pass"}')
+    result = attach_validation_diff_outputs(run, {"usn": source})
+    saved = Path(result["attached_outputs"][0]["attached_path"])
+    before = saved.read_bytes()
+    source.write_bytes(b'{"status":"failed"}')
+    source.chmod(0o400)
+    replace = audit.replace_path
+
+    def windows_replace(staged: Path, target: Path) -> None:
+        if str(target) == result["audit_path"] or (target.exists() and not target.stat().st_mode & 0o200):
+            raise PermissionError("busy or read-only")
+        replace(staged, target)
+
+    monkeypatch.setattr(audit, "replace_path", windows_replace)
+    with pytest.raises(PermissionError):
+        attach_validation_diff_outputs(run, {"usn": source}, overwrite=True)
+    assert saved.read_bytes() == before
+    assert not source.stat().st_mode & 0o200
+    assert not list(saved.parent.glob(".*.part"))
