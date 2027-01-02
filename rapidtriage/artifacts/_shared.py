@@ -16,9 +16,11 @@ import io
 import json
 import lzma
 import mmap
+import os
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import zlib
 from collections import Counter
@@ -319,6 +321,31 @@ def read_u64(blob: bytes, offset: int) -> int:
     if offset < 0 or offset + 8 > len(blob):
         return 0
     return int.from_bytes(blob[offset : offset + 8], "little", signed=False)
+
+
+if sys.platform == "darwin":
+    import ctypes
+
+    _clone = ctypes.CDLL(None).fclonefileat
+    _clone.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32)
+    _AT_FDCWD, _CLONE_NOOWNERCOPY = -2, 2
+
+
+def map_source(path: Path, handle: BinaryIO) -> mmap.mmap:
+    """On APFS even a read-only mapping changes the source access time. Map a private clone where available."""
+    if sys.platform == "darwin":
+        scratch = collection_index.snapshot_scratch_directory(path)
+        try:
+            temporary = tempfile.TemporaryDirectory(dir=scratch) if scratch else None
+        except OSError:
+            temporary = None
+        if temporary:
+            with temporary as folder:
+                copy = Path(folder) / "view"
+                if _clone(handle.fileno(), _AT_FDCWD, os.fsencode(copy), _CLONE_NOOWNERCOPY) == 0:
+                    with copy.open("rb") as view:
+                        return mmap.mmap(view.fileno(), 0, access=mmap.ACCESS_READ)
+    return mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
 
 
 def find_bytes(blob: bytes | mmap.mmap, needle: bytes, start: int = 0, end: int | None = None) -> int:

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import mmap
 import os
 import struct
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
+from .._shared import map_source
 from .constants import (
     AVIF_BRANDS,
     HEIC_BRANDS,
@@ -84,7 +84,7 @@ def mapped_file(path: Path) -> Iterator[bytes]:
         try:
             handle = path.open("rb")
             if os.fstat(handle.fileno()).st_size > 0:
-                mapped = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+                mapped = map_source(path, handle)
         except (OSError, ValueError):
             mapped = None
         yield mapped if mapped is not None else b""  # type: ignore[misc]
