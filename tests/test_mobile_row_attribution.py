@@ -95,6 +95,18 @@ class MobileRowAttributionTests(unittest.TestCase):
                 self.assertEqual(normalized({**sms, **change}, "sms.csv")[1]["service"], "WhatsApp")
         self.assertEqual(normalized(sms, "WhatsApp/messages.csv")[1]["service"], "WhatsApp")
 
+    def test_message_fields_take_precedence_over_row_and_thumbnail_metadata(self) -> None:
+        row = {
+            "id": 7, "row_id": 312, "message_id": "msg-27", "from": "가", "text": "사진",
+            "filename": "사진.jpg", "attachment_path": "files/사진.jpg", "thumbnail": "thumb.jpg",
+            "reaction": "웃음", "likes": 2,
+        }
+        _, details = normalized(row, "messages.json")
+        self.assertEqual(details["message_id"], "msg-27")
+        self.assertEqual(details["media_reference"], "files/사진.jpg")
+        self.assertEqual(details["reaction"], "웃음")
+        self.assertEqual(details["raw"], normalize_keys(row))
+
     def test_coordinates_stay_on_the_globe(self) -> None:
         """RFC 5870 (geo URI, WGS-84): latitude is -90..90, longitude -180..180. Google Takeout: E7 fields are degrees * 10**7."""
         for row, expected in (
