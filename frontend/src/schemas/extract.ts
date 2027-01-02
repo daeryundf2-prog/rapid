@@ -7,6 +7,8 @@ input_json: string
 root: (string | null)
 generated_at: string
 output_dir: string
+disabled?: boolean
+disabled_reason?: string
 /**
  * Server actor who asked for the export (web API; absent for CLI extracts)
  */
@@ -25,6 +27,7 @@ read_only: boolean
 max_extract_size_bytes: number
 max_file_count: number
 overwrite: boolean
+extraction_enabled?: boolean
 }
 summary: {
 input_count: number

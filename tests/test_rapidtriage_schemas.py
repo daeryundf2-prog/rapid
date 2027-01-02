@@ -5,12 +5,16 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.cli import main
 from rapidtriage.core.case import create_or_update_case_payload
 from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.e01_native import native_e01_available
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.models import DocumentMatch, FileCandidate
+from tests.ewf_writer import write_e01
+from tests.ntfs_volume_gen import build_disk_image
 from tests.schema_validation import validate
 from tests.test_rapidtriage_run import build_run_fixture
 
@@ -156,6 +160,39 @@ class RapidTriageSchemaValidationTests(unittest.TestCase):
 
                     summary_path = output_dir / "rapidtriage-run-summary.json"
                     validate(json.loads(summary_path.read_text(encoding="utf-8")), schema)
+
+    def assertImageRunValidates(self, image: Path, kind: str) -> None:
+        output = image.parent / "out"
+        # WHY: format: the built-in reader makes these records; an installed Sleuth Kit would be used instead of it.
+        with mock.patch("shutil.which", return_value=None):
+            self.assertEqual(main(["run", str(image), "--mode", "fraud", "--output-dir", str(output)]), 0)
+        summary = json.loads((output / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["source"]["type"], kind)
+        self.assertTrue(summary["source"]["source_integrity"])
+        validate(summary, load_schema("run-summary.schema.json"))
+        for name in ("docs", "files"):
+            manifest = output / f"{name}-extract" / "rapidtriage-extract-manifest.json"
+            validate(json.loads(manifest.read_text(encoding="utf-8")), load_schema("extract.schema.json"))
+
+    def test_the_summary_of_a_raw_image_whole_or_in_parts_validates(self) -> None:
+        for name, count in (("disk.dd", 1), ("disk.001", 2)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                image = Path(folder) / name
+                build_disk_image(image, bulk_files=2, bulk_dirs=1)
+                if count == 2:
+                    data = image.read_bytes()
+                    half = len(data) // 1024 * 512
+                    image.write_bytes(data[:half])
+                    image.with_suffix(".002").write_bytes(data[half:])
+                self.assertImageRunValidates(image, "raw-image")
+
+    @unittest.skipUnless(native_e01_available(), "needs pyewf and an NTFS engine")
+    def test_the_summary_of_an_e01_validates(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            raw, image = Path(folder) / "disk.dd", Path(folder) / "disk.E01"
+            build_disk_image(raw, bulk_files=2, bulk_dirs=1)
+            write_e01(image, raw.read_bytes())
+            self.assertImageRunValidates(image, "e01")
 
     def test_artifact_record_v1_schema_accepts_worker_output_contract(self) -> None:
         payload = {

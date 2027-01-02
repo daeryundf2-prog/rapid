@@ -44,6 +44,7 @@ from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.input_preparation import image_extract_reporter
 from rapidtriage.core.run.plan import PLAN_FILE_NAME, build_run_plan, find_task
 from rapidtriage.core.run.progress import RunProgress, read_run_progress
+from rapidtriage.core.schema_validation import load_schema
 from rapidtriage.core.virtual_disk import (
     VirtualDiskExtractionResult,
     build_virtual_disk_chain_profile,
@@ -51,6 +52,7 @@ from rapidtriage.core.virtual_disk import (
     extract_virtual_disk_to_directory,
 )
 from tests.ewf_writer import write_e01
+from tests.schema_validation import validate
 from tests.test_rapidtriage_run import build_run_fixture
 
 
@@ -2636,6 +2638,7 @@ Units are in 512-byte sectors
             self.assertEqual(image_task["rows_so_far"], 2)
             self.assertEqual(image_task["message"], "파일 2개 · 0.0 GB 추출")
             self.assertEqual(payload["source"]["type"], "e01")
+            validate(payload, load_schema("run-summary.schema.json"))
             self.assertEqual(Path(payload["source"]["source_path"]), e01_path.resolve())
             self.assertEqual(payload["source"]["workflow_status"]["profile_version"], "windows11-e01-run-workflow-v1")
             self.assertEqual(payload["source"]["workflow_status"]["stages"][0]["id"], "select-e01")
@@ -2696,6 +2699,7 @@ Units are in 512-byte sectors
                 payload = run_triage_mode(image_path, mode="fraud", output_dir=output_dir)
 
             self.assertEqual(payload["source"]["type"], "raw-image")
+            validate(payload, load_schema("run-summary.schema.json"))
             self.assertEqual(Path(payload["source"]["source_path"]), image_path.resolve())
             raw_manifest = payload["source"]["raw_split_workflow_manifest"]
             self.assertEqual(raw_manifest["profile_version"], "raw-split-integrated-workflow-manifest-v1")
@@ -2743,6 +2747,7 @@ Units are in 512-byte sectors
                 payload = run_triage_mode(image_path, mode="fraud", output_dir=output_dir)
 
             self.assertEqual(payload["source"]["type"], "archive-image")
+            validate(payload, load_schema("run-summary.schema.json"))
             self.assertEqual(Path(payload["source"]["source_path"]), image_path.resolve())
             self.assertEqual(Path(payload["root"]), (output_dir / "_archive_image" / "filesystem").resolve())
             self.assertIn("archive_image", payload["outputs"])
@@ -2785,6 +2790,7 @@ Units are in 512-byte sectors
                 payload = run_triage_mode(image_path, mode="fraud", output_dir=output_dir)
 
             self.assertEqual(payload["source"]["type"], "virtual-disk")
+            validate(payload, load_schema("run-summary.schema.json"))
             self.assertEqual(Path(payload["source"]["source_path"]), image_path.resolve())
             vm_manifest = payload["source"]["virtual_disk_workflow_manifest"]
             self.assertEqual(vm_manifest["profile_version"], "virtual-disk-integrated-workflow-manifest-v1")

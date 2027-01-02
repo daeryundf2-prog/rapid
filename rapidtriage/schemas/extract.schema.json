@@ -10,6 +10,8 @@
     "root": { "type": ["string", "null"] },
     "generated_at": { "type": "string", "format": "date-time" },
     "output_dir": { "type": "string" },
+    "disabled": { "type": "boolean", "$comment": "true in the manifest of a run without --extract: no file was copied" },
+    "disabled_reason": { "type": "string" },
     "requested_by": { "type": "string", "description": "Server actor who asked for the export (web API; absent for CLI extracts)" },
     "filters": {
       "type": "object",
@@ -33,7 +35,8 @@
         "read_only": { "type": "boolean" },
         "max_extract_size_bytes": { "type": "integer" },
         "max_file_count": { "type": "integer" },
-        "overwrite": { "type": "boolean" }
+        "overwrite": { "type": "boolean" },
+        "extraction_enabled": { "type": "boolean" }
       }
     },
     "summary": {
