@@ -411,6 +411,39 @@ class DamageTests(PstCase):
         counts = rows[-1].details["damage_counts"]
         self.assertEqual((counts["folder-unreadable"], counts["attachment-unreadable"]), (1, 1))
 
+    def test_conflicting_attachment_block_lengths_cannot_be_cited_or_saved(self) -> None:
+        from rapidtriage.api.app.email.attachment_file import mailbox_attachment
+        from rapidtriage.api.app.mailbox_items import mailbox_item_file
+        from rapidtriage.core.pst.errors import PstError
+
+        class DamagedBuilder(PstBuilder):
+            def _array_block(self, level: int, bids: list[int], total: int) -> int:
+                if total == 90_000:
+                    bids = bids[:-1] if self.layout is UNICODE else [*bids, bids[-1]]
+                return super()._array_block(level, bids, total)
+
+        for layout in (UNICODE, OST_4K):
+            with self.subTest(version=layout.version):
+                builder = DamagedBuilder(layout)
+                files = [attached("견적.pdf", b"x" * 90_000), attached("정상.txt", b"abc")]
+                builder.message(builder.folder(INBOX), mail("첨부 크기", attachments=files))
+                data = builder.build()
+                path = self.write(data)
+                message = next(collect_outlook_container(path, environ={})).details
+                self.assertIn("read_error", message["attachments"][0])
+                name = message["export_item"]
+                cut, intact = mailbox_item_file(path, name).stored
+                self.assertIn("omitted", cut)
+                self.assertNotIn("sha256", cut)
+                self.assertEqual(intact["sha256"], hashlib.sha256(b"abc").hexdigest())
+                download = mailbox_attachment(path, name, 1)
+                try:
+                    with self.assertRaises(PstError):
+                        b"".join(download.blocks())
+                finally:
+                    download.close()
+                self.assertEqual(path.read_bytes(), data)
+
     def test_a_file_that_is_no_pst_keeps_its_string_inventory(self) -> None:
         self.write(b"!BDN" + b"\0" * 600 + b"Subject: remains\n")
         provider = EmailArtifactsProvider()
