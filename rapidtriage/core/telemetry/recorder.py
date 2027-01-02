@@ -32,7 +32,15 @@ from pathlib import Path
 
 from ... import __version__
 from ..doctor import default_app_data_dir
-from .schema import EVENTS, FORBIDDEN_NAME_WORDS, SCHEMA_VERSION, clean_props
+from .schema import (
+    EVENTS,
+    FORBIDDEN_NAME_WORDS,
+    HID,
+    SCHEMA_VERSION,
+    VERSION,
+    clean_props,
+    clean_value,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -277,14 +285,44 @@ def _parse_event(line: bytes) -> dict[str, object]:
     return item
 
 
-def iter_events(directory: Path | None = None) -> Iterator[dict[str, object]]:
+def valid_export_record(item: Mapping[str, object]) -> bool:
+    """Only the envelope and property shapes the recorder can write belong in a bundle."""
+    if item.keys() != {"ts", "schema_version", "event", "install_hid", "session_id", "case_hid", "run_hid", "app_version", "os", "props"}:
+        return False
+    session = item["session_id"]
+    version = item["app_version"]
+    if (
+        type(item["schema_version"]) is not int or item["schema_version"] != SCHEMA_VERSION
+        or not item["install_hid"] or item["os"] not in ("windows", "macos", "linux", "other")
+        or not isinstance(version, str) or not VERSION.fullmatch(version)
+        or (session is not None and not _SESSION_ID.fullmatch(session))
+    ):
+        return False
+    specs = EVENTS.get(item["event"])
+    if specs is None:
+        return False
+    for key, value in item["props"].items():
+        spec = specs.get(key)
+        if spec is None or value is None:
+            return False
+        if spec == HID:
+            if not isinstance(value, str) or not _HID.fullmatch(value):
+                return False
+        elif clean_value(spec, value) != value:
+            return False
+    return not privacy_violations(item)
+
+
+def iter_events(directory: Path | None = None, *, strict: bool = False) -> Iterator[dict[str, object]]:
     """Every parsed record of the local log, oldest file first (unparseable lines are skipped with a warning)."""
     for path in sorted((directory or telemetry_dir()).glob(EVENT_FILE_GLOB)):
         with path.open("rb") as handle:
             for number, line in enumerate(handle, start=1):
                 try:
                     item = _parse_event(line)
-                except (ValueError, RecursionError):
+                except (ValueError, RecursionError) as exc:
+                    if strict:
+                        raise ValueError(f"invalid telemetry record at line {number}") from exc
                     LOGGER.warning("telemetry log %s line %d is invalid; skipped", path.name, number)
                     continue
                 yield item

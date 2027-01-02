@@ -131,6 +131,21 @@ class PrivacyGuardTests(TelemetryCase):
         with self.assertRaises(TelemetryExportError):
             export_bundle(self.dir.parent / "bundle", source_dir=self.dir)
 
+    def test_export_checks_the_entire_record_before_writing(self) -> None:
+        telemetry.record("review_tag_applied", {"action": "tag"}, tag="test")
+        row, = self.lines()
+        log, = self.dir.glob("events-*.jsonl")
+        bundle = self.dir.parent / "bundle"
+        for edit in ({"path": PATH_VALUE}, {"session_id": PATH_VALUE}, {"props": {"unknown": "free text"}},
+                     {"props": {"tag_hid": "raw"}}, {"props": {"action": "unlisted"}}, {"props": {"nested": {"path": PATH_VALUE}}}):
+            with self.subTest(edit=edit):
+                log.write_text(json.dumps(row) + "\n" + json.dumps(row | edit), encoding="utf-8")
+                with self.assertRaises(TelemetryExportError):
+                    export_bundle(bundle, source_dir=self.dir)
+                self.assertFalse(bundle.exists())
+        log.write_text(json.dumps(row), encoding="utf-8")
+        self.assertEqual(export_bundle(bundle, source_dir=self.dir)["event_count"], 1)
+
     def test_export_bundle_has_events_and_manifest_without_salt(self) -> None:
         telemetry.record("crash_reported", {"component": "api"})
         manifest = export_bundle(self.dir.parent / "bundle", source_dir=self.dir)

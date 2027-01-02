@@ -15,7 +15,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from .recorder import iter_events, privacy_violations
+from .recorder import iter_events, valid_export_record
 from .schema import SCHEMA_VERSION
 
 BUNDLE_EVENTS = "events.jsonl"
@@ -30,11 +30,14 @@ def export_bundle(out_dir: Path, *, source_dir: Path | None = None) -> dict[str,
     """Write the bundle into the empty (or new) ``out_dir``; returns the manifest."""
     if out_dir.exists() and any(out_dir.iterdir()):
         raise TelemetryExportError(f"export folder is not empty: {out_dir}")
-    events = list(iter_events(source_dir))
-    for number, event in enumerate(events, start=1):
-        problems = privacy_violations(event)
-        if problems:
-            raise TelemetryExportError(f"event {number} fails the privacy check: {'; '.join(problems)}")
+    events = []
+    try:
+        for number, event in enumerate(iter_events(source_dir, strict=True), start=1):
+            if not valid_export_record(event):
+                raise TelemetryExportError(f"event {number} fails the privacy check")
+            events.append(event)
+    except (ValueError, OverflowError) as exc:
+        raise TelemetryExportError("invalid telemetry log, export cancelled") from exc
     out_dir.mkdir(parents=True, exist_ok=True)
     body = "".join(json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n" for event in events).encode("utf-8")
     # WHY: format: a text write on Windows ends lines with CR LF, so the hash in the manifest was of other bytes than the file.
