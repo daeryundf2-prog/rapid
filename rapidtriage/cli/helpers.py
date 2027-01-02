@@ -8,6 +8,7 @@ import errno
 import getpass
 import json
 import os
+import stat
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from ..artifacts.media import MEDIA_HASH_PROFILES
 from ..core.audit import audit_path_for
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
 from ..core.evidence_text import PLAIN_ERRORS, json_text
+from ..core.local_paths import path_within
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 
 
@@ -24,14 +26,19 @@ def resolved_path(value: str | Path) -> Path:
 
 def check_output_paths(parser: argparse.ArgumentParser, outputs: tuple[Path, ...], inputs: Iterable[Path]) -> None:
     """Compare file identities before writing any result, including automatically named files."""
+    if len(set(outputs)) != len(outputs):
+        parser.error("결과와 보고서, 감사 기록은 서로 다른 파일로 지정하세요.")
     destinations = []
     for target in outputs:
         try:
-            destinations.append((target, target.stat()))
+            info = target.stat()
         except FileNotFoundError:
             continue
         except OSError as exc:
             parser.error(f"출력 파일을 확인할 수 없습니다. {exc}")
+        if any(os.path.samestat(info, previous) for _, previous in destinations):
+            parser.error(f"결과와 보고서, 감사 기록이 같은 파일을 가리킵니다. {target}")
+        destinations.append((target, info))
     if not destinations:
         return
     for source in inputs:
@@ -39,11 +46,11 @@ def check_output_paths(parser: argparse.ArgumentParser, outputs: tuple[Path, ...
             original = source.stat()
         except OSError as exc:
             # An optional SQLite sidecar may be absent or too long to exist.
-            if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG):
+            if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG) or getattr(exc, "winerror", None) == 206:
                 continue
             parser.error(f"원본 파일을 확인할 수 없습니다. {exc}")
         for target, destination in destinations:
-            if os.path.samestat(destination, original):
+            if os.path.samestat(destination, original) or (stat.S_ISDIR(original.st_mode) and path_within(str(target), str(source))):
                 parser.error(f"결과나 감사 기록이 원본 파일 또는 추출한 파일을 덮어씁니다. 다른 이름을 지정하세요. {target}")
 
 

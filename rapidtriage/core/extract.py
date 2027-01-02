@@ -77,6 +77,7 @@ def run_extract(
     overwrite: bool = False,
     payload: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    listing = input_json if payload is None else None
     if payload is None:
         payload = load_extract_payload(input_json)
     else:
@@ -149,6 +150,8 @@ def run_extract(
         if reason:
             skipped_entries.append({"original_path": str(source_path), "reason": reason})
             continue
+        if overwrite and listing is not None and destination_path.exists() and destination_path.samefile(listing):
+            raise ExtractError(f"추출할 파일이 입력 목록을 덮어씁니다. 다른 출력 폴더를 지정하세요. {listing}")
         try:
             with source_path.open("rb") as stream:
                 stream.read(1)

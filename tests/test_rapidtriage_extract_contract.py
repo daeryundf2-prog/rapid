@@ -55,6 +55,38 @@ class RapidTriageExtractContractTests(unittest.TestCase):
                         self.assertEqual((out / name).read_bytes(), source.read_bytes())
                         self.assertEqual(list(out.iterdir()), [out / name])
 
+    def test_skipping_a_copy_does_not_let_the_manifest_replace_it_or_its_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            root, out = folder / "original", folder / "copies"
+            root.mkdir()
+            out.mkdir()
+            listing = folder / "files.json"
+            (root / "result.json").write_bytes(b"source")
+            for options in (["--dry-run"], ["--read-only"], ["--max-extract-size-bytes", "1"], []):
+                with self.subTest(options=options):
+                    name = "result.json" if options else "docs.zip::note.txt"
+                    target = out / name if options else root / "docs.zip"
+                    target.write_bytes(b"keep")
+                    listing.write_text(json.dumps({"command": "files", "root": str(root), "candidates": [{"path": name}]}))
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                        main(["extract", str(listing), str(out), "--manifest", str(target), *options])
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertEqual(target.read_bytes(), b"keep")
+
+    def test_overwrite_cannot_publish_a_copy_over_the_input_listing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            root = out / "original"
+            root.mkdir()
+            listing = out / "files.json"
+            (root / listing.name).write_bytes(b"other")
+            saved = json.dumps({"command": "files", "root": str(root), "candidates": [{"path": listing.name}]})
+            listing.write_text(saved)
+            with self.assertRaises(ExtractError):
+                run_extract(listing, out, overwrite=True)
+            self.assertEqual(listing.read_text(), saved)
+
     def test_interrupted_copy_leaves_the_previous_export_or_a_clean_retry(self) -> None:
         def interrupted(source: Path, target: Path) -> None:
             target.write_bytes(source.read_bytes()[:4096])

@@ -15,6 +15,7 @@ from ..core.artifacts import media_hash_audit_files
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.compare import CompareError, compare_many_paths, compare_paths
 from ..core.docs import build_manifest, run_docs_search, write_result
+from ..core.docs.archive_members import split_member_path
 from ..core.e01_lazy import left_without_content
 from ..core.extract import (
     DEFAULT_EXTRACT_MANIFEST_NAME,
@@ -155,8 +156,11 @@ def _extract_paths(payload, input_json: Path, output_dir: Path):
     root = resolve_input_root(payload["root"]) if payload["root"] else None
     for entry in payload["skipped"]:
         source = Path(entry["original_path"])
+        if member := split_member_path(source):
+            yield member[0]
+            continue
         yield source
-        if entry["reason"] == "destination-exists":
+        if entry["reason"] != "destination-outside-output-dir":
             yield output_dir / build_destination_relative_path(source, root)
 
 

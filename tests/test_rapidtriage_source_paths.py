@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.cli import main
 from rapidtriage.core.source_paths import (
@@ -16,6 +17,27 @@ from rapidtriage.core.source_paths import (
 
 
 class RapidTriageSourcePathTests(unittest.TestCase):
+    def test_a_sidecar_name_beyond_max_path_does_not_block_refreshing_a_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "note.txt"
+            source.write_text("hello")
+            (root / "rapidtriage-run-summary.json").write_text(json.dumps({"source": {"analysis_root": str(root)}}))
+            output = root / "preview.json"
+            output.write_bytes(b"old")
+            stat = Path.stat
+
+            def limited(path, *args, **kwargs):
+                if path.name == "note.txt-journal":
+                    error = OSError(22, "filename too long")
+                    error.winerror = 206
+                    raise error
+                return stat(path, *args, **kwargs)
+
+            with patch.object(Path, "stat", limited):
+                self.assertEqual(main(["source-read", str(root), "--path", str(source), "--output", str(output)]), 0)
+            self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["preview"]["text"], "hello")
+
     def test_source_outputs_and_audits_cannot_replace_an_input_under_another_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()
@@ -65,6 +87,28 @@ class RapidTriageSourcePathTests(unittest.TestCase):
                     self.assertIn("원본 파일", stderr.getvalue())
                     self.assertEqual(source.read_bytes(), original)
                     self.assertEqual(set(root.iterdir()), before)
+
+    def test_existing_evidence_in_a_scanned_folder_cannot_be_the_report_or_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "result.audit.json"
+            source.write_bytes(b"original")
+            output = root / "result.json"
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                main(["files", str(root), "--output", str(output)])
+            self.assertEqual(error.exception.code, 2)
+            self.assertFalse(output.exists())
+            self.assertEqual(source.read_bytes(), b"original")
+
+    def test_timeline_report_cannot_replace_its_own_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "note.txt").write_bytes(b"note")
+            output = root / "result.json"
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                main(["timeline", str(root), "--output", str(output), "--report", str(output)])
+            self.assertEqual(error.exception.code, 2)
+            self.assertFalse(output.exists())
 
     def test_relative_source_path_resolves_inside_allowed_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
