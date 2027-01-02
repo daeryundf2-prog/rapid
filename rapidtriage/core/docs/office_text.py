@@ -752,7 +752,30 @@ def _extract_open_document_text(
             max_member_count=max_member_count,
         )
         with archive.open("content.xml") as handle:
-            return " ".join(_xml_text(safe_xml_fromstring(handle.read())))
+            root = safe_xml_fromstring(handle.read())
+        return " ".join("".join(_open_document_runs(root)).split())
+
+
+def _open_document_runs(root: ET.Element) -> Iterator[str]:
+    """Preserve inline text and tails in document order without recursing through nested spans."""
+    stack: list[tuple[ET.Element | str, bool]] = [(root, False)]
+    while stack:
+        node, inline = stack.pop()
+        if isinstance(node, str):
+            yield node
+            continue
+        tag = node.tag.rpartition("}")[2]
+        if node.tail:
+            stack.append((node.tail, inline))
+        if not inline or tag in {"p", "h", "annotation", "note", "table"}:
+            yield " "
+            stack.append((" ", False))
+        if tag in {"s", "tab", "line-break"}:
+            yield " "
+        if node.text:
+            yield node.text
+        child_inline = inline or tag in {"p", "h"}
+        stack.extend((child, child_inline) for child in reversed(node))
 
 
 def _xml_text(root: ET.Element) -> Iterator[str]:

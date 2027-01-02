@@ -193,3 +193,16 @@ def test_duplicate_sheet_names_do_not_replace_the_earlier_sheet(tmp_path: Path) 
         pane = document_pane(path, sheet=number, rows=2, columns=2)
         assert "중복" in pane["sheet"]
         assert pane["rows"][0]["cells"][0] == text
+
+
+@pytest.mark.parametrize("kind", ["odt", "ods", "odp"])
+def test_open_document_keeps_words_after_inline_formatting(tmp_path: Path, kind: str) -> None:
+    path = tmp_path / f"안내.{kind}"
+    with ZipFile(path, "w") as archive:
+        archive.writestr(
+            "content.xml",
+            '<o:document-content xmlns:o="urn:o" xmlns:t="urn:t"><o:body><o:text>'
+            '<t:p>계좌<t:span>이<t:span>체</t:span></t:span> 취소<t:tab/>미승인</t:p>'
+            '<t:p>정산<t:s/>완료</t:p></o:text></o:body></o:document-content>',
+        )
+    assert extract_document_text(path, kind).text == "계좌이체 취소 미승인 정산 완료"
