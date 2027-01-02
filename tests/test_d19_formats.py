@@ -63,7 +63,7 @@ class CustomDestinationLinkBoundsTests(unittest.TestCase):
 
     def test_denied_automatic_folder_does_not_hide_custom_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             recent = root / "Users" / "Lab" / Path(*RECENT_ROOT)
             denied = recent / "AutomaticDestinations"
             denied.mkdir(parents=True)
@@ -80,7 +80,7 @@ class CustomDestinationLinkBoundsTests(unittest.TestCase):
             with patch.object(Path, "iterdir", list_folder):
                 rows = list(WindowsRecentFilesProvider().collect(root))
             self.assertEqual([r.details["target_path"] for r in rows if r.artifact_type == "jumplist-entry"], [OTHER_TARGET])
-            self.assertEqual([Path(r.path) for r in rows if r.details.get("parser_error")], [denied.resolve()])
+            self.assertEqual([Path(r.path) for r in rows if r.details.get("parser_error")], [denied])
 
     def test_jump_list_extension_case_does_not_hide_entries(self) -> None:
         link = relative_path_link(OTHER_TARGET)

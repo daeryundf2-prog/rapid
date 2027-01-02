@@ -71,6 +71,19 @@ def test_repeat_export_from_json_inputs_without_scanning_the_working_directory(t
     assert json.loads(Path("docs.json").read_text(encoding="utf-8")) == {"command": "docs"}
 
 
+def test_own_timeline_in_the_evidence_folder_is_refreshed_and_a_changed_file_stays(tmp_path: Path) -> None:
+    (tmp_path / "note.txt").write_bytes(b"note")
+    output = tmp_path / "timeline.json"
+    args = ["timeline", str(tmp_path), "--output", str(output)]
+    assert main(args) == 0
+    assert main(args) == 0
+    output.write_bytes(b"other content")
+    with pytest.raises(SystemExit) as error:
+        main(args)
+    assert error.value.code == 2
+    assert output.read_bytes() == b"other content"
+
+
 def test_short_stream_survives_in_the_timeline_and_is_disclosed(tmp_path: Path) -> None:
     from rapidtriage.core.run.steps import apply_row_truncation_warnings
 
