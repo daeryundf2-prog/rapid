@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 import struct
 import zipfile
@@ -184,6 +185,20 @@ def _hwpx_paragraph_text(paragraph: ET.Element, deleted: set[ET.Element]) -> tup
 
 
 _DUPLICATE_NOTE = "구역 번호 중복: 어느 본문이 최신인지 알 수 없음"
+_ORDER_NOTE = "구역 목록을 읽지 못해 번호순으로 표시"
+
+
+def _hwpx_spine(package: ET.Element) -> dict[str, int]:
+    targets: dict[str, str] = {}
+    for item in package.iterfind("./{*}manifest/{*}item"):
+        if (key := item.get("id")) and (href := item.get("href")):
+            name = posixpath.normpath(href).lstrip("/").lower()
+            targets[key] = name if "/" in name else f"contents/{name}"
+    order: dict[str, int] = {}
+    for ref in package.iterfind("./{*}spine/{*}itemref"):
+        if name := targets.get(ref.get("idref", "")):
+            order.setdefault(name, len(order))
+    return order
 
 
 class HwpxSections:
@@ -199,8 +214,20 @@ class HwpxSections:
         self.parts = [info for _, info in indexed]
         self.duplicate = len(indexed) != len({number for number, _ in indexed})
         self.warnings: list[str] = []
+        self.order_warning = ""
 
     def read(self, archive: zipfile.ZipFile, limit: int) -> Iterator[ET.Element]:
+        package = "Contents/content.hpf"
+        if len(self.parts) > 1 and package in archive.namelist():
+            try:
+                order = _hwpx_spine(safe_xml_fromstring(read_zip_member(archive, package, limit)))
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except (*ZIP_MEMBER_ERRORS, ET.ParseError, LookupError) as exc:
+                self.order_warning = f"{package}: {type(exc).__name__}"
+            else:
+                # Stable order keeps every duplicate and leaves unlisted sections in number order.
+                self.parts.sort(key=lambda info: order.get(info.filename.lower(), len(order)))
         zip_error: Exception | None = None
         for info in self.parts:
             try:
@@ -223,6 +250,8 @@ class HwpxSections:
     @property
     def note(self) -> str:
         notes = []
+        if self.order_warning:
+            notes.append(_ORDER_NOTE)
         if self.duplicate:
             notes.append(_DUPLICATE_NOTE)
         if self.warnings:
@@ -267,6 +296,8 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 deletions.extend(removed)
                 if line:
                     texts.append(line)
+        if sections.order_warning:
+            warnings.append(sections.order_warning)
         if sections.duplicate:
             warnings.append(_DUPLICATE_NOTE)
         warnings.extend(sections.warnings)

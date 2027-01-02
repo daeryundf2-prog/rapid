@@ -74,6 +74,24 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual((found.status, found.text), ("error", ""))
             self.assertIn("1개(전체 1개)", found.reason)
 
+    def test_hwpx_search_and_preview_follow_the_spine_and_keep_unlisted_sections(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "근무.hwpx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(
+                    "Contents/content.hpf",
+                    '<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:manifest>'
+                    '<opf:item id="last" href="Contents/section0.xml"/><opf:item id="first" href="section1.xml"/>'
+                    '</opf:manifest><opf:spine><opf:itemref idref="first"/><opf:itemref idref="last"/></opf:spine></opf:package>',
+                )
+                for number, text in enumerate(["퇴근", "출근", "정산"]):
+                    archive.writestr(f"Contents/section{number}.xml", section(text))
+            self.assertEqual(extract_hwpx_text(path).text, "출근\n퇴근\n정산")
+            pane = document_pane(path, sheet=None, rows=1, columns=1)
+            self.assertEqual([block["runs"][0][0] for block in pane["blocks"]], ["출근", "퇴근", "정산"])
+            search = run_docs_search(path.parent, ["출근 퇴근", "퇴근 출근"])
+            self.assertEqual(search["results"][0]["matched_keywords"], ["출근 퇴근"])
+
     def test_each_hwpx_section_with_the_same_name_is_read_once(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "변경.hwpx"
