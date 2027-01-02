@@ -306,7 +306,7 @@ class UdfVolume(DiscVolume):
     def _virtual_owner(self) -> int:
         return self._real(next(number for number, kind in self._maps if kind == _VIRTUAL))
 
-    def _place(self, block: int, reference: int) -> int:
+    def _place(self, block: int, reference: int, *, blocks: int = 1) -> int:
         """Block on the disc of logical ``block`` of the partition ``reference``."""
         if reference >= len(self._maps):
             raise FatEntryError(OUT_OF_VOLUME)
@@ -320,7 +320,7 @@ class UdfVolume(DiscVolume):
         if number not in self._partitions:
             raise FatEntryError(OUT_OF_VOLUME)
         start, length = self._partitions[number]
-        if block >= length:
+        if block + blocks > length:
             raise FatEntryError(OUT_OF_VOLUME)
         return start + block
 
@@ -359,7 +359,7 @@ class UdfVolume(DiscVolume):
                 for index in range(self.clusters_for(length)):
                     yield self._place(block + index, target), min(self.cluster_size, length - index * self.cluster_size)
             else:
-                yield self._place(block, target), length
+                yield self._place(block, target, blocks=self.clusters_for(length)), length
 
     def _node(self, data: bytes, place: int, reference: int, name: str, entry_offset: int) -> DiscNode:
         """The file whose (extended) file entry is ``data`` (ECMA-167 4/14.9, 4/14.17)."""

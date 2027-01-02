@@ -149,6 +149,17 @@ class UdfTests(DiscCase):
                 self.assertEqual(self.end_of(whole[:size]), found)
                 self.assertEqual(self.files(), files)
 
+    def test_a_file_cannot_continue_into_bytes_after_its_partition(self) -> None:
+        disc = UdfDisc("RW", rewritable=True)
+        body = b"A" * BLOCK + b"old"
+        disc.stored[body] = 20
+        disc.session({"끝.txt": body, "메모.txt": MEMO})
+        disc.blocks += [bytes(BLOCK)] * (20 - len(disc.blocks)) + [body[:BLOCK]]
+        result = self.extract(disc.image() + b"new".ljust(BLOCK, b"\0"))
+        self.assertEqual(self.files(), {"메모.txt": MEMO})
+        self.assertEqual(result["stats"]["fat_out_of_volume"], 1)
+        self.assertEqual(self.rows()[0]["source_path"], "끝.txt")
+
     def test_random_damage_ends_in_a_result_or_a_refusal(self) -> None:
         clean = self.disc().image()
         rng = random.Random(20261223)
