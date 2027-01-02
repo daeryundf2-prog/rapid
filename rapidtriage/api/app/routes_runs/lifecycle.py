@@ -228,7 +228,7 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
         run linked to a case is linked to the same case and evidence item."""
         resume = bool(body.resume) if body is not None else False
         checked_request = check_retry_paths(
-            get_job(store, run_id),
+            get_job(store, run_id, allow_superseded=True),
             resume=resume,
             lookup=lambda previous_id: next((item for item in store.list() if item.run_id == previous_id), None),
         )

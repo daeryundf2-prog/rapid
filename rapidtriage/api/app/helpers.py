@@ -43,6 +43,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.image_parts import raw_image_parts
 from ...core.jobs import (
     UNCONFINED_IMPORT_MESSAGE,
+    RunControlConflict,
     RunJob,
     RunJobStore,
     confined_run_output_dir,
@@ -157,7 +158,9 @@ def resolve_request_reviewer(explicit: str | None) -> str | None:
     return None
 
 
-def get_job(store: RunJobStore, run_id: str, *, allow_unconfined_import: bool = False) -> RunJob:
+def get_job(
+    store: RunJobStore, run_id: str, *, allow_unconfined_import: bool = False, allow_superseded: bool = False
+) -> RunJob:
     """The registered run (404 when unknown).
 
     An imported run whose summary file was never recorded is refused here (403, the
@@ -165,9 +168,11 @@ def get_job(store: RunJobStore, run_id: str, *, allow_unconfined_import: bool = 
     only the run's own record (``allow_unconfined_import``: detail payload) is answered.
     """
     try:
-        job = store.get(run_id)
+        job = store.get(run_id) if allow_unconfined_import or allow_superseded else store.get_for_outputs(run_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
+    except RunControlConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not allow_unconfined_import and is_unconfined_import(job):
         raise HTTPException(status_code=403, detail=UNCONFINED_IMPORT_MESSAGE)
     return job

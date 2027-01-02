@@ -48,3 +48,36 @@ class JobProgressOwnershipTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from rapidtriage.api.app import create_app
+    from tests import crash_log_sandbox  # noqa: F401
+
+    root, out = tmp_path / "증거", tmp_path / "결과"
+    root.mkdir()
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+
+    def run(name):
+        (root / name).write_text("invoice", encoding="utf-8")
+        request = RunRequest(str(root), "fraud", str(out), case_db=False, overwrite=True)
+        job = store.submit(request)
+        store.completion_future(job.run_id).result(timeout=60)
+        return job.run_id
+
+    first = run("가.txt")
+    imported = store.import_completed_run(out).run_id
+    second = run("나.txt")
+    store._executor.shutdown()
+    client = TestClient(create_app(RunJobStore(state_path=state), require_auth=False))
+    path = "/api/runs/{}/outputs/docs/file"
+    current = client.get(path.format(second))
+    assert current.status_code == 200
+    assert "나.txt" in str(current.json())
+    for earlier in (first, imported):
+        assert client.get(path.format(earlier)).status_code == 409
+        assert client.get(f"/api/runs/{earlier}/docs").status_code == 409
+        assert client.get(f"/api/runs/{earlier}/plan").json()["superseded_by"] == second

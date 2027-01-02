@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -115,6 +115,7 @@ def run_triage_mode(
     source_image: Mapping[str, object] | None = None,
     replay_of: Mapping[str, object] | None = None,
     run_id: str | None = None,
+    on_output_claimed: Callable[[Path], None] | None = None,
     allow_output_in_evidence: bool = False,
     read_image_on_demand: bool = False,
 ) -> dict[str, object]:
@@ -252,6 +253,8 @@ def run_triage_mode(
         # directory before the progress file announces this run, so a request
         # written after that is never mistaken for an old one.
         control_watcher = RunControlWatcher(output_dir, progress.apply_control, since=control_since)
+        if on_output_claimed is not None:
+            on_output_claimed(output_dir)
         progress.start(stage="prepare")
         progress.set_plan(plan)
         telemetry.record(

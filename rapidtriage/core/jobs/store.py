@@ -280,6 +280,12 @@ class RunJobStore:
                 raise KeyError(run_id)
             return self._jobs[run_id]
 
+    def get_for_outputs(self, run_id: str) -> RunJob:
+        job = self.get(run_id)
+        if job.superseded_by:
+            raise RunControlConflict(SUPERSEDED_MESSAGE.format(job.superseded_by))
+        return job
+
     def read_output(self, run_id: str, output_name: str) -> dict[str, object]:
         output_path = self.output_path(run_id, output_name)
         return read_output_json(output_path)
@@ -346,7 +352,7 @@ class RunJobStore:
         return f"{LIVE_UNAVAILABLE_MESSAGE} (진행: 그룹 {brief['groups_done']}/{brief['groups']})"
 
     def output_path(self, run_id: str, output_name: str) -> Path:
-        job = self.get(run_id)
+        job = self.get_for_outputs(run_id)
         if job.summary is None:
             provisional = self.provisional_outputs(run_id)
             if output_name not in provisional:
@@ -371,7 +377,7 @@ class RunJobStore:
         return output_path
 
     def output_files(self, run_id: str) -> builtins.list[dict[str, object]]:
-        job = self.get(run_id)
+        job = self.get_for_outputs(run_id)
         if job.summary is None:
             raise RuntimeError("run has no summary yet")
         outputs = job.summary.get("outputs")
@@ -829,6 +835,25 @@ class RunJobStore:
             self._save_settled_locked(previous)
         return job
 
+    def _claim_outputs(self, run_id: str, folder: Path) -> None:
+        """Retire earlier views before the first write, after the run passed its input and folder checks."""
+        with self._lock:
+            earlier = [
+                job for job in self._jobs.values()
+                if job.run_id != run_id and not job.superseded_by
+                and (path := job.output_dir()) is not None and _same_dir(path, folder)
+            ]
+            if not earlier:
+                return
+            for job in earlier:
+                job.superseded_by = run_id
+            try:
+                self._write_state_locked()
+            except BaseException:
+                for job in earlier:
+                    job.superseded_by = None
+                raise
+
     def _execute(self, run_id: str) -> dict[str, object]:
         with self._lock:
             job = self._jobs[run_id]
@@ -856,7 +881,10 @@ class RunJobStore:
             self._mark_step(run_id, "prepare", "completed", message="Run request accepted")
             self._mark_step(run_id, "triage", "running", message="Executing triage workflow")
             # Control requests written after submission (a quick "모두 취소") apply to this run.
-            summary = execute_run_request(job.request, run_id=run_id, control_since=job.created_at)
+            summary = execute_run_request(
+                job.request, run_id=run_id, control_since=job.created_at,
+                on_output_claimed=functools.partial(self._claim_outputs, run_id),
+            )
         except Exception as exc:
             with self._lock:
                 self._fail_locked(job, exc, step="triage")

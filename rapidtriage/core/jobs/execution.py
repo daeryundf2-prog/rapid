@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..local_paths import one_spelling
@@ -67,6 +67,7 @@ def execute_run_request(
     run_id: str | None = None,
     actor: str = "web",
     control_since: str | None = None,
+    on_output_claimed: Callable[[Path], None] | None = None,
 ) -> dict[str, object]:
     root = Path(request.approved_root) if request.approved_root else Path(request.root).expanduser().resolve()
     output_dir = (
@@ -107,6 +108,7 @@ def execute_run_request(
         memory_residue=request.memory_residue,
         actor=actor,
         control_since=control_since,
+        on_output_claimed=on_output_claimed,
         run_id=run_id,
     )
 

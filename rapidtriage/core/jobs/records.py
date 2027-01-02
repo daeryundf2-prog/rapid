@@ -193,9 +193,7 @@ class RunJob:
     transition_log: list[dict[str, object]] = field(default_factory=list)
     retry_of_run_id: str | None = None
     retry_attempt: int = 0
-    # Run id of the retry submitted from this run; ``superseded_by`` = that
-    # retry resumed into this run's output directory (its live progress there
-    # is not this run's).
+    # A retry may write elsewhere. Only a run taking over this folder supersedes it.
     retried_by: str | None = None
     superseded_by: str | None = None
     # Who created the run, as the server names them (per-user token or RAPIDTRIAGE_REVIEWER);
