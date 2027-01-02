@@ -72,6 +72,16 @@ class RecorderTests(TelemetryCase):
         self.assertFalse(telemetry.record("crash_reported", {"component": "api"}))
         self.assertEqual(self.lines(), [])
 
+    def test_invalid_settings_keep_recording_off_until_repaired(self) -> None:
+        self.dir.mkdir()
+        for raw in ('{"enabled":"false"}', '[]', '{}', '{"enabled":0}', '{"enabled":false,"enabled":true}'):
+            with self.subTest(raw=raw):
+                (self.dir / "settings.json").write_text(raw, encoding="utf-8")
+                self.assertFalse(telemetry.record("crash_reported", {"component": "api"}))
+        self.assertEqual(self.lines(), [])
+        telemetry.write_settings(enabled=True, directory=self.dir)
+        self.assertTrue(telemetry.record("crash_reported", {"component": "api"}))
+
     def test_linked_run_events_carry_the_case(self) -> None:
         telemetry.link_run_case("run-linked", "case-9")
         telemetry.record("run_started", {"actor": "web"}, run_id="run-linked")

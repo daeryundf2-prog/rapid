@@ -65,16 +65,25 @@ def activate_for_process() -> None:
     os.environ[ACTIVE_ENV] = "1"
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("duplicate telemetry field")
+    return data
+
+
 def read_settings(directory: Path | None = None) -> dict[str, object]:
     path = (directory or telemetry_dir()) / SETTINGS_FILE
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+            raise ValueError("expected a boolean recording setting")
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         LOGGER.warning("telemetry settings unreadable (%s); recording stays off", type(exc).__name__)
         return {"enabled": False, "unreadable": True}
-    return payload if isinstance(payload, dict) else {}
+    return payload
 
 
 def write_settings(*, enabled: bool, directory: Path | None = None) -> Path:
