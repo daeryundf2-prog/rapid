@@ -11,6 +11,7 @@ from pathlib import Path
 from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
 from .. import collection_index, on_demand_open, telemetry
+from ..access_times import keep_access_times
 from ..approved_inputs import FileIdentity
 from ..e01_lazy import (
     finish_run_reading,
@@ -154,6 +155,7 @@ def run_triage_mode(
     run that is not ``read_only``. A folder that holds the results of another evidence source, or
     that another run is writing into, is refused as well (``output_claim``).
     """
+    keep_access_times()
     control_since = control_since or utc_now()
     normalized_mode = mode.lower()
     if normalized_mode not in SUPPORTED_RUN_MODES:

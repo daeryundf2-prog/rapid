@@ -331,11 +331,15 @@ if sys.platform == "darwin":
     _AT_FDCWD, _CLONE_NOOWNERCOPY = -2, 2
 
 
+# WHY: evidence: a file on another drive than the scratch folder cannot be cloned; one of up to this size is held in memory instead.
+UNCLONED_BYTES_MAX = 256 << 20
+
+
 def read_or_map_source(path: Path, handle: BinaryIO) -> bytes | mmap.mmap:
     """On APFS even a read-only mapping changes the source access time. Read small files or map a private clone."""
     if sys.platform == "darwin":
         size = os.fstat(handle.fileno()).st_size
-        if size <= BUFFER_BYTES:
+        if 0 < size <= BUFFER_BYTES:
             return handle.read(size)
         with suppress(OSError):
             scratch = collection_index.snapshot_scratch_directory(path)
@@ -345,6 +349,8 @@ def read_or_map_source(path: Path, handle: BinaryIO) -> bytes | mmap.mmap:
                     if _clone(handle.fileno(), _AT_FDCWD, os.fsencode(copy), _CLONE_NOOWNERCOPY) == 0:
                         with copy.open("rb") as view:
                             return mmap.mmap(view.fileno(), 0, access=mmap.ACCESS_READ)
+        if 0 < size <= UNCLONED_BYTES_MAX:
+            return handle.read(size)
     return mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
 
 

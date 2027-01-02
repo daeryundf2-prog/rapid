@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import mmap
 import re
 import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...core.doc_text.msoffice import ppt_is_encrypted
+from .._shared import source_view
 from .compound_file import CompoundFile
 from .values import (
     decode_ansi_text,
@@ -169,7 +169,7 @@ def property_set_metadata(sections: Sequence[Mapping[int, object]], pid_map: Map
 def ole_document_profile(path: Path, suffix: str) -> dict[str, object]:
     family = suffix.lstrip(".")
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with path.open("rb") as handle, source_view(path, handle) as data:
             compound = CompoundFile(data)
             return ole_profile_from_compound(compound, family)
     except (OSError, ValueError, struct.error) as exc:

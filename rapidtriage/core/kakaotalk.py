@@ -6,7 +6,6 @@ import datetime as dt
 import hashlib
 import hmac
 import json
-import mmap
 import os
 import re
 import shutil
@@ -20,6 +19,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TypeVar
 
+from ..artifacts._shared import source_view
 from ..artifacts.kakaotalk_windows import (
     classify_user_id_shape,
     decode_vk_value_at_name_offset,
@@ -2440,7 +2440,7 @@ def collect_postpatch_v2_salt_locality_materials(
             with source.open("rb") as handle:
                 if os.fstat(handle.fileno()).st_size == 0:
                     continue
-                with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                with source_view(source, handle) as data:
                     hit = find_postpatch_v2_bound_ikm_by_salt_locality(
                         data,
                         appstate_salt=app_salt,
