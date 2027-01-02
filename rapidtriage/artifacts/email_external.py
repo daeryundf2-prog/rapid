@@ -15,6 +15,7 @@ from pathlib import Path, PureWindowsPath
 
 from ..core.docs import write_result
 from ..core.evidence_text import PLAIN_ERRORS
+from ..core.local_paths import path_within
 from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
 from ._walk import sorted_evidence_files
@@ -67,7 +68,8 @@ def run_email_external_parse(
     :func:`run_monitored_command` (export-size cap, bounded output). ``source_hashes`` from the caller
     avoid hashing the container again.
     """
-    source_path = source_path.expanduser().resolve()
+    source_entry = source_path.expanduser()
+    source_path = source_entry.resolve()
     output_dir = output_dir.expanduser().resolve()
     if output_dir.exists() and any(output_dir.iterdir()) and not overwrite:
         raise EmailExternalParserError(f"email parser output directory is not empty: {output_dir}")
@@ -78,13 +80,16 @@ def run_email_external_parse(
     if suffix not in {"pst", "ost", "msg"}:
         raise EmailExternalParserError("external parser wrapper currently targets PST/OST/MSG files")
 
+    json_path = output_dir / "email-external-parser.json"
+    markdown_path = output_dir / "email-external-parser.md"
+    export_dir = output_dir / "export"
+    if overwrite and any(target.exists() and path_within(str(source_entry), str(target)) for target in (export_dir, json_path, markdown_path)):
+        raise EmailExternalParserError("email parser output would remove or overwrite the source file")
+
     source_header = read_email_source_header(source_path)
     source_header_profile = email_source_header_profile(suffix, source_header)
     tool_matrix = email_external_tool_availability_matrix(suffix, preferred_tool=preferred_tool, tool_resolver=tool_resolver)
     selected = select_email_external_tool(suffix, preferred_tool=preferred_tool, tool_resolver=tool_resolver)
-    json_path = output_dir / "email-external-parser.json"
-    markdown_path = output_dir / "email-external-parser.md"
-    export_dir = output_dir / "export"
     if overwrite and export_dir.exists():
         shutil.rmtree(export_dir)
     export_dir.mkdir(exist_ok=True)
