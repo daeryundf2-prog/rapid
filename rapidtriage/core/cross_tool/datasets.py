@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import islice
 from pathlib import Path
 
 from .browser import browser_storage_field_index, browser_timeline_field_index
@@ -62,7 +63,7 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "truncated": truncated,
         "row_cap": MAX_ROWS_PER_TOOL,
         "key_count": len(keys),
-        "keys": keys[:5000],
+        "keys": keys,
         "key_quality": key_quality_profile(row_keys),
         "sample_rows": rows[:5],
         "record_field_index": record_field_index(rows),
@@ -114,23 +115,37 @@ def key_quality_profile(row_keys: Sequence[Sequence[str]]) -> dict[str, object]:
     }
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise CrossToolValidationError("duplicate field in JSON export")
+    return row
+
+
 def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
     file_format = infer_format(path)
     if file_format == "json":
-        raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
         yield from rows_from_json(raw, max_rows=max_rows)
         return
     if file_format == "jsonl":
-        with path.open("r", encoding="utf-8", errors="replace") as handle:
-            yield from rows_from_items((json.loads(line) for line in handle if line.strip()), max_rows=max_rows)
+        with path.open("r", encoding="utf-8") as handle:
+            items = (json.loads(line, object_pairs_hook=_unique_object) for line in handle if line.strip())
+            yield from islice(rows_from_items(items), max_rows)
         return
     if file_format == "csv":
-        with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
-            reader = csv.DictReader(handle)
-            for index, row in enumerate(reader):
-                if index >= max_rows:
-                    break
-                yield {str(key): value for key, value in row.items() if key is not None}
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle, strict=True)
+            try:
+                header = reader.fieldnames or []
+                if len({field.lower() for field in header}) != len(header):
+                    raise CrossToolValidationError(f"duplicate CSV column in {path}")
+                for row in islice(reader, max_rows):
+                    if None in row or None in row.values():
+                        raise CrossToolValidationError(f"wrong number of CSV fields in {path} at line {reader.line_num}")
+                    yield row
+            except csv.Error as exc:
+                raise CrossToolValidationError(f"invalid CSV in {path}: {exc}") from exc
         return
     raise CrossToolValidationError(f"unsupported output format for {path}: use JSON, JSONL, or CSV")
 
@@ -146,18 +161,14 @@ def rows_from_json(raw: object, *, max_rows: int) -> Iterable[dict[str, object]]
             if isinstance(value := raw.get(key), list)
         ]
         candidates = next(filter(None, members), []) if members else [raw]
-    yield from rows_from_items(candidates, max_rows=max_rows)
+    yield from islice(rows_from_items(candidates), max_rows)
 
 
-def rows_from_items(items: Iterable[object], *, max_rows: int) -> Iterable[dict[str, object]]:
-    emitted = 0
-    for item in items:
-        if isinstance(item, Mapping):
-            for row in rows_from_mapping(item):
-                if emitted >= max_rows:
-                    return
-                yield row
-                emitted += 1
+def rows_from_items(items: Iterable[object]) -> Iterable[dict[str, object]]:
+    for number, item in enumerate(items, start=1):
+        if not isinstance(item, Mapping):
+            raise CrossToolValidationError(f"JSON export row {number} is not an object")
+        yield from rows_from_mapping(item)
 
 
 def rows_from_mapping(item: Mapping[str, object]) -> Iterable[dict[str, object]]:

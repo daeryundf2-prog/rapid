@@ -25,6 +25,7 @@ from .field_map import (
     TIMELINE_FILE_AGGREGATE_TYPES,
 )
 from .file_events import ListedMftRecords
+from .inputs import TimelineError
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
 from .times import DATE_ONLY_NOTE, _instant_key, normalize_event_time
@@ -83,12 +84,12 @@ def iter_artifact_events(
                 if not isinstance(details, Mapping):
                     continue
                 table, row_id = details.get("source_table"), details.get("source_row_id")
-                if table not in _VISIT_TABLES.values() or row_id is None or details.get("url_id") is None or not details.get("timestamp"):
+                if table not in _VISIT_TABLES.values() or row_id in (None, "") or details.get("url_id") is None or not details.get("timestamp"):
                     continue
                 key = _visit_key(row.get("path"), table, details["url_id"], details["timestamp"])
                 visits.execute(
                     "INSERT INTO visit VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET source=NULL WHERE source != excluded.source",
-                    (key, f"{table}:{row_id}"),
+                    (key, _record_identity(details)),
                 )
             yield from _artifact_events(payload, input_path, stats, mft_records, visits)
     else:
@@ -118,6 +119,7 @@ def _artifact_events(
         # ``output`` + ``row_index`` name the run output row; ``input_file`` tells
         # apart two inputs of one kind (the same row index in different exports).
         source_record = {"output": f"artifacts_{kind}" if kind else "", "row_index": row_index, "input_file": str(input_path)}
+        record_identity = _record_identity(details, row_only=artifact_type in ROW_RECORD_TYPES) or f"row={input_path}:{row_index}"
         for detail_event in iter_artifact_detail_events(artifact_type, details, stats=stats):
             event_type = str(detail_event["event_type"])
             declared_timezone = str(detail_event.get("timezone") or "")
@@ -131,10 +133,7 @@ def _artifact_events(
             if normalized is None:
                 continue
             timestamp, timezone, source_timezone = normalized
-            listed = None
-            if mft_records is not None and artifact_type == "mft-record":
-                listed = mft_records.same_event(artifact_path, details.get("record_number"), timestamp)
-                timestamp = listed[1] if listed else timestamp
+            date_only = is_date_only(detail_event["timestamp"])
             if detail_event.get("scope") == "inventory":
                 inventory.add(
                     artifact_type=artifact_type,
@@ -148,16 +147,13 @@ def _artifact_events(
                 )
                 continue
             context = compact_event_context(detail_event["context"], event_path=artifact_path)
-            record_identity = "" if artifact_type in ROW_RECORD_TYPES else _record_identity(details)
-            identity = detail_event.get("identity") or record_identity or f"row={row_index}"
+            identity = detail_event.get("identity") or record_identity
             table, row_id = details.get("source_table"), details.get("source_row_id")
-            if artifact_type == "browser-visit" and row_id is not None and table in _VISIT_TABLES.values():
-                identity = f"visit={table}:{row_id}"
-            elif artifact_type == "browser-history" and visits is not None and isinstance(table, str) and table in _VISIT_TABLES and row_id is not None:
+            if artifact_type == "browser-history" and visits is not None and isinstance(table, str) and table in _VISIT_TABLES and row_id is not None:
                 key = _visit_key(artifact_path, _VISIT_TABLES[table], row_id, timestamp)
                 match = visits.execute("SELECT source FROM visit WHERE k=?", (key,)).fetchone()
                 if match and match[0] is not None:
-                    identity = f"visit={match[0]}"
+                    identity = match[0]
             element_identity = str(detail_event.get("element_identity") or "")
             event_details: dict[str, object] = {
                 "kind": kind,
@@ -167,21 +163,23 @@ def _artifact_events(
                 "source_record": source_record,
                 **context,
             }
+            listed = None
             if element_identity:
                 event_details["element"] = _short(element_identity, MAX_CONTEXT_VALUE_LENGTH)
-            date_only = is_date_only(detail_event["timestamp"])
             if date_only:
                 event_details["time_precision"] = "date"
             if source_timezone:
                 event_details["source_timezone"] = source_timezone
             if timezone in LOCAL_TIMEZONE_LABELS and not declared_timezone:
                 event_details["timezone_declared"] = False
-            elif timezone not in LOCAL_TIMEZONE_LABELS:
+            elif not date_only and timezone not in LOCAL_TIMEZONE_LABELS:
                 # Exact UTC instant as decimal 100 ns ticks (a string: JSON
                 # readers that use doubles would round an 18-digit integer).
                 ticks = event_timestamp_utc_ticks(timestamp)[0]
                 if ticks is not None:
                     event_details["timestamp_utc_ticks"] = str(ticks)
+                    if mft_records is not None and artifact_type == "mft-record" and timezone == "UTC":
+                        listed = mft_records.same_event(artifact_path, details, ticks)
             event: dict[str, object] = {
                 "timestamp": timestamp,
                 "timestamp_kind": detail_event["timestamp_kind"],
@@ -192,7 +190,7 @@ def _artifact_events(
                 "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH)
                 + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
-                "record_key": listed[0] if listed else f"{artifact_path}|{identity}|{element_identity}",
+                "record_key": listed or f"{artifact_path}|{identity}|{element_identity}",
                 "_scope": detail_event.get("scope") or "row",
             }
             if detail_event.get("scope") == "key":
@@ -225,7 +223,9 @@ def _event_rows(
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
     # the case DB's ``/artifacts/<row_index>`` locator.
     row_count = payload_record_count(payload)
+    read = 0
     for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
+        read = row_index + 1
         if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
             f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
         ):
@@ -253,6 +253,8 @@ def _event_rows(
                 stats.aggregate_types_skipped[artifact_type] += 1
         else:
             yield row
+    if read < row_count:
+        raise TimelineError(f"{input_path}: read {read} of {row_count} recorded artifact rows")
     for rows in waiting.values():
         yield from rows
 

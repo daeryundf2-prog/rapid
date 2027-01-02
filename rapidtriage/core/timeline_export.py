@@ -11,12 +11,18 @@ from .filetime import (
     FILETIME_TICKS_PER_SECOND,
     LOCAL_TIMEZONE_LABELS,
     bound_unit,
+    datetime_to_filetime,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
+    is_date_only,
 )
+from .local_paths import output_conflicts
+from .run_summary_file import RUN_SUMMARY_NAME
 from .search import load_run_summary
 from .timeline import event_sort_key, event_types, event_utc_ticks
+from .timeline.times import has_day_precision
 
+DATE_ONLY = "date-only"
 ZONE_UTC_INSTANT = "utc-instant"
 ZONE_UNDETERMINED = "wall-clock-zone-undetermined"
 TIME_UNREADABLE = "timestamp-unreadable"
@@ -41,6 +47,7 @@ def build_unified_timeline_export(
     reviewed_status: str | None = None,
     limit: int = 0,
     assume_local_timezone: str | None = None,
+    output: Path | None = None,
 ) -> dict[str, object]:
     """Normalized timeline of a completed run.
 
@@ -69,6 +76,10 @@ def build_unified_timeline_export(
     summary = load_run_summary(run_output)
     outputs = summary.get("outputs") if isinstance(summary.get("outputs"), Mapping) else {}
     timeline_path = Path(str(outputs.get("timeline") or ""))
+    if output is not None:
+        summary_path = run_output / RUN_SUMMARY_NAME if run_output.is_dir() else run_output
+        if output_conflicts(output, [summary_path, timeline_path]):
+            raise TimelineExportError(f"timeline export overlaps an input or has other hard links: {output}")
     if not timeline_path.is_file():
         raise TimelineExportError("run output does not include a readable timeline JSON")
     timeline_payload = json.loads(timeline_path.read_text(encoding="utf-8"))
@@ -91,31 +102,49 @@ def build_unified_timeline_export(
         for index, event in enumerate(raw_events)
         if isinstance(event, Mapping)
     ]
-    ranged = bool(start or end)
+    lower = event_utc_ticks({"timestamp": start}) if start else None
+    upper = _end_ticks(end) if end else None
+    ranged = lower is not None or upper is not None
+
+    def inside(tick: int) -> bool:
+        return (lower is None or lower <= tick) and (upper is None or tick <= upper)
+
     undetermined: list[dict[str, object]] = []
     unreadable: list[dict[str, object]] = []
     kept: list[dict[str, object]] = []
     for event in events:
-        if not matches_filters(event, {**filters, "start": None, "end": None}):
+        if source and event["source"] != source:
             continue
-        if ranged and event["zone_status"] == TIME_UNREADABLE:
+        if event_type and event_type not in event_types(event["raw"]):
+            continue
+        if not ranged:
+            kept.append(event)
+            continue
+        if event["zone_status"] == TIME_UNREADABLE:
             unreadable.append(event)
             continue
         candidates = event.get("assumed_utc_candidate_ticks")
-        if ranged and isinstance(candidates, list):
-            inside = [_ticks_in_range(ticks, start, end) for ticks in candidates]
-            if all(inside):
+        if isinstance(candidates, list):
+            if all(inside(tick) for tick in candidates):
                 kept.append(event)
-            elif any(inside):
+            elif any(inside(tick) for tick in candidates):
                 undetermined.append(event)
             continue
-        if ranged and event["zone_status"] == ZONE_UNDETERMINED and "assumed_utc_ticks" not in event:
-            if _may_fall_in_range(event, start, end):
+        unknown = event["timezone"] in LOCAL_TIMEZONE_LABELS and "assumed_utc_ticks" not in event
+        if event["zone_status"] == DATE_ONLY or unknown:
+            span = _possible_ticks(event, assumed_zone)
+            if span is None:
+                unreadable.append(event)
+                continue
+            first, last = span
+            # A clock in a DST gap has an assumed zone but no valid instant.
+            if event["zone_status"] == DATE_ONLY and (not unknown or assumed_zone is not None) and inside(first) and inside(last):
+                kept.append(event)
+            elif (lower is None or last >= lower) and (upper is None or first <= upper):
                 undetermined.append(event)
             continue
-        if ranged and not matches_filters(event, {"start": start, "end": end}):
-            continue
-        kept.append(event)
+        if inside(_event_ticks(event)):
+            kept.append(event)
     events = kept
     # Integer UTC 100 ns ticks decide order (string order of ISO text with
     # different fraction lengths/offsets is not time order).
@@ -155,7 +184,8 @@ def build_unified_timeline_export(
                     "UTC 오프셋 -12:00~+14:00 중 어느 값으로든 범위에 들 수 있는 행은 "
                     "zone_undetermined_events에 따로 둡니다. assume_local_timezone을 주면 그 가정으로 "
                     "환산한 값(assumed_utc)으로 판정합니다. 읽을 수 없는 시각은 범위로 판정하지 않고 "
-                    "unreadable_time_events에 따로 둡니다."
+                    "unreadable_time_events에 따로 둡니다. 날짜만 있으면 하루 전체가 범위 안에 들어야 하며 "
+                    "일부만 겹치면 zone_undetermined_events에 따로 둡니다."
                 ),
             },
         },
@@ -180,6 +210,8 @@ def normalize_event(
     timezone = str(event.get("timezone") or "")
     if event_utc_ticks({"timestamp": timestamp}) is None:
         zone_status = TIME_UNREADABLE
+    elif has_day_precision(event) or is_date_only(timestamp):
+        zone_status = DATE_ONLY
     else:
         zone_status = ZONE_UNDETERMINED if timezone in LOCAL_TIMEZONE_LABELS else ZONE_UTC_INSTANT
     normalized: dict[str, object] = {
@@ -198,6 +230,8 @@ def normalize_event(
         "details": event.get("details") if isinstance(event.get("details"), Mapping) else {},
         "raw": dict(event),
     }
+    if zone_status == DATE_ONLY and timezone in LOCAL_TIMEZONE_LABELS and assumed_zone is not None:
+        normalized["assumed_timezone"] = assumed_zone[1]
     if zone_status == ZONE_UNDETERMINED and assumed_zone is not None:
         candidates = _assumed_utc_candidates(timestamp, assumed_zone[0])
         if candidates is not None:
@@ -249,23 +283,6 @@ def timestamp_kind(event_type: str, source_kind: str = "") -> str:
     return "observed"
 
 
-def matches_filters(event: Mapping[str, object], filters: Mapping[str, object]) -> bool:
-    if filters.get("start") and not _not_before(event, str(filters["start"])):
-        return False
-    if filters.get("end") and _not_before(event, str(filters["end"]), strictly_after=True):
-        return False
-    if filters.get("source") and str(event.get("source") or "") != str(filters["source"]):
-        return False
-    if filters.get("event_type") and str(filters["event_type"]) not in event_types(_source_event(event)):
-        return False
-    return True
-
-
-def _source_event(event: Mapping[str, object]) -> Mapping[str, object]:
-    raw = event.get("raw")
-    return raw if isinstance(raw, Mapping) else event
-
-
 def _event_ticks(event: Mapping[str, object]) -> int | None:
     """UTC ticks deciding range and order: the assumed conversion of a wall clock, else the event's."""
     assumed = event.get("assumed_utc_ticks")
@@ -275,6 +292,8 @@ def _event_ticks(event: Mapping[str, object]) -> int | None:
 def _range_endpoint(events: Iterable[Mapping[str, object]]) -> str | None:
     # WHY: unresolved wall clocks sort after UTC events and cannot bound the exported time span.
     for event in events:
+        if event.get("zone_status") == DATE_ONLY:
+            continue
         if event.get("assumed_utc"):
             return str(event["assumed_utc"])
         if event_utc_ticks(event) is not None:
@@ -303,24 +322,26 @@ def _end_ticks(end: str) -> int | None:
     return ticks + int(unit.total_seconds()) * FILETIME_TICKS_PER_SECOND - 1
 
 
-def _not_before(event: Mapping[str, object], bound: str, *, strictly_after: bool = False) -> bool:
-    """``event >= bound`` (``event > bound`` with ``strictly_after``), compared as
-    integer UTC ticks. The caller sets events and bounds without a readable time apart."""
-    ticks = _event_ticks(event)
-    bound_ticks = _end_ticks(bound) if strictly_after else event_utc_ticks({"timestamp": bound})
-    return ticks > bound_ticks if strictly_after else ticks >= bound_ticks
-
-
-def _may_fall_in_range(event: Mapping[str, object], start: str | None, end: str | None) -> bool:
-    """A wall clock that some UTC offset (-12:00..+14:00) puts inside ``[start, end]``."""
-    wall = event_timestamp_utc_ticks(event.get("timestamp"))[0]
-    if wall is None:
-        return False
-    start_ticks = event_utc_ticks({"timestamp": start}) if start else None
-    end_ticks = _end_ticks(end) if end else None
-    if start_ticks is not None and wall < start_ticks - _MAX_WEST_TICKS:
-        return False
-    return not (end_ticks is not None and wall > end_ticks + _MAX_EAST_TICKS)
+def _possible_ticks(event: Mapping[str, object], assumed_zone: tuple[dt.tzinfo, str] | None) -> tuple[int, int] | None:
+    """Inclusive UTC bounds of a calendar day or a wall clock with no known offset."""
+    timestamp = str(event["timestamp"])
+    first = event_utc_ticks({"timestamp": timestamp})
+    if first is None:
+        return None
+    day = event["zone_status"] == DATE_ONLY
+    last = first + 86400 * FILETIME_TICKS_PER_SECOND - 1 if day else first
+    if event["timezone"] not in LOCAL_TIMEZONE_LABELS:
+        return first, last
+    if day and assumed_zone is not None:
+        # Consecutive local midnights can be 23 or 25 hours apart.
+        try:
+            midnight = dt.datetime.fromisoformat(timestamp).replace(tzinfo=assumed_zone[0])
+            first = datetime_to_filetime(midnight)
+            last = datetime_to_filetime(midnight + dt.timedelta(days=1)) - 1
+        except (OverflowError, ValueError):
+            return None
+        return (first, last) if first <= last else None
+    return first - _MAX_EAST_TICKS, last + _MAX_WEST_TICKS
 
 
 def _assumed_zone(value: str | None) -> tuple[dt.tzinfo, str] | None:
@@ -344,12 +365,6 @@ def _assumed_zone(value: str | None) -> tuple[dt.tzinfo, str] | None:
         return ZoneInfo(text), text
     except (ValueError, OSError, UnicodeDecodeError, LookupError) as exc:
         raise TimelineExportError(f"assume_local_timezone is not a UTC offset or a readable time zone name: {text!r}") from exc
-
-
-def _ticks_in_range(ticks: int, start: str | None, end: str | None) -> bool:
-    start_ticks = event_utc_ticks({"timestamp": start}) if start else None
-    end_ticks = _end_ticks(end) if end else None
-    return (start_ticks is None or ticks >= start_ticks) and (end_ticks is None or ticks <= end_ticks)
 
 
 def _assumed_utc_candidates(timestamp: str, zone: dt.tzinfo) -> list[int] | None:

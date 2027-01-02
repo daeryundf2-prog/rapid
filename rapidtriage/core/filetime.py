@@ -197,7 +197,7 @@ def _iso_offset_seconds(zone: str) -> int | None:
     if not zone or zone.upper() == "Z":
         return 0
     digits = zone[1:].replace(":", "")
-    hours, minutes = int(digits[:2]), int(digits[2:])
+    hours, minutes = int(digits[:2]), int(digits[2:] or "0")
     if hours > 23 or minutes > 59:
         return None
     return (hours * 3600 + minutes * 60) * (-1 if zone[0] == "-" else 1)
@@ -236,7 +236,8 @@ def parse_iso_utc(value: object) -> dt.datetime | None:
 
 
 _EVENT_TIMESTAMP_RE = re.compile(
-    r"^(?P<base>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:[.,](?P<fraction>\d+))?\s*(?P<zone>[Zz]|[+-]\d{2}:?\d{2})?$"
+    r"^(?P<base>\d{4}(?:-\d{2}-\d{2}|\d{4})[Tt ]\d{2}(?::\d{2}:\d{2}|\d{4}))"
+    r"(?:[.,](?P<fraction>\d+))?\s*(?P<zone>[Zz]|[+-]\d{2}(?::?\d{2})?)?$"
 )
 _FILETIME_EPOCH_NAIVE = dt.datetime(1601, 1, 1)
 
@@ -255,7 +256,7 @@ def event_timestamp_utc_ticks(value: object) -> tuple[int | None, str]:
     """``(UTC FILETIME ticks, basis)`` of an ISO-8601 event time, with integer 100 ns arithmetic.
 
     Up to seven fractional digits are kept (finer digits are below FILETIME resolution
-    and dropped); a ``Z``/``+HH:MM`` offset is applied. Text without an offset is read
+    and dropped); a Z, hour or hour-and-minute offset is applied. Text without an offset is read
     as UTC and labelled ``iso-no-offset-assumed-utc``; other text is ``(None, "unparsed")``.
     """
     text = str(value or "").strip()
@@ -263,7 +264,7 @@ def event_timestamp_utc_ticks(value: object) -> tuple[int | None, str]:
     if not match:
         return None, "unparsed"
     try:
-        base = dt.datetime.fromisoformat(match.group("base").replace(" ", "T"))
+        base = dt.datetime.fromisoformat(match.group("base"))
     except ValueError:
         return None, "unparsed"
     zone = match.group("zone") or ""
@@ -325,7 +326,8 @@ def precise_time_value(container: object, key: str, value: object) -> object:
     ``*last_modified_at_100ns`` keep the FILETIME ticks a microsecond ISO
     ``value`` drops; the timeline, the artifact grid's server sort and the
     console read the sibling so two times 600 ns apart stay apart. Both texts
-    must carry explicit offsets and agree to the microsecond.
+    must agree to the microsecond. The sibling must carry an offset. A
+    zone-free primary needs the export reader's explicit UTC assumption.
     """
     if not isinstance(container, Mapping):
         return value
@@ -334,7 +336,9 @@ def precise_time_value(container: object, key: str, value: object) -> object:
         return value
     precise_ticks, precise_basis = event_timestamp_utc_ticks(precise)
     value_ticks, value_basis = event_timestamp_utc_ticks(value)
-    if precise_ticks is None or value_ticks is None or precise_basis != "iso-offset" or value_basis != "iso-offset":
+    if precise_ticks is None or value_ticks is None or precise_basis != "iso-offset":
+        return value
+    if value_basis != "iso-offset" and not (key == "timestamp" and container.get("timestamp_utc_basis") == value_basis):
         return value
     return precise if precise_ticks // 10 == value_ticks // 10 else value
 

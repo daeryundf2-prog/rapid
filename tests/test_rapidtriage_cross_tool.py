@@ -9,10 +9,72 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.cli import main
-from rapidtriage.core.cross_tool import build_cross_tool_validation_report
+from rapidtriage.core.cross_tool import (
+    CrossToolValidationError,
+    build_cross_tool_validation_report,
+)
 
 
 class RapidTriageCrossToolTests(unittest.TestCase):
+    def test_repeated_reference_name_cannot_hide_the_first_input(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            rapid, first, second = (root / f"{name}.csv" for name in ("rapid", "first", "second"))
+            for path in (rapid, first, second):
+                path.write_bytes(b"path\na\n")
+            with self.assertRaises(SystemExit) as error:
+                main(["cross-tool-validate", "--rapid-output", str(rapid), "--reference-output", f"tool={first}",
+                      "--reference-output", f"tool={second}", "--output", str(first)])
+            self.assertEqual(error.exception.code, 2)
+            self.assertEqual(first.read_bytes(), b"path\na\n")
+
+    def test_a_self_comparison_cannot_allow_commercial_claims(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            rapid, source, review = root / "rapid.csv", root / "source.txt", root / "review.txt"
+            rapid.write_bytes(b"path\na\n")
+            source.write_bytes(b"source")
+            review.write_bytes(b"review")
+            reference = root / "reference.csv"
+            reference.write_bytes(b"path\r\na\r\n")
+            for path, independent in ((rapid, False), (reference, True)):
+                result = build_cross_tool_validation_report(
+                    rapid_output=rapid, reference_outputs={"MFTECmd": path}, output=root / "out.json", backlog_items=[1],
+                    source_evidence=[source], independent_reports=[review], corpus_scope="fixture",
+                    tool_versions={"MFTECmd": "1.0"}, tool_commands={"MFTECmd": "MFTECmd source.txt"},
+                )
+                assessment = result["cross_tool_validation_assessment"]
+                self.assertEqual(result["status"], "pass")
+                self.assertIs(assessment["ready_for_commercial_grade"], independent)
+                profile = assessment["functional_priority_profile"]
+                self.assertIs(profile["reportability_decision"]["commercial_claim_allowed"], independent)
+                self.assertEqual("independent-reference-required" in profile["failed_validation_check_ids"], not independent)
+
+    def test_report_cannot_change_an_input_or_a_file_in_the_evidence_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            rapid, reference, review = root / "rapid.json", root / "export.csv", root / "review.txt"
+            folder = root / "자료"
+            folder.mkdir()
+            source = folder / "기록.bin"
+            rapid.write_bytes(b'[{"path":"a"}]')
+            reference.write_bytes(b"path\na\n")
+            review.write_bytes(b"review")
+            source.write_bytes(b"original")
+            linked = root / "linked.json"
+            linked.hardlink_to(source)
+            before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+            for target in (rapid, reference, review, source, folder / "new.json", linked):
+                with self.assertRaises(CrossToolValidationError, msg=target.name):
+                    build_cross_tool_validation_report(
+                        rapid_output=rapid,
+                        reference_outputs={"export": reference},
+                        source_evidence=iter([source if target == source else folder]),
+                        independent_reports=iter([review]),
+                        output=target,
+                    )
+            self.assertEqual({path: path.read_bytes() for path in root.rglob("*") if path.is_file()}, before)
+
     def test_cross_tool_validate_compares_nested_usn_state_replay_transitions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

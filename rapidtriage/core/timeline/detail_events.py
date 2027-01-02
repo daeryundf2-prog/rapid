@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from ..files.recorded_times import is_copy_time
-from ..filetime import event_timestamp_utc_ticks, precise_time_value
+from ..filetime import (
+    event_timestamp_utc_ticks,
+    filetime_to_iso_7,
+    is_date_only,
+    precise_time_value,
+)
 from .context import (
     TIMESTAMP_LIKE_KEY_RE,
     collect_scalar_context,
@@ -39,12 +45,17 @@ RECORD_IDENTITY_FIELDS: tuple[str, ...] = (
 )
 # WHY: these rows are the source records themselves, while their path or row number repeats within one timestamp:
 # one SRUM interval holds a row per user and interface, and a row number is unique only within its SQLite table.
-ROW_RECORD_TYPES = frozenset({"srum-network-usage", "srum-app-resource-usage", "notification-row-candidate"})
+ROW_RECORD_TYPES = frozenset({"srum-network-usage", "srum-app-resource-usage", "notification-row-candidate", "browser-download"})
 UNREAD_TIMESTAMP_STATUSES = frozenset({"unparsed", "day-month-order-unrecorded", "epoch-unrecorded", "zero-is-unset"})
 LABEL_ALIAS_PREFIXES: tuple[str, ...] = ("lnk-",)
 
 
-def _record_identity(details: Mapping[str, object]) -> str:
+def _record_identity(details: Mapping[str, object], *, row_only: bool = False) -> str:
+    table, row_id = details.get("source_table"), details.get("source_row_id")
+    if table and row_id not in (None, ""):
+        return "source=" + json.dumps((table, str(row_id)))
+    if row_only:
+        return ""
     for key in RECORD_IDENTITY_FIELDS:
         value = details.get(key)
         if value not in (None, "", []):
@@ -79,7 +90,7 @@ def _time_identity(value: object, timezone: object) -> tuple[str, str] | None:
     if normalized is None:
         return None
     text, label, _source_timezone = normalized
-    return _time_basis(label), _instant_key(text)
+    return _time_basis(label, date_only=is_date_only(value)), _instant_key(text)
 
 
 def _same_instant(events: Sequence[dict[str, object]], value: object, timezone: object) -> dict[str, object] | None:
@@ -305,10 +316,20 @@ def _resolve_field(
                 for position, item in enumerate(items):
                     # WHY: a Safari download is a copy of a macos-quarantine-event row; its evidence is not History.db.
                     if isinstance(item, Mapping) and item.get("download_evidence") != "macos-quarantine":
-                        item_identity = _record_identity(item) or f"[{position}]"
+                        # Each MFT time names one attribute type. Skip unrelated attributes before building their keys.
+                        if part == "attributes[]" and parts[index + 1] not in item:
+                            continue
+                        item_identity = _record_identity(item, row_only=part == "downloads[]") or f"[{position}]"
                         yield from walk(item, index + 1, item, f"{identity}/{part[:-2]}:{item_identity}")
             return
         child = node.get(part) if isinstance(node, Mapping) else None
+        if part == "timestamps" and isinstance(child, Mapping) and index + 2 == len(parts):
+            # The native MFT reader keeps the last digit in a parallel FILETIME map.
+            raw = node.get("timestamps_filetime")
+            key = parts[-1]
+            ticks = raw.get(key) if isinstance(raw, Mapping) else None
+            if type(ticks) is int and ticks % 10:
+                child = {**child, f"{key}_100ns": filetime_to_iso_7(ticks)}
         if index == len(parts) - 1:
             # A 100 ns sibling (``<field>_100ns``) of the same instant keeps the FILETIME ticks.
             child = precise_time_value(node, part, child)

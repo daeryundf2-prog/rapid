@@ -321,6 +321,8 @@ def trusted_tool_diff_functional_profile(
         failed_checks.append("external-tool-command-not-attached")
     if independent_review_count == 0:
         failed_checks.append("independent-review-not-attached")
+    if "independent-reference-required" in manifest["commercial_grade_blockers"]:
+        failed_checks.append("independent-reference-required")
     if any(comparison_has_input_quality_blockers(item) for item in comparisons):
         failed_checks.append("trusted-tool-input-quality-clean-required")
     overlap_ratios = [float(item.get("overlap_ratio") or 0.0) for item in comparisons]
@@ -367,7 +369,7 @@ def trusted_tool_diff_functional_profile(
         "failed_validation_check_ids": failed_checks,
         "reportability_decision": {
             "allowed_use": "trusted-tool-parser-diff-evidence",
-            "commercial_claim_allowed": not failed_checks,
+            "commercial_claim_allowed": manifest["ready_for_commercial_grade"],
             "operator_warning": "Cross-tool agreement is validation evidence, not proof of exhaustive parser correctness.",
         },
     }

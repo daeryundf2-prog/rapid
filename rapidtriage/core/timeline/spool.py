@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import tempfile
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from pathlib import Path
 
 from .times import event_sort_key
@@ -28,9 +30,22 @@ class EventSpool:
     """
 
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path
-        self._remove_file()
-        self._connection = sqlite3.connect(":memory:" if path is None else path, isolation_level=None)
+        self.path: Path | None = None
+        with ExitStack() as startup:
+            if path is not None:
+                # Keep the random name within the old run path length and the case export's temporary-file pattern.
+                with tempfile.NamedTemporaryFile(dir=path.parent, prefix="rapidtriage-", suffix=".tmp.sqlite3", delete=False) as file:
+                    self.path = Path(file.name)
+                startup.callback(self.path.unlink, missing_ok=True)
+            self._connection = sqlite3.connect(self.path or ":memory:", isolation_level=None)
+            startup.callback(self._connection.close)
+            self._create_tables()
+            self._resources = startup.pop_all()
+        self._count = 0
+        self._reads: list[sqlite3.Cursor] = []
+        self._recent: OrderedDict[bytes, tuple[int, dict[str, object]]] = OrderedDict()
+
+    def _create_tables(self) -> None:
         self._connection.executescript(
             f"""
             PRAGMA journal_mode = OFF;
@@ -46,9 +61,6 @@ class EventSpool:
             BEGIN;
             """
         )
-        self._count = 0
-        self._reads: list[sqlite3.Cursor] = []
-        self._recent: OrderedDict[bytes, tuple[int, dict[str, object]]] = OrderedDict()
 
     def __enter__(self) -> EventSpool:
         return self
@@ -60,12 +72,7 @@ class EventSpool:
         # WHY: provenance: a reader that an error stopped keeps the file open, and on Windows the failed removal would hide that error.
         for cursor in self._reads:
             cursor.close()
-        self._connection.close()
-        self._remove_file()
-
-    def _remove_file(self) -> None:
-        if self.path is not None:
-            self.path.unlink(missing_ok=True)
+        self._resources.close()
 
     def append(self, event: dict[str, object], key: bytes | None = None) -> None:
         """Add ``event``; with a ``key``, :meth:`find` returns it for later changes."""
