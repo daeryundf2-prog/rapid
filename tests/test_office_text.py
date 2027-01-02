@@ -208,6 +208,18 @@ def test_open_document_keeps_words_after_inline_formatting(tmp_path: Path, kind:
     assert extract_document_text(path, kind).text == "계좌이체 취소 미승인 정산 완료"
 
 
+def test_blank_shared_cells_have_no_reference_and_keep_uncached_formulas(tmp_path: Path) -> None:
+    path = tmp_path / "내역.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/workbook.xml", '<workbook xmlns:r="urn:r"><sheets><sheet name="합계" r:id="r1"/></sheets></workbook>')
+        archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="r1" Type="r/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+        archive.writestr("xl/worksheets/sheet1.xml", '<worksheet><sheetData><row><c t="s"/><c t="s"><f>TEXT(3,"0")</f></c>'
+                         '<c t="s"><v>77</v></c></row></sheetData></worksheet>')
+    assert extract_document_text(path, "xlsx").text == '=TEXT(3,"0") …'
+    pane = document_pane(path, sheet=0, rows=1, columns=3)
+    assert pane["rows"][0]["cells"] == ["", '=TEXT(3,"0")', "…"]
+
+
 def test_unresolved_shared_string_cannot_create_a_false_phrase(tmp_path: Path) -> None:
     path = tmp_path / "상태.xlsx"
     with ZipFile(path, "w") as archive:

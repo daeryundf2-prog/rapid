@@ -164,7 +164,7 @@ def xlsx_sheet(path: Path, *, rows: int, columns: int, wanted: int | None = None
     for row, column, cell in reader.cells:
         value = cell.get("v", "")
         match cell["t"]:
-            case "s":
+            case "s" if value.strip():
                 ref = shared_string_index(value)
                 value = strings.found.get(ref, "…") if strings is not None and ref is not None else "…"
             case "b":

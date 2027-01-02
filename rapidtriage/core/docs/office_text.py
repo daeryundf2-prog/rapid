@@ -650,7 +650,7 @@ def _xlsx_rows(
             index = None
             shown = ""
             match cell.get("t"):
-                case "s":
+                case "s" if value.strip():
                     index = shared_string_index(value)
                     if index is None or index >= len(shared):
                         note = "참조한 공유 문자열을 읽지 못한 셀은 …로 표시함"

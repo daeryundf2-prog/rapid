@@ -122,6 +122,17 @@ class TextTests(_Folder):
         formats = CellFormats({"0": _format_of('0%"금리;";[Red]-#,##0.00;0.0%')})
         self.assertEqual([formats.shown(value, None) for value in ("0.25", "-2500", "0")], ["25%", "-2,500.00", "0.0%"])
 
+    def test_explicit_format_conditions_take_precedence_over_sign(self) -> None:
+        formats = CellFormats({"0": _format_of("[Blue][>=1000]#,##0;[<0]-#,##0.00;0%")})
+        self.assertEqual([formats.shown(value, None) for value in ("1000", "-2500", "0.25")], ["1,000", "-2,500.00", "25%"])
+        path = office(self.root / "조건.xlsx", {
+            "xl/styles.xml": '<styleSheet><numFmts><numFmt numFmtId="166" formatCode="[&gt;=1000]#,##0;0%"/>'
+                             '</numFmts><cellXfs><xf numFmtId="166"/></cellXfs></styleSheet>',
+            "xl/worksheets/sheet1.xml": '<worksheet><sheetData><row><c><v>1234</v></c><c><v>0.25</v></c></row></sheetData></worksheet>',
+        })
+        self.assertIn("1,234 25%", extract_document_text(path, "xlsx").text)
+        self.assertIn("1,234 [1234]", str(build_source_preview("r", path)["text"]))
+
     def test_a_number_is_shown_as_its_format_says(self) -> None:
         for code, value, shown in (
             ("[h]:mm", "8.75", "210:00:00"), ("h:mm", "1.5", "12:00:00"), ("mm:ss", "0.5", "12:00:00"), ("[Magenta]#,##0", "45000", "45,000"),

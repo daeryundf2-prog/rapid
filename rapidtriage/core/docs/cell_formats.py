@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import operator
 import re
 import zipfile
 from collections.abc import Mapping
@@ -25,6 +26,8 @@ _BUILT_IN = {
 _LITERAL = re.compile(r'"[^"]*"|\\.|_.|\*.')
 _ELAPSED = re.compile(r"\[(?:h+|m+|s+)\]", re.IGNORECASE)
 _BRACKETS = re.compile(r"\[[^\]]*\]")
+_CONDITION = re.compile(r"\[(<=|>=|<>|=|<|>)([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)\]")
+_COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "=": operator.eq, "<>": operator.ne}
 _NUMBER = re.compile(r"([#0?][#0?,]*)(?:\.([#0?]+))?(,*)")
 _LAST_DAY = 2_958_465
 """9999-12-31, the last day that a spreadsheet can hold."""
@@ -42,6 +45,7 @@ class _Format:
     """How many times the number is divided by 1,000."""
     percent: bool = False
     sections: tuple[_Format | None, ...] = ()
+    conditions: tuple[tuple[str, Decimal] | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,8 +65,14 @@ class CellFormats:
             if not number.is_finite():
                 return ""
             if known.sections:
-                index = 2 if number.is_zero() and len(known.sections) == 3 else int(number < 0)
-                known = known.sections[index]
+                if known.conditions:
+                    known = next((
+                        section for section, test in zip(known.sections, known.conditions, strict=True)
+                        if test is None or _COMPARE[test[0]](number, test[1])
+                    ), None)
+                else:
+                    index = 2 if number.is_zero() and len(known.sections) == 3 else int(number < 0)
+                    known = known.sections[index]
                 if known is None:
                     return ""
             text = _number(number, known) if known.kind == "number" else self._moment(float(number), known.kind)
@@ -96,8 +106,10 @@ class CellFormats:
 def _number(number: Decimal, known: _Format) -> str:
     if number.copy_abs() >= Decimal("1e25"):
         return ""
-    # Allow the integer digits, percent scaling and a carry as well as the requested decimal places.
-    with localcontext(prec=max(len(number.as_tuple().digits), 28 + known.most), rounding=ROUND_HALF_UP):
+    # Scaling preserves at most the 40 input digits. Round only once, when formatting.
+    with localcontext() as context:
+        context.prec = 40
+        context.rounding = ROUND_HALF_UP
         number = number.scaleb(2 * known.percent - 3 * known.thousands)
         text = f"{abs(number):{',' if known.grouped else ''}.{known.most}f}"
     whole, point, rest = text.partition(".")
@@ -141,7 +153,16 @@ def _format_of(code: str) -> _Format | None:
         return None
     sections = _LITERAL.sub("", code).split(";")[:3]
     if any(re.search(r"\[[<>=]", part) for part in sections):
-        return None  # Conditional sections do not follow the sign of the number.
+        conditions = []
+        for part in sections:
+            match = _CONDITION.search(part)
+            if not match and re.search(r"\[[<>=]", part):
+                return None
+            try:
+                conditions.append((match[1], Decimal(match[2])) if match else None)
+            except ArithmeticError:
+                return None
+        return _Format("sections", sections=tuple(_section(part) for part in sections), conditions=tuple(conditions))
     if len(sections) > 1:
         return _Format("sections", sections=tuple(_section(part) for part in sections))
     return _section(sections[0])
