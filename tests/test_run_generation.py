@@ -138,3 +138,25 @@ def test_damaged_control_history_is_kept_intact_when_cancelling(tmp_path, broken
     seen = []
     RunControlWatcher(tmp_path, seen.append).poll()
     assert seen == []
+
+
+def test_removing_the_writer_does_not_make_an_older_run_resumable(tmp_path):
+    from rapidtriage.core.jobs import RunControlConflict, RunJob
+
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+    request = RunRequest(str(tmp_path / "자료"), "fraud", str(tmp_path))
+    store._jobs["old"] = RunJob("old", request, status="cancelled")
+    store._jobs["new"] = RunJob("new", request, status="completed")
+    store._claim_outputs("new", tmp_path)
+    store.remove("new")
+    reopened = RunJobStore(state_path=state)
+    with patch("rapidtriage.core.jobs.store.execute_run_request", return_value={}), pytest.raises(ValueError, match="new"):
+        reopened.retry("old", resume=True)
+    with pytest.raises(RunControlConflict):
+        reopened.get_for_outputs("old")
+    with patch("rapidtriage.core.jobs.store.execute_run_request", return_value={}):
+        fresh = reopened.retry("old")
+        reopened.completion_future(fresh.run_id).result(timeout=10)
+    assert fresh.output_dir() != tmp_path
+    assert reopened.get("old").superseded_by == "new"

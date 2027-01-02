@@ -234,8 +234,10 @@ class RunJobStore:
             if previous is not None:
                 if previous.status not in RETRYABLE_RUN_STATUSES:
                     raise ValueError(RETRY_NOT_ALLOWED_MESSAGE)
-                if request.resume and previous.superseded_by in self._jobs:
-                    raise ValueError(SUPERSEDED_MESSAGE.format(str(previous.superseded_by)[:8]))
+                if request.resume and previous.superseded_by:
+                    if previous.superseded_by not in self._jobs:
+                        raise ValueError(f"이 폴더를 이어받은 처리 작업({previous.superseded_by})이 목록에서 지워졌습니다. 새 폴더에서 다시 실행하세요.")
+                    raise ValueError(SUPERSEDED_MESSAGE.format(previous.superseded_by))
             # The worker needs this lock before it can start. Publish the queue entry and both links together.
             future = self._executor.submit(self._execute, run_id)
             if previous is not None:
