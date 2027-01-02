@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import logging
@@ -195,6 +196,8 @@ class DocumentBodies:
             return
         try:
             self._connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+            encoding = self._connection.execute("PRAGMA encoding").fetchone()[0]
+            self._decoder = codecs.getincrementaldecoder(encoding)
             # WHY: provenance: a resumed run adds its rows beside those of its earlier import, whose bodies an older reader wrote.
             current = attributed_evidence_source_id(self._connection, summary)
             rows = self._connection.execute(
@@ -204,7 +207,7 @@ class DocumentBodies:
                 "FROM indexed_document d JOIN start ON start.evidence_source_id IS d.evidence_source_id "
                 "LEFT JOIN file_record f ON f.id = d.file_record_id "
                 "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-                "WHERE d.source_type = 'document' AND length(d.body) > 0 AND (? IS NULL OR d.evidence_source_id = ?) "
+                "WHERE d.source_type = 'document' AND d.body != '' AND (? IS NULL OR d.evidence_source_id = ?) "
                 "ORDER BY d.evidence_source_id DESC, d.id",
                 (*OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION, current, current),
             )
@@ -226,14 +229,16 @@ class DocumentBodies:
         if row is None or self._connection is None:
             return None
         try:
-            body, cut = self._connection.execute(
-                "SELECT substr(body, 1, ?), length(body) > ? FROM indexed_document WHERE id = ?",
-                (DOCUMENT_TEXT_MAX_CHARS, DOCUMENT_TEXT_MAX_CHARS, row[0]),
-            ).fetchone()
-        except sqlite3.Error as exc:
+            # SQLite text functions stop at NUL. Read enough bytes for one character beyond the cap.
+            limit = 4 * (DOCUMENT_TEXT_MAX_CHARS + 1)
+            raw = self._connection.execute(
+                "SELECT substr(CAST(body AS BLOB), 1, ?) FROM indexed_document WHERE id = ?", (limit, row[0])
+            ).fetchone()[0]
+            body = self._decoder().decode(raw, final=len(raw) < limit)
+        except (sqlite3.Error, UnicodeDecodeError) as exc:
             LOGGER.warning("search index: the text of document %s is unavailable: %s", row[0], exc)
             return None
-        return str(body), bool(cut), row[1]
+        return body[:DOCUMENT_TEXT_MAX_CHARS], len(body) > DOCUMENT_TEXT_MAX_CHARS, row[1]
 
     def close(self) -> None:
         if self._connection is not None:

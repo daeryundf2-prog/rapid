@@ -463,6 +463,22 @@ class SearchIndexMutationTests(unittest.TestCase):
         changed = {**self.summary, "outputs": {**self.summary["outputs"], "extra": "x"}}
         self.assertIn("처리 작업 출력 목록이 바뀌었습니다", stale_reasons(meta, changed, self.run_dir))
 
+    def test_stored_document_text_survives_leading_and_embedded_nuls(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        rows = [dict(path=f"note{i}.txt", kind="txt", text_status="ok") for i in range(2)]
+        output.write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        texts = ["처음\0수정표시", "\0수정표시"]
+        db_path = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db_path).import_run_output(
+            self.summary, case_id="text", hash_files=False,
+            document_texts=[(row["path"], text, None) for row, text in zip(rows, texts, strict=True)],
+        )
+        build_search_index(self.run_dir, self.summary)
+        result = run_query(self.index, index_meta(self.index), QueryRequest("수정표시"), budget=Budget(5))
+        self.assertEqual([row["path"] for row in result["rows"]], ["note0.txt", "note1.txt"])
+        with closing(sqlite3.connect(db_path)) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT body FROM indexed_document WHERE source_type='document' ORDER BY id")], texts)
+
     def test_legacy_office_body_requires_a_full_rebuild_under_current_extractor(self) -> None:
         source = self.fixture["evidence"] / "revisions.docx"
         with zipfile.ZipFile(source, "w") as archive:
