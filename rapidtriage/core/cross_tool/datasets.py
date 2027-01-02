@@ -5,9 +5,11 @@ from __future__ import annotations
 import csv
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from functools import partial
 from itertools import islice
 from pathlib import Path
 
+from ..json_safe import unique_json_object
 from .browser import browser_storage_field_index, browser_timeline_field_index
 from .ese import ese_field_index
 from .event_logs import record_field_index
@@ -115,11 +117,7 @@ def key_quality_profile(row_keys: Sequence[Sequence[str]]) -> dict[str, object]:
     }
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    row = dict(pairs)
-    if len(row) != len(pairs):
-        raise CrossToolValidationError("duplicate field in JSON export")
-    return row
+_unique_object = partial(unique_json_object, error=CrossToolValidationError)
 
 
 def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:

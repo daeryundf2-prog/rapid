@@ -17,6 +17,7 @@ from ..filetime import (
     filetime_to_iso_7,
     is_date_only,
     parse_iso_utc,
+    parse_offset_label,
 )
 from .stats import TimelineStats
 
@@ -113,7 +114,7 @@ def normalize_event_time(
     if not local and _OFFSET_LABEL_RE.match(tz_label):
         source_timezone = tz_label
         if not has_offset and text:
-            applied_offset = _parse_offset_label(tz_label)
+            applied_offset = parse_offset_label(tz_label)
             if applied_offset is None:
                 local = True
             else:
@@ -175,15 +176,6 @@ _EXPLICIT_OFFSET_RE = re.compile(r"(?:[Zz]|[+-]\d{2}(?::?\d{2})?)$")
 def _has_explicit_offset(text: str) -> bool:
     # Start after the date so its final -DD cannot be an hour offset.
     return _EXPLICIT_OFFSET_RE.search(text, 10) is not None
-
-
-def _parse_offset_label(label: str) -> dt.timedelta | None:
-    sign = -1 if label.startswith("-") else 1
-    digits = label[1:].replace(":", "")
-    hours, minutes = int(digits[:2]), int(digits[2:])
-    if hours >= 24 or minutes >= 60:
-        return None
-    return sign * dt.timedelta(hours=hours, minutes=minutes)
 
 
 def _is_utc_iso_text(text: str) -> bool:

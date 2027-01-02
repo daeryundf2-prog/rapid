@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..evidence_zone import field_time_zone
-from ..filetime import LOCAL_TIMEZONE_LABELS, is_date_only
-from .textutil import as_zone, epoch_ms, normalize_hash, parse_offset, parse_ts
+from ..filetime import LOCAL_TIMEZONE_LABELS, is_date_only, parse_iso_datetime
+from .textutil import as_zone, epoch_ms, normalize_hash, parse_offset
 
 TEXT_MAX_CHARS = 64 * 1024
 ARTIFACT_TEXT_MAX_CHARS = 8 * 1024
@@ -114,7 +114,7 @@ def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...
     time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
     if day_only or is_date_only(value):
         return DocTime(None, label, labels, str(value).strip()[:10])
-    moment = parse_ts(value)
+    moment = parse_iso_datetime(value)
     if moment is None:
         return None
     if moment.tzinfo is None:

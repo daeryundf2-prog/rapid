@@ -32,6 +32,7 @@ from pathlib import Path
 
 from ... import __version__
 from ..doctor import default_app_data_dir
+from ..json_safe import unique_json_object
 from .schema import (
     EVENTS,
     FORBIDDEN_NAME_WORDS,
@@ -74,17 +75,10 @@ def activate_for_process() -> None:
     os.environ[ACTIVE_ENV] = "1"
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    data = dict(pairs)
-    if len(data) != len(pairs):
-        raise ValueError("duplicate telemetry field")
-    return data
-
-
 def read_settings(directory: Path | None = None) -> dict[str, object]:
     path = (directory or telemetry_dir()) / SETTINGS_FILE
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
         if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
             raise ValueError("expected a boolean recording setting")
     except FileNotFoundError:
@@ -270,7 +264,7 @@ def record(
     return True
 
 
-_EVENT_DECODER = json.JSONDecoder(object_pairs_hook=_unique_object)
+_EVENT_DECODER = json.JSONDecoder(object_pairs_hook=unique_json_object)
 
 
 def _parse_event(line: bytes) -> dict[str, object]:

@@ -31,8 +31,9 @@ from ..docs import (
 )
 from ..docs.formats import DOCUMENT_TEXT_MAX_CHARS, SAME_FORMAT_KINDS
 from ..evidence_text import stored_path
-from ..json_stream import iter_array_items, iter_jsonl_bytes
+from ..json_stream import iter_array_items, iter_jsonl_rows
 from ..textnorm import normalize_nfc
+from ..timeline.times import has_day_precision
 from .row_values import MAX_TIMES_PER_ROW, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
@@ -48,24 +49,6 @@ ANALYSIS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # ---------------------------------------------------------------------------
 # readers
 # ---------------------------------------------------------------------------
-
-
-def iter_jsonl_rows(path: Path, *, limit: int | None = None) -> Iterator[tuple[int, dict[str, object] | None]]:
-    """``(record_index, row)``: every ``{``-line takes one index (invalid JSON -> ``None``), like the API readers."""
-    index = 0
-    with open(path, "rb") as handle:
-        for line in iter_jsonl_bytes(handle):
-            stripped = line.strip()
-            if not stripped.startswith(b"{"):
-                continue
-            if limit is not None and index >= limit:
-                return
-            try:
-                row = json.loads(stripped)
-            except ValueError:
-                row = None
-            yield index, row if isinstance(row, dict) else None
-            index += 1
 
 
 SMALL_TYPE_ROWS = 2000
@@ -167,7 +150,7 @@ def load_timeline_times(
             str(event.get("timezone") or ""),
             str(event.get("timestamp_kind") or "event"),
             tuple(str(item) for item in labels) if isinstance(labels, list) else (),
-            day_only=details.get("time_precision") == "date",
+            day_only=has_day_precision(event),
         )
         if time is None:
             continue

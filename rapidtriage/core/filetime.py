@@ -48,7 +48,9 @@ __all__ = [
     "is_date_only",
     "is_undetermined_time",
     "iso_utc",
+    "parse_iso_datetime",
     "parse_iso_utc",
+    "parse_offset_label",
     "plausibility",
     "precise_time_value",
     "unix_ns_to_iso",
@@ -203,8 +205,16 @@ def _iso_offset_seconds(zone: str) -> int | None:
     return (hours * 3600 + minutes * 60) * (-1 if zone[0] == "-" else 1)
 
 
-def parse_iso_utc(value: object) -> dt.datetime | None:
-    """ISO text (``Z``/offset/naive=UTC, up to 7 fractional digits) -> aware UTC."""
+def parse_offset_label(label: str) -> dt.timedelta | None:
+    """A separately recorded signed HH:MM or HHMM offset."""
+    if not _ISO_ZONE_SUFFIX.fullmatch(label):
+        return None
+    seconds = _iso_offset_seconds(label)
+    return dt.timedelta(seconds=seconds) if seconds is not None else None
+
+
+def parse_iso_datetime(value: object) -> dt.datetime | None:
+    """Read ISO text, leaving the zone absent when the evidence gives it separately."""
     if not isinstance(value, str):
         return None
     text = value.strip()
@@ -224,8 +234,15 @@ def parse_iso_utc(value: object) -> dt.datetime | None:
         if end - dot - 1 > 6:
             text = text[: dot + 7] + text[end:]
     try:
-        parsed = dt.datetime.fromisoformat(text)
+        return dt.datetime.fromisoformat(text)
     except ValueError:
+        return None
+
+
+def parse_iso_utc(value: object) -> dt.datetime | None:
+    """ISO text (``Z``/offset/naive=UTC, up to 7 fractional digits) -> aware UTC."""
+    parsed = parse_iso_datetime(value)
+    if parsed is None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +18,7 @@ from ..artifact_profiles import (
     resolve_records_path,
 )
 from ..docs.redaction import mask_shown_value
-from ..evidence_text import is_invalid_unicode
-from ..json_stream import JsonStreamError, iter_array_items
+from ..json_stream import JsonStreamError, iter_array_items, iter_jsonl_rows
 from ..search_budget import SourceScan
 
 
@@ -70,22 +69,6 @@ def iter_output_array(outputs: Mapping[str, object], name: str, member: str, *, 
         yield from iter_path_array(Path(str(raw_path)), member, scan=scan)
 
 
-def _artifact_lines(path: Path, unreadable: Callable[[], None]) -> Iterator[dict[str, object] | None]:
-    """Only object lines take a record number, even when their JSON or UTF-8 is damaged."""
-    # Keep decoding errors local to one line while accepting CR, LF and CRLF.
-    with path.open(encoding="utf-8", errors="surrogateescape") as handle:
-        for line in handle:
-            stripped = line.strip(" \t\r\n\v\f")
-            if not stripped.startswith("{"):
-                if stripped:
-                    unreadable()
-                continue
-            try:
-                yield None if is_invalid_unicode(stripped) else json.loads(stripped)
-            except ValueError:
-                yield None
-
-
 def iter_artifact_rows_safe(path: Path, *, scan: SourceScan | None = None):
     """Keep the index reader's record numbers, including gaps left by unread rows."""
     def unreadable() -> None:
@@ -105,15 +88,16 @@ def iter_artifact_rows_safe(path: Path, *, scan: SourceScan | None = None):
         profiles = head.get(PROFILES_PAYLOAD_KEY)
         profiles = profiles if isinstance(profiles, Mapping) else None
         native = payload_row_kernels(head) if profiles else None
-        rows = _artifact_lines(records, unreadable) if records is not None else iter_array_items(path, "artifacts")
+        rows = iter_jsonl_rows(records, unreadable=unreadable) if records is not None else enumerate(iter_array_items(path, "artifacts"))
         count = 0
-        for count, row in enumerate(rows, start=1):
+        for index, row in rows:
+            count = index + 1
             if not isinstance(row, dict):
                 unreadable()
                 row = None
             elif profiles and row.get(PROFILE_REF_KEY):
                 row = expand_profile(row, profiles, copy_templates=False, native=native)
-            yield count - 1, row
+            yield index, row
         if count < payload_record_count(head):
             unreadable()
     except (JsonStreamError, OSError, ValueError):

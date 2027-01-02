@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from rapidtriage.core.case import source_row_time
+from rapidtriage.core.search_index.row_values import doc_time
 from rapidtriage.core.timeline import (
     build_timeline_report,
     event_utc_ticks,
@@ -120,6 +121,7 @@ def test_explicit_zone_takes_precedence_over_a_separate_offset(stamp: str, hour:
         event, = extract_artifact_events({"artifacts": [row]}, Path("events.json"))
         assert event["timestamp"] == f"2024-05-01T{hour}:00:00+00:00"
         assert event["timezone"] == "UTC"
+        assert doc_time(stamp, zone, "event") == doc_time(event["timestamp"], "UTC", "event")
 
 
 @pytest.mark.parametrize("clock", ["20240501T190000", "2024-05-01t19:00:00", "2024-05-01T19:00:00"])
