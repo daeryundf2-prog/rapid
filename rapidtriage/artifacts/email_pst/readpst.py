@@ -10,7 +10,12 @@ from collections.abc import Mapping
 from email.message import EmailMessage
 from pathlib import Path
 
-from ...core.mail_decoding import parse_mail_date, part_text, unknown_charset
+from ...core.mail_decoding import (
+    is_named_part,
+    parse_mail_date,
+    part_text,
+    unknown_charset,
+)
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
@@ -68,11 +73,14 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
         INCOMPLETE_MESSAGE,
         attachment_limit_fields,
         incomplete_fields,
+        message_body_parts,
     )
 
     body, charset, html = "", "", False
     try:
         body_part = message.get_body(preferencelist=("plain", "html"))
+        if body_part is not None and is_named_part(message, body_part):
+            body_part = min(message_body_parts(message), key=lambda part: part.get_content_type() != "text/plain", default=None)
         if body_part is not None:
             charset = unknown_charset(body_part)
             body = part_text(body_part)

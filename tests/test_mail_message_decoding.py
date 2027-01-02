@@ -134,6 +134,26 @@ class BodyTests(unittest.TestCase):
         )
         self.assertEqual(extract_email_text_body(parse(raw)).strip(), "한글")
 
+    def test_named_text_files_do_not_supply_the_senders_body_or_links(self) -> None:
+        for header in (b"Content-Type: text/plain; name=a.txt", b"Content-Type: text/html\nContent-Disposition: inline; filename=b.html"):
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "a.eml"
+                raw = (b"Content-Type: multipart/mixed; boundary=M\n\n--M\n" + header +
+                       b"\n\nhttps://drive.google.com/file/d/demo\n--M\nContent-Type: text/html\n\n<p>outer</p>\n--M--\n")
+                path.write_bytes(raw)
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                preview = summarize_email_message(source, 1, source_path=path)
+                self.assertEqual((preview["attachment_count"], preview["share_links"]), (1, []))
+                self.assertEqual(message_body_summary(source.message)[0], "outer")
+                self.assertEqual(extract_email_text_body(source.message).strip(), "outer")
+                records, _ = normalize_readpst_tree(path.parent, base={"source_path": "x.pst"})
+                self.assertEqual(records[0].details["body_preview"], "outer")
+
+    def test_cloud_mail_with_an_explicit_text_attachment_only_has_no_body(self) -> None:
+        raw = b"Content-Type: text/plain\nContent-Disposition: attachment; filename=a.txt\n\nattached"
+        row = mbox_message_row(raw)
+        self.assertEqual((row["attachmentCount"], row["body"]), (1, ""))
+
     def test_cloud_body_of_an_html_mail(self) -> None:
         """RFC 2046 5.1.4: a sender may offer HTML alone, or beside an empty plain part."""
         head = b"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=X\n\n"

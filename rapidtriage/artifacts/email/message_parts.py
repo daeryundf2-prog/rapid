@@ -19,6 +19,7 @@ from ...core.mail_decoding import (
     MESSAGE_INCOMPLETE_KO,
     enclosed_mail_bytes,
     is_enclosed_message,
+    is_named_part,
     iter_attachment_parts,
     missing_end,
     parse_mail_date,
@@ -51,7 +52,7 @@ def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     for part in own_message_parts(message):
         if part.get_content_disposition() == "attachment":
             continue
-        if part.get_content_type() in {"text/plain", "text/html"}:
+        if part.get_content_type() in {"text/plain", "text/html"} and not is_named_part(message, part):
             yield part
 
 

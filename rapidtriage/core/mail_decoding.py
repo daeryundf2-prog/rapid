@@ -167,6 +167,11 @@ def enclosed_mail_bytes(part: EmailMessage, stored: bytes) -> bytes:
     return stored
 
 
+def is_named_part(message: EmailMessage, part: EmailMessage) -> bool:
+    """A file name on a child identifies a file. A root text part may name the body itself."""
+    return part is not message and bool(part.get_filename())
+
+
 def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) -> Iterator[EmailMessage]:
     """The files and enclosed messages among ``parts``, a top-down walk of ``message``.
 
@@ -186,7 +191,7 @@ def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) 
         elif part.is_multipart() or maintype == "multipart":
             continue
         elif maintype == "text":
-            if part is not message and part.get_filename():
+            if is_named_part(message, part):
                 yield part
         elif id(part) not in alternatives or part.get_filename():
             yield part
