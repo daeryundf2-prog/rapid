@@ -127,12 +127,43 @@ INCOMPLETE_ATTACHMENT = {"incomplete": True, "hash_scope": "available-part", "in
 INCOMPLETE_MESSAGE = {"message_incomplete": True, "message_incomplete_note_ko": MESSAGE_INCOMPLETE_KO}
 
 
+_UNSHOWN_MESSAGE_PARTS = {
+    "message/delivery-status": "반송 메일의 배달 상태를",
+    "message/partial": "나누어 보낸 메일 조각을",
+    "message/external-body": "외부 본문 참조를",
+}
+
+
+def mime_warning_fields(message: EmailMessage) -> dict[str, list[str]]:
+    """What this mail's body and attachment list omit. An enclosed mail has its own warnings."""
+    warnings: list[str] = []
+    for part in own_message_parts(message):
+        kind = part.get_content_type()
+        if kind in _UNSHOWN_MESSAGE_PARTS:
+            warnings.append(f"{_UNSHOWN_MESSAGE_PARTS[kind]}({kind}) 부분을 표시하지 못했습니다.")
+        elif part.get_content_maintype() == "multipart":
+            if not part.get_boundary():
+                warnings.append("메일의 구분선 값(multipart boundary)이 없어 본문과 첨부를 나누지 못했습니다.")
+            elif not part.is_multipart():
+                warnings.append("메일의 구분선(multipart boundary)을 찾지 못해 본문과 첨부를 나누지 못했습니다.")
+            if (part.preamble or "").strip():
+                warnings.append("첫 구분선 앞의 글(preamble)을 표시하지 않았습니다.")
+            if (part.epilogue or "").strip():
+                warnings.append("마지막 구분선 뒤의 글(epilogue)을 표시하지 않았습니다.")
+    return {"mime_warnings": list(dict.fromkeys(warnings))} if warnings else {}
+
+
 def incomplete_fields(message: EmailMessage, attachments: Iterable[Mapping[str, object]], raw: bytes | None) -> dict[str, object]:
-    """``message_incomplete`` for a message that stops before its end, and how many of its attachments do."""
+    """Report omitted MIME content separately from a message or attachment cut short."""
     cut, _last = missing_end(message, raw)
     parts = sum(1 for item in attachments if item.get("incomplete"))
+    omissions = mime_warning_fields(message)
+    notes = [MESSAGE_INCOMPLETE_KO] if cut else []
+    notes.extend(omissions.get("mime_warnings", []))
     return {
-        **(INCOMPLETE_MESSAGE if cut else {}),
+        **omissions,
+        **({"message_incomplete": True} if cut else {}),
+        **({"message_incomplete_note_ko": " ".join(notes)} if notes else {}),
         **({"attachments_incomplete": True, "incomplete_attachment_count": parts} if parts else {}),
     }
 
@@ -268,6 +299,7 @@ def enclosed_message_summary(
             "body_sha256": body_hash,
             "body_truncated": body_truncated,
             **unknown_body_charsets(enclosed),
+            **mime_warning_fields(enclosed),
             "attachment_count": len(nested),
             "attachments": nested,
         }
