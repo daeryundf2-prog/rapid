@@ -21,8 +21,8 @@ class RapidTriageSourcePathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source = root / "note.txt"
-            source.write_text("hello")
-            (root / "rapidtriage-run-summary.json").write_text(json.dumps({"source": {"analysis_root": str(root)}}))
+            source.write_text("hello", encoding="utf-8")
+            (root / "rapidtriage-run-summary.json").write_text(json.dumps({"source": {"analysis_root": str(root)}}), encoding="utf-8")
             output = root / "preview.json"
             output.write_bytes(b"old")
             stat = Path.stat

@@ -54,7 +54,7 @@ class RapidTriageExtractContractTests(unittest.TestCase):
             root = Path(tmp)
             listing, out = root / "files.json", root / "copies"
             (root / "note").write_bytes(b"current")
-            listing.write_text(json.dumps({"command": "files", "root": tmp, "candidates": [{"path": "note"}, {"path": "note/gone"}]}))
+            listing.write_text(json.dumps({"command": "files", "root": tmp, "candidates": [{"path": "note"}, {"path": "note/gone"}]}), encoding="utf-8")
             for _ in range(2):
                 self.assertEqual(main(["extract", str(listing), str(out), "--overwrite"]), 0)
                 saved = json.loads((out / "rapidtriage-extract-manifest.json").read_bytes())
@@ -158,7 +158,7 @@ with copy_stage(Path(sys.argv[1])) as staged:
                 with self.subTest(name=name):
                     source = root / name
                     source.write_bytes(b'{"value":1}')
-                    listing.write_text(json.dumps({"command": "files", "root": str(root), "candidates": [{"path": name}]}))
+                    listing.write_text(json.dumps({"command": "files", "root": str(root), "candidates": [{"path": name}]}), encoding="utf-8")
                     out = folder / name
                     for _ in range(2):
                         with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as error:
@@ -181,7 +181,7 @@ with copy_stage(Path(sys.argv[1])) as staged:
                     name = "result.json" if options else "docs.zip::note.txt"
                     target = out / name if options else root / "docs.zip"
                     target.write_bytes(b"keep")
-                    listing.write_text(json.dumps({"command": "files", "root": str(root), "candidates": [{"path": name}]}))
+                    listing.write_text(json.dumps({"command": "files", "root": str(root), "candidates": [{"path": name}]}), encoding="utf-8")
                     with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                         main(["extract", str(listing), str(out), "--manifest", str(target), *options])
                     self.assertEqual(error.exception.code, 2)
@@ -195,10 +195,10 @@ with copy_stage(Path(sys.argv[1])) as staged:
             listing = out / "files.json"
             (root / listing.name).write_bytes(b"other")
             saved = json.dumps({"command": "files", "root": str(root), "candidates": [{"path": listing.name}]})
-            listing.write_text(saved)
+            listing.write_text(saved, encoding="utf-8")
             with self.assertRaises(ExtractError):
                 run_extract(listing, out, overwrite=True)
-            self.assertEqual(listing.read_text(), saved)
+            self.assertEqual(listing.read_text(encoding="utf-8"), saved)
 
     def test_a_limit_cannot_let_a_copy_or_report_replace_another_original(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,7 +211,7 @@ with copy_stage(Path(sys.argv[1])) as staged:
             listing.write_text(json.dumps({
                 "command": "files", "root": str(root),
                 "candidates": [{"path": target.name}, {"path": "기존/내역.csv"}],
-            }))
+            }), encoding="utf-8")
             for output in ([str(target.parent), "--overwrite"], [str(root / "out"), "--manifest", str(target)]):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                     main(["extract", str(listing), *output, "--limit", "1"])

@@ -101,7 +101,7 @@ class PlanEntryTests(unittest.TestCase):
                 catalog = [_row(skipped, b"data")]
                 self.assertEqual(list(plan_entries([], catalog, extract_dir=tree, counts=stats)), [])
             manifest = {"native_extraction_stats": stats}
-            (tree.parent / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps({"recovered_root_manifest": manifest}))
+            (tree.parent / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps({"recovered_root_manifest": manifest}), encoding="utf-8")
             volume = EvidenceTree(tree, system_volume=False)
             self.assertIsNone(volume.recorded_path("C:\\" + skipped.replace("/", "\\")).state)
             self.assertIs(volume.presence("C:\\" + absent.replace("/", "\\"), folder=False).state, False)
