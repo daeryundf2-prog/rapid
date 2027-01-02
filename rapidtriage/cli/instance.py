@@ -97,19 +97,23 @@ def port_is_free(host: str, port: int) -> bool:
     return True
 
 
-def _lock_run_list(path: Path) -> int | None:
-    """A lock on ``path``; ``None`` when this folder cannot be locked. Raises when another server holds it."""
+def _lock_run_list(path: Path) -> int:
+    """Wait for the run list lock, including a short Windows sharing violation while opening it."""
     deadline = time.monotonic() + RUN_LIST_WAIT_SECONDS
-    try:
-        while (descriptor := try_lock_file(path)) is None:
+    while True:
+        try:
+            descriptor = try_lock_file(path)
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        else:
+            if descriptor is not None:
+                return descriptor
             if time.monotonic() >= deadline:
                 raise ServerAlreadyRunning(
                     RUN_LIST_TAKEN_MESSAGE.format(url=_recorded_url(path) or "주소 확인 못 함", folder=path.parent)
                 )
-            time.sleep(POLL_SECONDS)
-    except OSError:
-        return None
-    return descriptor
+        time.sleep(POLL_SECONDS)
 
 
 @contextmanager
@@ -117,13 +121,11 @@ def _claimed_run_list(url: str) -> Iterator[None]:
     """Hold the run list for the server at ``url``. Opening it marks the runs of its last server as interrupted."""
     descriptor = _lock_run_list(default_state_path().with_name(RUN_LIST_LOCK_NAME))
     try:
-        if descriptor is not None:
-            os.ftruncate(descriptor, 0)
-            os.write(descriptor, f" {url}".encode())
+        os.ftruncate(descriptor, 0)
+        os.write(descriptor, f" {url}".encode())
         yield
     finally:
-        if descriptor is not None:
-            os.close(descriptor)
+        os.close(descriptor)
 
 
 def _recorded_url(path: Path) -> str:
