@@ -437,6 +437,36 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
 
 
 class MissingVisitDictionaryTests(unittest.TestCase):
+    def test_summary_uses_only_a_unique_dated_last_visit_for_transition_credit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "Users/sample/AppData/Roaming/Mozilla/Firefox/Profiles/a.default"
+            stamp = micros(BOOKMARK_ADDED)
+            sqlite_file(
+                profile / "places.sqlite",
+                """
+                CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER, visit_type INTEGER);
+                """,
+                {
+                    "moz_places": [(i, f"https://example.test/{i}", "", 0) for i in range(1, 5)],
+                    "moz_historyvisits": [
+                        (1, 1, stamp - 1, 1), (2, 1, stamp, 2),
+                        (3, 2, stamp, 1), (4, 2, stamp, 2),
+                        (5, 3, None, 1), (6, 4, stamp, 99),
+                    ],
+                },
+            )
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        summary, = details_by_type(rows, "browser-history-downloads")
+        timeline = summary["unified_timeline"]
+        self.assertEqual([(r["source_row_id"], r["transition"], r["transition_core"]) for r in timeline],
+                         [(1, "2", "TYPED"), (2, "", ""), (4, "", ""), (3, "", "")])
+        self.assertEqual(summary["browser_timeline_depth_manifest"]["timeline_scope"]["transition_metadata_count"], 1)
+        gate = next(g for g in summary["core_accuracy_gates"] if g["gap_id"] == "#20")
+        self.assertIn("transition semantics", gate["satisfied_checks"])
+        self.assertEqual(len(details_by_type(rows, "browser-visit")), 6)
+
     def test_visit_rows_are_evidence_even_when_their_dates_are_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

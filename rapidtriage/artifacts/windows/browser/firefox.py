@@ -12,7 +12,7 @@ from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from ..._shared import JSON_READ_ERRORS, read_numbers
-from ..common import isoformat_from_unix_micros, open_sqlite_snapshot
+from ..common import open_sqlite_snapshot
 from .cookies import firefox_cookie_reader
 from .form_values import browser_pii_value
 from .row_records import (
@@ -95,6 +95,16 @@ def extract_firefox_history_and_downloads(
             history_rows: list[dict[str, object]] = []
             places: dict[int, tuple[str, str, str]] = {}
             last_visit = "moz_places.last_visit_date" if "last_visit_date" in sqlite_table_columns(connection, "moz_places") else "NULL"
+            latest = "SELECT place_id, MAX(visit_date) AS last_visit_date FROM moz_historyvisits GROUP BY place_id"
+            visits = f"SELECT *, NULL AS visit_type FROM ({latest})"
+            if "visit_type" in sqlite_table_columns(connection, "moz_historyvisits"):
+                # A tie cannot identify one visit. IS keeps places whose visits are all undated.
+                visits = f"""
+                    SELECT m.place_id, m.last_visit_date, CASE WHEN COUNT(*) = 1 THEN v.visit_type END AS visit_type
+                    FROM moz_historyvisits AS v JOIN ({latest}) AS m
+                      ON v.place_id = m.place_id AND v.visit_date IS m.last_visit_date
+                    GROUP BY m.place_id
+                """
             for row in connection.execute(
                 f"""
                 SELECT
@@ -104,12 +114,10 @@ def extract_firefox_history_and_downloads(
                     moz_places.visit_count AS visit_count,
                     {last_visit} AS place_last_visit,
                     visits.place_id IS NOT NULL AS has_visit_row,
-                    visits.last_visit_date AS last_visit_date
+                    visits.last_visit_date AS last_visit_date,
+                    visits.visit_type AS visit_type
                 FROM moz_places
-                LEFT JOIN (
-                    SELECT place_id, MAX(visit_date) AS last_visit_date
-                    FROM moz_historyvisits GROUP BY place_id
-                ) AS visits ON visits.place_id = moz_places.id
+                LEFT JOIN ({visits}) AS visits ON visits.place_id = moz_places.id
                 WHERE moz_places.url IS NOT NULL AND moz_places.url != ''
                 ORDER BY last_visit_date DESC, moz_places.url ASC
                 """
@@ -120,6 +128,8 @@ def extract_firefox_history_and_downloads(
                     places[place_id] = (str(row["url"] or ""), str(row["title"] or ""), "")
                 if not _has_visit(row["visit_count"], row["place_last_visit"], bool(row["has_visit_row"])):
                     continue
+                timestamp = unix_micros_to_iso(row["last_visit_date"])
+                visit_type = browser_int(row["visit_type"]) if timestamp else None
                 history_rows.append(
                     {
                         "source_table": "moz_places",
@@ -127,11 +137,12 @@ def extract_firefox_history_and_downloads(
                         "url": row["url"],
                         "title": row["title"] or "",
                         **numbers,
-                        "last_visited_at": isoformat_from_unix_micros(row["last_visit_date"]),
+                        "last_visited_at": timestamp,
                         "last_visit_time_source": "moz_historyvisits.visit_date",
                         # WHY: Places schema: it has no visit duration and only a typed flag, no typed count.
                         "typed_count": None,
-                        "transition": "",
+                        "transition": str(visit_type) if visit_type in FIREFOX_VISIT_TYPES else "",
+                        "transition_core": FIREFOX_VISIT_TYPES.get(visit_type, ""),
                         "visit_duration_micros": None,
                         "query_hint": extract_query_hint(row["url"] or ""),
                         "sqlite_snapshot": provenance,
