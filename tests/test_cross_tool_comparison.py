@@ -330,6 +330,16 @@ class RowReadingTests(DatasetCase):
         with self.assertRaises(CrossToolValidationError):
             datasets.load_tool_dataset("missing", self.root / "missing.csv")
 
+    def test_columns_cannot_hide_a_conflicting_value_after_normalization(self) -> None:
+        for name, text in (
+            ("a.csv", "EventRecordID,EventID,eventid\n1,42,33\n"),
+            ("a.json", '[{"details":{"record_id":1,"event_id":33},"details.event_id":42}]'),
+            ("a.jsonl", '{"details.event_id":33,"details":{"record_id":1,"event_id":42}}'),
+            ("b.jsonl", '{"EventRecordID":1,"EventID":42,"eventid":33}'),
+        ):
+            with self.subTest(name=name), self.assertRaises(CrossToolValidationError):
+                self.load(name, text)
+
     def test_damaged_or_ambiguous_records_are_not_silently_discarded(self) -> None:
         for suffix, data in (
             ("csv", b'path\n"a.txt'),

@@ -138,7 +138,7 @@ def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
             reader = csv.DictReader(handle, strict=True)
             try:
                 header = reader.fieldnames or []
-                if len(set(header)) != len(header):
+                if len({field.lower() for field in header}) != len(header):
                     raise CrossToolValidationError(f"duplicate CSV column in {path}")
                 for row in islice(reader, max_rows):
                     if None in row or None in row.values():
