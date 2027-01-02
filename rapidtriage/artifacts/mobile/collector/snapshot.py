@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
+from ..constants import CSV_SUFFIXES
 from ..loaders import csv_encoding, load_rows
 
 
@@ -73,7 +74,7 @@ class _ExportSnapshot:
         self.target = Path(path).resolve()
         with _open_export(path, self.target) as (stream, self.version):
             reader = _HashingReader(stream)
-            is_csv = path.suffix.lower() == ".csv"
+            is_csv = path.suffix.lower() in CSV_SUFFIXES
             self.read_errors: list[str] = []
             encoding = csv_encoding(stream, errors=self.read_errors) if is_csv else "utf-8-sig"
             with io.TextIOWrapper(io.BufferedReader(reader), encoding=encoding, errors="replace", newline="" if is_csv else None) as text:

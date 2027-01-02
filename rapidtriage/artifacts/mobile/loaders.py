@@ -14,7 +14,7 @@ from ...core.doc_text import detect_and_decode_text
 from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, normalize_key
-from .constants import CONTACT_FIELDS, MESSAGE_KEYS
+from .constants import CONTACT_FIELDS, CSV_SUFFIXES, MESSAGE_KEYS
 from .detect import detect_artifact_type
 from .helpers import TelegramMessage, normalize_keys
 
@@ -66,9 +66,40 @@ class RecoveredCsvRow(dict[str, object]):
         self.line = line
 
 
-def _loose_csv_record(lines: list[str]) -> list[str]:
+DELIMITER_ERROR = "csv: cannot determine delimiter from header"
+
+
+def _header_delimiter(source: Iterator[str], pending: deque[str], errors: list[str] | None) -> str:
+    """Keep the header for the reader, including any line breaks within a quoted heading."""
+    separators: set[str] = set()
+    quoted = False
+    start = True
+    for line in source:
+        pending.append(line)
+        if not quoted and not line.rstrip("\r\n"):
+            continue
+        for char in line:
+            if char == '"' and (start or quoted):
+                quoted = not quoted
+                # WHY: format: a doubled quote in a CSV heading is a literal quote, so the pair leaves the field open.
+                start = True
+            elif not quoted and char in ",;\t":
+                separators.add(char)
+                start = True
+            else:
+                start = False
+        if not quoted:
+            break
+    if len(separators) == 1:
+        return separators.pop()
+    if errors is not None:
+        errors.append(DELIMITER_ERROR)
+    return ","
+
+
+def _loose_csv_record(lines: list[str], delimiter: str) -> list[str]:
     try:
-        return next(csv.reader([*lines[:-1], lines[-1].rstrip("\r\n")]), [])
+        return next(csv.reader([*lines[:-1], lines[-1].rstrip("\r\n")], delimiter=delimiter), [])
     except csv.Error:
         return []
 
@@ -77,6 +108,7 @@ def _csv_records(lines: Iterable[str], errors: list[str] | None, strict: bool) -
     """Retry only the failed record. The evidence stream is hashed on read and cannot be rewound."""
     source = iter(lines)
     pending: deque[str] = deque()
+    delimiter = _header_delimiter(source, pending, errors)
     record: list[str] = []
 
     def capture() -> Iterator[str]:
@@ -87,7 +119,7 @@ def _csv_records(lines: Iterable[str], errors: list[str] | None, strict: bool) -
             record.append(line)
             yield line
 
-    reader = csv.reader(capture(), strict=strict)
+    reader = csv.reader(capture(), delimiter=delimiter, strict=strict)
     number = 1
     width = 0
     while True:
@@ -102,16 +134,16 @@ def _csv_records(lines: Iterable[str], errors: list[str] | None, strict: bool) -
                 raise
             recovered = number
             # WHY: An unclosed quote can consume every later source record as part of one field.
-            cells = _loose_csv_record(record)
+            cells = _loose_csv_record(record, delimiter)
             merged = len(record) - 1
             for index in range(1, len(record)):
-                candidate = _loose_csv_record([record[index]])
+                candidate = _loose_csv_record([record[index]], delimiter)
                 if candidate and len(candidate) == (width or len(cells)):
                     pending.extendleft(reversed(record[index:]))
                     del record[index:]
-                    cells = _loose_csv_record(record)
+                    cells = _loose_csv_record(record, delimiter)
                     break
-            reader = csv.reader(capture(), strict=True)
+            reader = csv.reader(capture(), delimiter=delimiter, strict=True)
             if errors is not None:
                 action = "read permissively" if cells else "skipped"
                 errors.append(f"csv: line {number}: {exc}; {action}; {merged} additional row(s) possibly merged")
@@ -176,10 +208,10 @@ def load_rows(
             handle = stream
             if handle is None:
                 raw = stack.enter_context(path.open("rb"))
-                is_csv = suffix == ".csv"
+                is_csv = suffix in CSV_SUFFIXES
                 encoding = csv_encoding(raw, errors=errors) if is_csv else "utf-8-sig"
                 handle = stack.enter_context(io.TextIOWrapper(raw, encoding=encoding, errors="replace", newline="" if is_csv else None))
-            if suffix == ".csv":
+            if suffix in CSV_SUFFIXES:
                 for row in csv_rows(handle, errors=errors):
                     extra = row.get(CSV_EXTRA_FIELDS_KEY)
                     cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()

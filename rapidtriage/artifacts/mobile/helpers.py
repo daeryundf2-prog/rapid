@@ -23,6 +23,7 @@ from .._shared import (
 from .._shared import sqlite_table_names as read_sqlite_table_names
 from .constants import (
     CHAT_APP_GAP_IDS,
+    CSV_SUFFIXES,
 )
 
 
@@ -473,7 +474,7 @@ def message_direction(row: Mapping[str, object]) -> str:
 
 def source_format_for(path: Path) -> str:
     suffix = path.suffix.lower()
-    if suffix == ".csv":
+    if suffix in CSV_SUFFIXES:
         return "csv"
     if suffix in {".jsonl", ".ndjson"}:
         return "jsonl"

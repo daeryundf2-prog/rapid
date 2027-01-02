@@ -16,7 +16,7 @@ from ..adb_backup import (
     collect_adb_backup,
     write_inner_index,
 )
-from ..constants import MOBILE_EXPORT_SUFFIXES, VENDOR_HINTS
+from ..constants import CSV_SUFFIXES, MOBILE_EXPORT_SUFFIXES, VENDOR_HINTS
 from ..detect import is_chat_app_database_candidate
 from ..ios import is_ios_backup_metadata_file, is_ios_keychain_candidate
 from ..roots import (
@@ -62,7 +62,7 @@ class MobileExportProvider:
     def _note_unknown_rows(self, name: str, unknown: int, rows: int) -> None:
         if unknown == rows:
             self.not_read.append(f"열 이름을 알아보지 못해 휴대폰 기록으로 내용을 읽지 않은 표: {name}")
-        elif name.lower().endswith(".csv"):
+        elif Path(name).suffix.lower() in CSV_SUFFIXES:
             # WHY: format: the objects of a JSON export also hold its settings and conversations, which are no records of their own.
             self.not_read.append(f"종류를 알아보지 못해 휴대폰 기록으로 내용을 읽지 않은 행 {unknown}개(전체 {rows}개): {name}")
 
@@ -70,7 +70,7 @@ class MobileExportProvider:
         files = sorted_evidence_files(root)
         self.not_read = [f"내용을 읽지 않은 메시지·통화·연락처 DB: {store}" for store in unread_message_stores(root, files)]
         roots = detect_mobile_acquisition_roots(root, files)
-        roots += phone_table_roots(root, files, roots)
+        roots += phone_table_roots(root, files, roots, not_read=self.not_read)
         self.acquisition_roots = [item.to_details(root) for item in roots]
         if not roots:
             # No acquisition signature: no rows at all (never a placeholder row).

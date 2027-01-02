@@ -456,6 +456,17 @@ class ExportLoadingTests(_Temp):
         self.assertEqual(messages[0]["parser_confidence"], "low")
         self.assertNotIn("csv_recovered_line", messages[1])
 
+    def test_quoted_heading_and_damaged_row_keep_the_table_separator(self) -> None:
+        for sep in (",", ";", "\t"):
+            with self.subTest(sep=sep):
+                text = '"x,;\t"|sender|text\n1|a|"open\n2|b|end\n'.replace("|", sep)
+                errors = []
+                rows = list(loaders.csv_rows(io.StringIO(text), errors=errors))
+                self.assertEqual(rows, [{"x,;\t": "1", "sender": "a", "text": "open"},
+                                        {"x,;\t": "2", "sender": "b", "text": "end"}])
+                self.assertEqual(len(errors), 1)
+                self.assertIn("line 2", errors[0])
+
     def test_unclosed_csv_quote_does_not_join_different_messages(self) -> None:
         path = self.write("messages.csv", 'sender,text\n가,"하나\n계속"\n나,"둘\n다,셋\n')
         records = list(collect_mobile_export(path))
