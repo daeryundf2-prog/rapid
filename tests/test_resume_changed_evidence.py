@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -95,7 +96,21 @@ class ResumeChangedEvidenceTests(unittest.TestCase):
     def run_mode(self, source: Path | None = None, **options: object) -> dict[str, object]:
         # WHY: provenance: the digest cache and its counts belong to one process; each run of an examiner starts a new one.
         reset_hash_cache()
-        with contextlib.redirect_stderr(io.StringIO()) as errors:
+        with contextlib.ExitStack() as stack, contextlib.redirect_stderr(io.StringIO()) as errors:
+            if sys.platform == "darwin" and (self.evidence / "Windows").is_dir():
+                # APFS updates the access time of mapped files during collection.
+                # Give the file scan the original times of this synthetic input.
+                times = {p: p.stat().st_atime_ns for p in self.evidence.rglob("*") if not p.is_symlink() and p.is_file()}
+                scan = run_stages._run_files_stage
+
+                def scan_fixture(*args, **kwargs):
+                    for path, accessed in times.items():
+                        info = path.stat()
+                        if info.st_atime_ns != accessed:
+                            os.utime(path, ns=(accessed, info.st_mtime_ns))
+                    return scan(*args, **kwargs)
+
+                stack.enter_context(mock.patch.object(run_stages, "_run_files_stage", scan_fixture))
             summary = run_triage_mode(source or self.evidence, mode="fraud", output_dir=self.output, **self.options, **options)  # type: ignore[arg-type]
         self.errors = errors.getvalue()
         return summary
