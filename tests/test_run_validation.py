@@ -66,3 +66,29 @@ def test_replacing_an_attachment_preserves_other_links(run: Path, tmp_path: Path
     attach_validation_diff_outputs(run, {"evtx": updated}, overwrite=True)
     assert original.read_bytes() == b"{}"
     assert (folder / "evtx.json").read_bytes() == updated.read_bytes()
+
+
+def test_overwrite_replaces_only_the_named_result_in_the_inventory(run: Path, tmp_path: Path) -> None:
+    source = tmp_path / "result.json"
+    source.write_bytes(b'{"status":"pass"}')
+    attach_validation_diff_outputs(run, {"usn": source, "evtx": source})
+    source.write_bytes(b'{"status":"failed"}')
+    result = attach_validation_diff_outputs(run, {"EVTX": source}, overwrite=True)
+    inventory = result["validation_diff_attachments"]
+    assert inventory["attachment_count"] == 2
+    assert [(row["name"], row["source_status"]) for row in inventory["items"]] == [("usn", "pass"), ("evtx", "failed")]
+
+
+@pytest.mark.parametrize("names", [("manifest",), ("validation-diff-attachments",), ("USN", "usn"), ("USN", "USN")])
+def test_cli_refuses_ambiguous_diff_names_even_on_overwrite(run: Path, tmp_path: Path, names: tuple[str, ...]) -> None:
+    from rapidtriage.cli import main
+
+    args = ["run-attach-validation-diff", str(run), "--overwrite"]
+    for index, name in enumerate(names):
+        source = tmp_path / f"{index}.json"
+        source.write_bytes(b"{}")
+        args.extend(["--diff-output", f"{name}={source}"])
+    with pytest.raises(SystemExit) as error:
+        main(args)
+    assert error.value.code == 2
+    assert (run / RUN_SUMMARY_NAME).read_bytes() == b'{"outputs": {}}'

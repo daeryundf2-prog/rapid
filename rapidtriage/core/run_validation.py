@@ -49,6 +49,7 @@ def attach_validation_diff_outputs(
     manifest_path = attachment_dir / "validation-diff-attachments.json"
     audit_path = summary_path.with_name("rapidtriage-run-validation-diff-attachments.audit.json")
     planned = []
+    keys: set[str] = set()
     attached_at = dt.datetime.now(dt.timezone.utc).isoformat()
     rows: list[dict[str, object]] = []
     for name, source in sorted(diff_outputs.items()):
@@ -57,6 +58,9 @@ def attach_validation_diff_outputs(
         if not source.is_file():
             raise RunValidationAttachmentError(f"validation diff output not found: {source}")
         key = f"validation_diff_{safe_name}"
+        if key in keys or key == "validation_diff_manifest" or safe_name == manifest_path.stem:
+            raise RunValidationAttachmentError(f"duplicate or reserved validation diff name: {safe_name}")
+        keys.add(key)
         if key in outputs and not overwrite:
             raise RunValidationAttachmentError(f"run summary already has output {key}; use --overwrite to replace")
         destination = attachment_dir / f"{safe_name}{source.suffix or '.json'}"
@@ -100,7 +104,9 @@ def attach_validation_diff_outputs(
         prior = summary.get("validation_diff_attachments")
         previous_rows = []
         if isinstance(prior, Mapping) and isinstance(prior.get("items"), list):
-            previous_rows = [item for item in prior["items"] if isinstance(item, Mapping)]
+            previous_rows = [
+                item for item in prior["items"] if isinstance(item, Mapping) and item.get("output_key") not in keys
+            ]
         attachment_manifest = {
             "profile_version": "run-validation-diff-attachments-v1",
             "attached_at": attached_at,
