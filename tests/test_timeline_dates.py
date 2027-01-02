@@ -94,3 +94,15 @@ def test_install_day_and_a_recorded_midnight_are_distinct() -> None:
     assert {e["timestamp_kind"]: source_row_time(e) for e in events} == {
         "installed": "2024-05-01", "updated": "2024-05-01T00:00:00",
     }
+
+
+def test_wide_range_cannot_confirm_a_nonexistent_local_time(tmp_path: Path) -> None:
+    _run(tmp_path, "local-unknown", "2024-03-10")
+    path = tmp_path / "timeline.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    gap = {"timestamp": "2024-03-10T02:30:00", "timezone": "local-unknown"}
+    data["events"].append(gap)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    result = build_unified_timeline_export(tmp_path, start="2024-03-09", end="2024-03-11", assume_local_timezone="America/New_York")
+    assert [e["zone_status"] for e in result["events"]] == ["date-only"] * 2
+    assert [e["raw"] for e in result["zone_undetermined_events"]] == [gap]

@@ -137,7 +137,8 @@ def build_unified_timeline_export(
                 unreadable.append(event)
                 continue
             first, last = span
-            if (not unknown or "assumed_timezone" in event) and inside(first) and inside(last):
+            # A clock in a DST gap has an assumed zone but no valid instant.
+            if event["zone_status"] == DATE_ONLY and (not unknown or assumed_zone is not None) and inside(first) and inside(last):
                 kept.append(event)
             elif (lower is None or last >= lower) and (upper is None or first <= upper):
                 undetermined.append(event)
