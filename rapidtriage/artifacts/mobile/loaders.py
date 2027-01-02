@@ -12,7 +12,7 @@ from typing import BinaryIO, TextIO
 from ...core.doc_text import detect_and_decode_text
 from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
-from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
+from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, normalize_key
 from .detect import detect_artifact_type
 from .helpers import TelegramMessage, normalize_keys
 
@@ -57,6 +57,37 @@ def csv_encoding(stream: BinaryIO, *, errors: list[str] | None = None) -> str:
         stream.seek(0)
 
 
+def csv_rows(lines: Iterable[str], *, errors: list[str] | None = None) -> Iterable[dict[str, object]]:
+    reader = csv.DictReader(lines, restkey=CSV_EXTRA_FIELDS_KEY, strict=True)
+    fields = list(reader.fieldnames or [])
+    positions: dict[str, list[int]] = {}
+    for index, field in enumerate(fields):
+        positions.setdefault(normalize_key(field), []).append(index)
+    reserved = normalize_key(CSV_EXTRA_FIELDS_KEY)
+    used = set(positions)
+    duplicates: dict[str, list[str]] = {}
+    for key, indices in positions.items():
+        if len(indices) == 1 and key != reserved:
+            continue
+        first = fields[indices[0]]
+        if errors is not None:
+            columns = ", ".join(str(i + 1) for i in indices)
+            errors.append(f"csv: duplicate or reserved heading at column(s) {columns}")
+        for i in indices:
+            label = f"{fields[i]}__column{i + 1}"
+            while normalize_key(label) in used:
+                label += "x"
+            used.add(normalize_key(label))
+            fields[i] = label
+        if key != reserved:
+            duplicates[first] = [fields[i] for i in indices]
+    reader.fieldnames = fields
+    for row in reader:
+        for field, labels in duplicates.items():
+            row[field] = next((row[k] for k in labels if (row[k] or "").strip()), row[labels[0]])
+        yield row
+
+
 def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:
     """Rows of an export; one that breaks keeps the whole records before the break, and the reason goes to ``errors``."""
     errors = [] if errors is None else errors
@@ -71,7 +102,7 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
                 encoding = csv_encoding(raw, errors=errors) if is_csv else "utf-8-sig"
                 handle = stack.enter_context(io.TextIOWrapper(raw, encoding=encoding, errors="replace", newline="" if is_csv else None))
             if suffix == ".csv":
-                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY, strict=True):
+                for row in csv_rows(handle, errors=errors):
                     extra = row.get(CSV_EXTRA_FIELDS_KEY)
                     cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()
                     if any(cell.strip() for cell in cells if isinstance(cell, str)):

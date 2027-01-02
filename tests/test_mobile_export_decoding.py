@@ -352,6 +352,21 @@ class ExportLoadingTests(_Temp):
         path = self.write("sms.csv", "sender,text\na,hi\nb," + "x" * 140_000 + "\nc,yo\n")
         self.assertEqual([(r["sender"], len(r["text"])) for r in loaders.load_rows(path)], [("a", 2), ("b", 140_000), ("c", 2)])
 
+    def test_duplicate_headers_keep_each_cell_and_report_the_collision(self) -> None:
+        for heading in ("text", "Text ", "t_ext"):
+            with self.subTest(heading=heading):
+                path = self.write("messages.csv", f"sender,text,{heading}\n가,앞,\n나,앞,뒤\n다,,끝\n")
+                records = list(collect_mobile_export(path))
+                messages = [r.details for r in records if r.artifact_type == "mobile-message"]
+                self.assertEqual([m["message_text"] for m in messages], ["앞", "앞", "끝"])
+                self.assertEqual([m["raw"]["textcolumn3"] for m in messages], ["", "뒤", "끝"])
+                self.assertEqual(messages[2]["raw"]["textcolumn2"], "")
+                source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+                self.assertEqual(source["coverage_status"], "partial")
+                self.assertIn("2, 3", source["source_read_errors"][0])
+        path = self.write("문자.csv", "날짜,내용,전화번호,전화번호\n2026-03-10,한줄,01000000001,\n")
+        self.assertEqual(roots.phone_table_roots(self.root, [path], [])[0].path, path)
+
     def test_csv_byte_damage_is_reported_without_losing_other_cells(self) -> None:
         text = "sender,text\n가,하나\n나,둘"
         for encoding in ("utf-8-sig", "utf-16", "cp949"):

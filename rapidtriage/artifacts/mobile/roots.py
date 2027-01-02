@@ -43,6 +43,7 @@ from ...core.evidence_json import evidence_json
 from ...core.unread_evidence import note_unknown_start
 from .._shared import JSON_READ_ERRORS
 from .columns import phone_table, standalone_phone_name
+from .loaders import csv_rows
 
 NO_MOBILE_ACQUISITION_NOTICE = "모바일 추출물 없음"
 PHONE_TABLE_KIND = "phone-table"
@@ -236,7 +237,7 @@ def _table_kind(path: Path) -> str:
             stream.seek(0)
             with io.TextIOWrapper(stream, encoding=encoding, errors="replace", newline="") as text:
                 # Finish a logical record even when it spans the sample boundary.
-                for row in csv.DictReader(iter(text.readline, ""), strict=True):
+                for row in csv_rows(iter(text.readline, "")):
                     rows.append(row)
                     if len(rows) >= 200 or text.tell() >= _HEAD_BYTES:
                         break
