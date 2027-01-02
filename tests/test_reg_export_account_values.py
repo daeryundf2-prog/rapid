@@ -91,6 +91,22 @@ class TimestampTests(unittest.TestCase):
 class ExportEncodingTests(unittest.TestCase):
     """regedit writes UTF-16LE with a BOM (version 5.00) or ANSI text (REGEDIT4)."""
 
+    def test_delete_directives_and_comments_are_not_services_or_devices(self) -> None:
+        text = (
+            "[-HKLM\\SYSTEM\\ControlSet002\\Services\\Gone]\n"
+            '[HKLM\\SYSTEM\\MountedDevices]\n'
+            '"\\\\DosDevices\\\\E:"=-\n'
+            '; "old"="comment"\n'
+            '@="default"\n'
+            '"\\\\DosDevices\\\\F:"=hex:01,02,03,04,00,00,10,00,00,00,00,00\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "devices.reg").write_text(text, encoding="utf-16")
+            rows = list(collect_registry_export_hints(Path(tmp)))
+        self.assertEqual(rows[0].details["service_count"], 0)
+        self.assertEqual(rows[0].details["mounted_device_count"], 1)
+        self.assertEqual([r.details["drive_letter"] for r in rows[1:]], [r"\DosDevices\F:"])
+
     def test_mounted_devices_export_counts_the_value_and_not_its_key(self) -> None:
         text = (
             "Windows Registry Editor Version 5.00\r\n\r\n"
