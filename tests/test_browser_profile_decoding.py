@@ -618,6 +618,33 @@ class CloudSyncDatabaseTests(_Temp):
 
 
 class LegacyChromiumDownloadTests(_Temp):
+    def test_partial_url_table_does_not_hide_downloads_visits_or_searches(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(f"""
+                CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT, start_time INTEGER);
+                INSERT INTO downloads VALUES(5, '자료.zip', {WEBKIT_US});
+            """)
+            history, downloads = extract_chromium_history_and_downloads(path)
+            self.assertEqual((history, downloads[0]["target_path"]), ([], "자료.zip"))
+            reader = chromium_history.chromium_history_row_reader(CONTEXT)
+            db.row_factory = sqlite3.Row
+            self.assertEqual([r.artifact_type for r in reader(db, path)], ["browser-download"])
+            db.executescript(f"""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                INSERT INTO urls VALUES(1, 'https://example.test/', '제목', 1);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER);
+                INSERT INTO visits VALUES(41, 1, {WEBKIT_US}, 1);
+                CREATE TABLE keyword_search_terms(url_id INTEGER, term TEXT);
+                INSERT INTO keyword_search_terms VALUES(1, '검색어');
+            """)
+            rows = {r.artifact_type: r.details for r in reader(db, path)}
+        self.assertEqual(rows["browser-visit"]["timestamp"], INSTANT)
+        self.assertEqual((rows["browser-search"]["term"], rows["browser-search"]["timestamp"]), ("검색어", None))
+        self.assertEqual(rows["browser-download"]["target_path"], "자료.zip")
+        history, downloads = extract_chromium_history_and_downloads(path)
+        self.assertEqual((history[0]["last_visited_at"], downloads[0]["source_row_id"]), (None, 5))
+
     def test_top_sites_before_schema_version_4(self) -> None:
         """top_sites_database.cc of 65.0.3325.181 (kVersionNumber 3): the table is ``thumbnails``, last_updated and last_forced are
         base::Time, a forced thumbnail has rank -1. The public LoneWolf image holds 16 such rows."""
