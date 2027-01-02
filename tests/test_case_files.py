@@ -160,6 +160,11 @@ def _nothing_left(client: TestClient) -> bool:
     return client.get("/api/cases").json()["cases"] == [] and list((client.home / "results").iterdir()) == []  # type: ignore[attr-defined]
 
 
+def test_a_case_file_of_format_1_is_still_received(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path) -> None:
+    path = _changed(sent[3], tmp_path / "earlier.rapidcase", lambda _files: None, manifest=lambda head: head.update(format=1))
+    assert _import(pc("receiver"), path)["result"]["runs"] == 1
+
+
 def test_the_case_is_the_same_on_the_other_pc(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path) -> None:
     here, case_id, run_id, path = sent
     assert path.name == "사건.rapidcase"
@@ -170,7 +175,7 @@ def test_the_case_is_the_same_on_the_other_pc(sent: tuple[TestClient, str, str, 
         names, text = archive.namelist(), archive.read("case.json").decode("utf-8")
         assert archive.testzip() is None
         manifest = json.loads(archive.read(names[0]))
-    assert (names[0], manifest["format"], len(manifest["files"])) == ("rapidcase.json", 1, len(names) - 1)
+    assert (names[0], manifest["format"], len(manifest["files"])) == ("rapidcase.json", 2, len(names) - 1)
     assert "남의 이름" not in text and TOKEN not in text
     assert not any(name.endswith((".lock", "-wal", "-shm", ".tmp")) for name in names)
 
@@ -286,7 +291,7 @@ def test_what_does_not_fit_its_manifest_is_not_taken_in(given: Path, pc: Pc, tmp
         _changed(path, tmp_path / "unlisted.rapidcase", lambda _files: None, manifest=unlisted),
         _changed(path, tmp_path / "case.rapidcase", lambda files: files.update({"runs/1/A.txt": b"1", "runs/1/a.TXT": b"2"})),
         _changed(path, tmp_path / "folder.rapidcase", lambda files: files.update({"runs/1/x": b"1", "runs/1/x/y": b"2"})),
-        _changed(path, tmp_path / "newer.rapidcase", lambda _files: None, manifest=lambda head: head.update(format=2)),
+        _changed(path, tmp_path / "newer.rapidcase", lambda _files: None, manifest=lambda head: head.update(format=3)),
     ]  # fmt: skip
     for each in bad:
         _import(there, each, "failed")
