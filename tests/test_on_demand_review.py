@@ -411,6 +411,20 @@ class EmptiedFilesTests(_CutOffRun):
         self.file.write_bytes(bytes(len(self.contents["docs/0.txt"])))
         self.assertEqual(self._empty(self.contents), (["0.txt"], ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]))
 
+    def test_an_unlisted_folder_keeps_the_tree_closed_until_it_can_be_checked(self) -> None:
+        self.file.write_bytes(bytes(len(self.contents["docs/0.txt"])))
+        scan = os.scandir
+
+        def locked(path):
+            if Path(path) == self.file.parent:
+                raise PermissionError(errno.EACCES, "folder in use")
+            return scan(path)
+
+        with mock.patch.object(os, "scandir", locked), self.assertRaises(PermissionError):
+            self._empty(self.contents)
+        self.assertTrue((self.tree.parent / e01_lazy.FILLED_FILE_NAME).exists())
+        self.assertEqual(self._empty(self.contents)[0], ["0.txt"])
+
     def test_content_that_the_image_lacks_is_never_emptied(self) -> None:
         for content in (b"x" * len(self.contents["docs/3.txt"]), self.contents["docs/3.txt"] + b"more"):
             (self.tree / "docs/3.txt").write_bytes(content)

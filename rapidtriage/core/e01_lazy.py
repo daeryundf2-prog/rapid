@@ -552,9 +552,6 @@ class OnDemandTree:
         self._image = image
         self._limit = limit_bytes
         self._marker = extract_dir.parent / FILLED_FILE_NAME
-        cut_off = self._marker.exists()
-        self._claim = self._claim_tree(cut_off)
-        self._plan = _open_plan(plan_path_for(extract_dir))
         self._lock = threading.Lock()
         self._filled: OrderedDict[str, _Filled] = OrderedDict()
         self._asked_at = time.monotonic()
@@ -563,8 +560,15 @@ class OnDemandTree:
         """Files that another program did not share for the whole wait: the next reader does not wait as long again."""
         self._ahead_bytes = 0
         self._ahead_taken = threading.Condition(self._lock)
-        if cut_off:
-            self._empty_all()
+        cut_off = self._marker.exists()
+        with contextlib.ExitStack() as opening:
+            self._claim = self._claim_tree(cut_off)
+            opening.callback(self._claim.close)
+            self._plan = _open_plan(plan_path_for(extract_dir))
+            opening.callback(self._plan.close)
+            if cut_off:
+                self._empty_all()
+            opening.pop_all()
 
     def _claim_tree(self, cut_off: bool) -> placeholder_files.Handle:
         try:
@@ -578,9 +582,12 @@ class OnDemandTree:
         return os.path.join(self._root, *entry.relpath.split("/"))
 
     def _empty_all(self) -> None:
+        def refuse_incomplete_walk(error: OSError) -> None:
+            raise error
+
         # WHY: provenance: a file filled before a crash or power cut may hold zeros where its data never reached the disk, and nothing on
         # it says so. WHY: evidence: nothing is emptied that the image does not hold, whatever folder this process was started for.
-        for folder, _folders, names in os.walk(self._root):
+        for folder, _folders, names in os.walk(self._root, onerror=refuse_incomplete_walk):
             for name in names:
                 path = os.path.join(folder, name)
                 if getattr(os.lstat(path), "st_reparse_tag", 0) == placeholder_files.PLACEHOLDER_TAG:
