@@ -12,7 +12,7 @@ from ..artifacts import media_hash_audit_files
 from ..audit import describe_file, write_audit_record
 from ..case_db.output_contents import output_contents, outputs_id
 from ..docs import write_result
-from ..evidence_state import FILES_METHOD, EvidenceState, evidence_content
+from ..evidence_state import EvidenceState, evidence_content
 from ..evidence_text import PLAIN_ERRORS
 from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
 from ..files.recorded_times import FILE_TIME_PARSER_VERSION
@@ -157,7 +157,6 @@ def run_report_stage(
     if proof.replay_comparison:
         summary_payload["replay_input_comparison"] = proof.replay_comparison
     summary_payload["evidence_state"] = {
-        **FILES_METHOD,
         **results.evidence_state.record(), "files": options.evidence_state.digest if results.evidence_state.digest else "", "outputs_id": outputs_id(output_contents(outputs)),
         # WHY: evidence: nothing wrote to the evidence during the run, so the hashes made at its start hold for all it read.
         "content": evidence_content(proof.fingerprint, summary_payload["source"]) if results.evidence_state.digest else "",

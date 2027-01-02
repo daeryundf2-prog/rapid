@@ -23,8 +23,10 @@ from rapidtriage.core.case_db.case_memory import (
 )
 from rapidtriage.core.case_db.earlier_decisions import (
     EVIDENCE_CHANGED,
+    METHOD_CHANGED,
     NO_SINGLE_ROW,
     UNFINISHED,
+    why_not_same,
 )
 from rapidtriage.core.evidence_state import (
     NO_STATE,
@@ -62,6 +64,19 @@ class EarlierDecisionTests(ProcessedStickCase):
                 self.assertEqual((marks, submitted), (notes - gone, notes - gone))
                 self.assertEqual({entry["reason"] for entry in listed["entries"]}, {NO_SINGLE_ROW} if gone else set())
                 self.assertEqual(len(listed["entries"]), listed_count, listed["entries"])
+
+    def test_a_change_of_comparison_method_does_not_claim_the_evidence_was_written_to(self) -> None:
+        self.write()
+        with mock.patch.object(states, "FILES_METHOD", ""), mock.patch.object(states, "_CHANGE_TIME_SYSTEMS", frozenset()):
+            self.process()
+            notes = self.decide()
+        self.assertEqual(why_not_same(EvidenceState("same"), EvidenceState("same", files_method="darwin-v2")), "")
+        with mock.patch.object(states, "FILES_METHOD", "darwin-v2"), mock.patch.object(states, "_file_change", return_value=(self.image.stat().st_size, (1, 2))):
+            self.process(resume=True)
+            marks, submitted, listed = self.shown()
+            self.assertFalse(marks or submitted)
+            self.assertEqual(len(listed["entries"]), 2 * len(notes))
+            self.assertEqual({entry["reason"] for entry in listed["entries"]}, {METHOD_CHANGED})
 
     def test_a_resume_reads_an_image_from_the_start_when_only_its_state_changed(self) -> None:
         self.write()

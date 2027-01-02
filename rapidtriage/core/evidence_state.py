@@ -29,7 +29,7 @@ from .stream_digest import update_digests
 from .virtual_disk import is_virtual_disk_path
 from .virtual_disk_references import disk_references
 
-FILES_METHOD = {"files_method": "darwin-v2"} if sys.platform == "darwin" else {}
+FILES_METHOD = "darwin-v2" if sys.platform == "darwin" else ""
 FILES_MAX = 200_000
 HASHED_BYTES_MAX = 32 << 30
 """Read once more when a volume keeps no change time: about five minutes from a USB disk."""
@@ -53,20 +53,23 @@ class EvidenceState(NamedTuple):
     listing: str = ""
     """Without a digest for too much evidence: what :func:`_listing` made of it, for :func:`stable_state` only."""
 
+    files_method: str = ""
+    """Comparison method stored with the digest, including on case DB import receipts."""
+
     @classmethod
     def recorded(cls, value: object) -> EvidenceState:
         """The state a run summary or an import receipt holds; versions before 2026-12-27 recorded none."""
         if isinstance(value, Mapping) and (value.get("digest") or value.get("reason")):
-            return cls(str(value.get("digest") or ""), str(value.get("reason") or ""))
+            return cls(str(value.get("digest") or ""), str(value.get("reason") or ""), files_method=str(value.get("files_method") or ""))
         return NO_STATE
 
     def of_part(self, kind: str, source: str, partition: int | None) -> EvidenceState:
         """The state of the evidence and of what a run read of it: two partitions of an image can hold files of the same names."""
         part = json.dumps([self.digest, kind, os.path.normcase(os.path.realpath(source)), partition])
-        return EvidenceState(hashlib.sha256(part.encode("utf-8", "surrogatepass")).hexdigest()) if self.digest else self
+        return self._replace(digest=hashlib.sha256(part.encode("utf-8", "surrogatepass")).hexdigest()) if self.digest else self
 
     def record(self) -> dict[str, str]:
-        return {"digest": self.digest, "reason": self.reason}
+        return {"digest": self.digest, "reason": self.reason, **({"files_method": self.files_method} if self.files_method else {})}
 
 
 NO_STATE = EvidenceState("", "이전 버전으로 처리해 증거의 상태가 기록되어 있지 않습니다")
@@ -117,7 +120,7 @@ def evidence_state(source: Path, *, hashed_bytes_max: int | None = None, content
                     raise _Unknown(_TOO_LARGE)
                 change = _content(path)
             hasher.update(json.dumps([name, size, *change]).encode("utf-8", "surrogatepass"))
-        return EvidenceState(hasher.hexdigest())
+        return EvidenceState(hasher.hexdigest(), files_method="" if content_only else FILES_METHOD)
     except _Unknown as exc:
         reason = str(exc)
         return EvidenceState("", reason, _listing(root) if limit and reason in (_TOO_MANY, _TOO_LARGE) else "")

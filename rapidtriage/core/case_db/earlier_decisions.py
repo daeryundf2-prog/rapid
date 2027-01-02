@@ -36,6 +36,7 @@ from .schema import has_table
 ANSWER_TABLE = "earlier_decision_answer"
 CONFIRMED, SET_ASIDE = "confirmed", "set-aside"
 EVIDENCE_CHANGED = "이 판정을 한 뒤에 증거의 파일 구성, 크기, 시각이나 변경 기록이 달라졌습니다"
+METHOD_CHANGED = "증거 상태를 비교하는 방식이 달라 이전 판정 때와 같은 증거인지 확인할 수 없습니다"
 UNFINISHED = "끝나지 않은 처리의 결과라 어떤 증거에서 나왔는지 확인할 수 없습니다"
 COPY_NOT_HASHED = "다른 위치의 증거를 다시 처리했는데 모든 파일의 해시를 계산하지 않아 같은 증거인지 확인할 수 없습니다"
 ANALYSED_BEFORE = "증거에 변경 기록이 생겼고 이 분석은 그 뒤의 처리보다 먼저 했습니다. 지금 증거와 같은 것을 분석했는지 확인할 수 없습니다"
@@ -56,7 +57,9 @@ def why_not_same(before: EvidenceState, now: EvidenceState) -> str:
     for state in (now, before):
         if not state.digest:
             return state.reason
-    return EVIDENCE_CHANGED if before.digest != now.digest else ""
+    if before.digest == now.digest:
+        return ""
+    return METHOD_CHANGED if before.files_method != now.files_method else EVIDENCE_CHANGED
 
 
 def why_not_same_runs(before: Mapping[str, object], now: Mapping[str, object], present_outputs_id: str) -> str:

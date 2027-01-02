@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..docs import write_result
-from ..evidence_state import FILES_METHOD
 from ..hash_cache import invalidate_hash_cache_paths
 from ..input_root import InputRoot
 from ..merged_results import start_reading_again
@@ -75,8 +74,8 @@ def prove_run_input(
         ),
         _fingerprinted_files,
     )
-    if "source_state" in evidence_identity:
-        current.update(FILES_METHOD)
+    if "source_state" in evidence_identity and options.evidence_state.files_method:
+        current["files_method"] = options.evidence_state.files_method
     cancelled = bool(current.get("plan_status"))
     replay_comparison = None
     if replay_of:
