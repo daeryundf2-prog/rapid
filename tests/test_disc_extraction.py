@@ -539,13 +539,12 @@ class IsoTests(DiscCase):
         self.assertEqual(older["status"], "deleted-earlier-state")
         self.assertEqual(self.files()[older["output_path"]], PLAN)
 
-    def test_middle_session_with_a_disc_relative_end_excludes_padding(self) -> None:
+    def test_middle_session_cannot_read_into_the_next_session(self) -> None:
         disc = IsoDisc("DISC", size_of_disc=True, root_first=True)
         disc.session({"other": MEMO})
         disc.session({"data": b"A" * BLOCK})
         at = disc.data.index("data;1".encode("utf-16-be")) - 33
         disc.data[at + 10 : at + 18] = struct.pack("<I", BLOCK + 3) + struct.pack(">I", BLOCK + 3)
-        disc.data += b"NEW".ljust(BLOCK, b".")
         disc.session({"other": MEMO})
         self.extract(disc.image())
         self.assertEqual(self.files(), {"other": MEMO})
@@ -598,14 +597,34 @@ class IsoTests(DiscCase):
         self.extract(disc.image())
         self.assertEqual(self.files(), {"data": head + b"END" + MEMO})
 
-    def test_a_file_cannot_run_into_the_bytes_after_its_iso_session(self) -> None:
+    def test_short_volume_size_does_not_hide_complete_files(self) -> None:
+        files = {"one": b"A" * (10 * BLOCK), "two": b"B" * (20 * BLOCK), "three": b"C" * (21 * BLOCK)}
+        disc = IsoDisc("DISC", root_first=True)
+        disc.session(files)
+        self.assertEqual(len(disc.data), 71 * BLOCK)
+        for number in (16, 17):
+            at = number * BLOCK + 80
+            disc.data[at : at + 8] = struct.pack("<I", 40) + struct.pack(">I", 40)
+        result = self.extract(disc.image())
+        self.assertEqual(self.files(), files)
+        self.assertEqual(result["stats"]["errors"], 0)
+        manifest = native_recovered_manifest(self.base, result, [])
+        self.assertFalse(manifest["image_parts_problem"])
+        self.assertTrue(any("적힌 크기" in note for note in manifest["extraction_reading_notes_ko"]))
+
+        disc.session({"one": files["one"]})
+        self.extract(disc.image())
+        self.assertEqual({row["source_path"]: self.files()[row["output_path"]] for row in self.rows()}, files)
+
+    def test_the_image_or_next_session_bounds_an_extent_even_when_the_size_is_too_large(self) -> None:
         for earlier in (False, True):
             with self.subTest(earlier=earlier):
                 disc = IsoDisc("DISC", root_first=True)
                 disc.session({"other": MEMO, "data": b"A" * BLOCK})
                 at = disc.data.index("data;1".encode("utf-16-be")) - 33
                 disc.data[at + 10 : at + 18] = struct.pack("<I", BLOCK + 3) + struct.pack(">I", BLOCK + 3)
-                disc.data += b"NEW".ljust(BLOCK, b".")
+                at = 16 * BLOCK + 80
+                disc.data[at : at + 8] = struct.pack("<I", 100) + struct.pack(">I", 100)
                 if earlier:
                     disc.session({"other": MEMO})
                 self.extract(disc.image())
