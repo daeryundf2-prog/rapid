@@ -355,14 +355,28 @@ def read_gpt(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> GptTa
     partitioned again as MBR can still hold an old one. A primary whose checksums fail is used when the backup
     is no better.
     """
-    primary = _read_gpt_copy(reader, sector_size, 1, "gpt-primary")
+    read_error = None
+    try:
+        primary = _read_gpt_copy(reader, sector_size, 1, "gpt-primary")
+    except OSError as exc:
+        # WHY: sector one need not be readable on a disc without a partition table. On a GPT
+        # disk only a verified backup can replace a copy we could not read.
+        if not _protective_mbr(sector0):
+            if sector0[510:512] == b"\x55\xaa":
+                raise
+            return None
+        primary, read_error = None, exc
     if primary is not None and primary.checksums_valid:
         return primary
     if primary is None and not _protective_mbr(sector0):
         return None
     last_lba = reader.seek(0, io.SEEK_END) // sector_size - 1
     backup = _read_gpt_copy(reader, sector_size, last_lba, "gpt-backup") if last_lba > 1 else None
-    return backup if backup is not None and backup.checksums_valid else primary
+    if backup is not None and backup.checksums_valid:
+        return backup
+    if read_error is not None:
+        raise read_error
+    return primary
 
 
 def _gpt_partitions(table: GptTable, sector_size: int) -> list[dict[str, object]]:

@@ -15,6 +15,7 @@ from unittest.mock import patch
 from rapidtriage.core import e01_native
 from rapidtriage.core.e01_native import extraction
 from rapidtriage.core.e01_native.partitions import select_native_partition
+from tests.disc_volume_gen import UdfDisc
 from tests.ntfs_volume_gen import VolumeBuilder
 
 BASIC_DATA = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
@@ -151,6 +152,22 @@ class GptTests(unittest.TestCase):
                             table, size = e01_native.native_partition_table(handle)
                         self.assertEqual(size, sector)
                         self.assertEqual([row["byte_offset"] for row in table], [64 * sector, 256 * sector])
+
+    def test_unreadable_primary_sector_keeps_a_disc_and_a_verified_backup_readable(self) -> None:
+        class Unreadable(Media):
+            def read(self, size: int = -1) -> bytes:
+                if self.tell() == 512:
+                    raise OSError("unreadable sector")
+                return super().read(size)
+
+        disc = UdfDisc("Disc")
+        disc.session({"memo.txt": b"test"})
+        table, _ = e01_native.native_partition_table(Unreadable(disc.image()))
+        self.assertEqual(table[0]["description"], "UDF volume image")
+        disk = gpt_disk(self.PARTS)
+        self.assertEqual(rows(Unreadable(disk)), self.ROWS)
+        with self.assertRaisesRegex(OSError, "unreadable sector"):
+            e01_native.native_partition_table(Unreadable(disk[:-512]))
 
     def test_empty_checksums_on_a_torn_header_do_not_hide_the_backup(self) -> None:
         data = bytearray(gpt_disk(self.PARTS))
