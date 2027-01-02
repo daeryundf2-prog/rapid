@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -24,12 +25,13 @@ from .compiler import (
     CompileContext,
     Compiler,
     HashsetResolver,
+    RegexJob,
     ReviewProvider,
     SearchOptions,
 )
 from .sql_functions import register_functions
 from .values import ascii_lower, resolve_time
-from .wall_clocks import undecided_count_sql
+from .wall_clocks import boundary_sql
 
 # The aggregate pass materialises at most this many matching rows (memory guard).
 TOTAL_CAP = 1_000_000
@@ -46,7 +48,7 @@ class Prepared:
     """A compiled query: set-mode predicate, optional row-mode predicate, regex jobs done."""
 
     where: str
-    params: list[object]
+    bindings: list[object]
     ctx: CompileContext
     row_where: str | None = None
     row_params: list[object] = field(default_factory=list)
@@ -54,6 +56,14 @@ class Prepared:
     regex_unchecked: int = 0
     regex_long_rows: int = 0
     regex_row_cap: int = 0
+
+    @property
+    def params(self) -> list[object]:
+        return _bound_params(self.bindings)
+
+
+def _bound_params(bindings: list[object]) -> list[object]:
+    return [item.checked_through if isinstance(item, RegexJob) else item for item in bindings]
 
 
 def long_row_warning(prepared: Prepared) -> str:
@@ -96,29 +106,39 @@ class SearchIndex:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
-    def warn_undecided_times(self, ctx: CompileContext) -> None:
-        """Name the indexed times whose unknown zone decides about the asked range (whatever else is asked).
-
-        Called with the result at hand: the count has its own short budget and takes nothing from the search."""
-        if not ctx.undecided_windows or self.budget.cancelled:
-            return
+    def partial_clocks(self, ctx: CompileContext) -> bool:
+        """Warn about uncertain clocks, but leave totals exact when other conditions settle the result."""
+        if not ctx.clock_scope or self.budget.cancelled:
+            return False
         search, self.budget = self.budget, Budget(UNDECIDED_COUNT_SECONDS, self.budget.cancel_event)
         try:
-            sql, params = undecided_count_sql(ctx.undecided_windows, UNDECIDED_COUNT_MAX + 1)
-            count = int(self.connection.execute(sql, params).fetchone()[0])
+            candidates, params = "d.ts_wall > ''", []
+            if ctx.undecided_windows:
+                bounds, values = boundary_sql(ctx.undecided_windows)
+                sql = f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {bounds} AND sx_wall(ts_wall, ?) IS NULL LIMIT ?)"
+                count = int(self.connection.execute(sql, [*values, json.dumps(ctx.undecided_windows), UNDECIDED_COUNT_MAX + 1]).fetchone()[0])
+                if count:
+                    number = f"{count:,}건은" if count <= UNDECIDED_COUNT_MAX else f"{UNDECIDED_COUNT_MAX:,}건 이상은"
+                    ctx.warn(
+                        f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {number} 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
+                        "(다른 검색 조건은 따지지 않은 수)"
+                    )
+                elif not ctx.needs_instant and len(ctx.undecided_windows) == 1:
+                    return False
+                # Hour and gap filters can depend on any clock. Ranges alone only need their edges.
+                if not ctx.needs_instant:
+                    candidates, params = bounds, values
+            scope, bindings = ctx.clock_scope
+            return self.connection.execute(
+                f"SELECT 1 FROM search_doc d WHERE {candidates} AND ({scope}) LIMIT 1", [*params, *_bound_params(bindings)]
+            ).fetchone() is not None
         except sqlite3.OperationalError:
             if not self.budget.expired():
                 raise
             ctx.warn("시간대를 알 수 없는 현지 시각과 날짜만 있는 기록이 이 시간 범위 안인지 판정할 수 없어 결과에서 빠졌을 수 있습니다(많아서 세지 못함)")
-            return
+            return True
         finally:
             self.budget = search
-        if count:
-            number = f"{count:,}건은" if count <= UNDECIDED_COUNT_MAX else f"{UNDECIDED_COUNT_MAX:,}건 이상은"
-            ctx.warn(
-                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {number} 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
-                "(다른 검색 조건은 따지지 않은 수)"
-            )
 
     def grace(self) -> None:
         """After a budget cut: a short grace budget to page/aggregate what was found (not after a disconnect)."""
@@ -221,7 +241,9 @@ class SearchIndex:
         hidden = compiler.hidden_clause(hide)
         if hidden is not None:
             where = f"({where}) AND NOT ({hidden})"
-        prepared = Prepared(where=where, params=params, ctx=ctx)
+        ctx.text_scope = compiler.uncertain_scope(parsed.root, hidden)
+        ctx.clock_scope = compiler.uncertain_scope(parsed.root, hidden, clocks=True)
+        prepared = Prepared(where=where, bindings=params, ctx=ctx)
         if row_mode and not ctx.regex_jobs:
             row_compiler = Compiler(ctx, mode="row")
             row_where, row_params = row_compiler.compile(parsed.root)
@@ -233,7 +255,7 @@ class SearchIndex:
     def run_regex_jobs(self, prepared: Prepared) -> None:
         """Match every ``re:`` term's candidates in Python (cooperative; raises :class:`Interrupted`)."""
         for job in prepared.ctx.regex_jobs:
-            self.connection.execute(f"CREATE TEMP TABLE IF NOT EXISTS {job.table} (doc_id INTEGER PRIMARY KEY, s INTEGER, e INTEGER)")
+            self.connection.execute(f"CREATE TEMP TABLE IF NOT EXISTS {job.table} (doc_id INTEGER PRIMARY KEY)")
         for job in prepared.ctx.regex_jobs:
             spans = prepared.regex_spans.setdefault(job.table, {})
             if job.literal and self.tokenizer == TOKENIZER_TRIGRAM and "%" not in job.literal and "_" not in job.literal:
@@ -245,33 +267,42 @@ class SearchIndex:
             else:
                 sql = "SELECT doc_id, text FROM search_doc WHERE text IS NOT NULL ORDER BY doc_id"
                 params = []
-            cursor = self.connection.execute(sql, params)
-            found: list[tuple[int, int, int]] = []
+            cursor = self.connection.cursor()
+            found: list[tuple[int]] = []
             checked = 0
             try:
+                cursor.execute(sql, params)
                 while True:
                     chunk = cursor.fetchmany(REGEX_FETCH)
                     if not chunk:
+                        job.checked_through = 2**63 - 1
                         break
                     for doc_id, text in chunk:
+                        # The candidates are ordered. Earlier gaps failed the
+                        # literal filter and are also confirmed nonmatches.
+                        job.checked_through = doc_id - 1
                         checked += 1
                         if checked % REGEX_CHECK_ROWS == 0:
                             self.budget.check()
                         try:
                             span = job.matcher.search(str(text or ""))
-                        except RowTimeout:
-                            prepared.regex_unchecked += 1
-                            continue
-                        except RowTruncated as exc:
-                            prepared.regex_long_rows += 1
-                            prepared.regex_row_cap = exc.limit
+                        except (RowTimeout, RowTruncated) as exc:
+                            if isinstance(exc, RowTruncated):
+                                prepared.regex_long_rows += 1
+                                prepared.regex_row_cap = exc.limit
+                            else:
+                                prepared.regex_unchecked += 1
+                            if not job.positive:
+                                found.append((doc_id,))
                             continue
                         if span is not None:
-                            found.append((int(doc_id), span[0], span[1]))
-                            spans[int(doc_id)] = span
+                            found.append((doc_id,))
+                            if job.positive:
+                                spans[doc_id] = span
                     if found:
-                        self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?, ?, ?)", found)
+                        self.connection.executemany(f"INSERT INTO temp.{job.table} VALUES (?)", found)
                         found.clear()
+                    job.checked_through = chunk[-1][0]
                     self.budget.check()
             except sqlite3.OperationalError as exc:
                 if self.budget.expired():
@@ -280,7 +311,7 @@ class SearchIndex:
             finally:
                 cursor.close()
                 if found:
-                    self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?, ?, ?)", found)
+                    self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?)", found)
 
     def materialize(self, where: str, params: list[object], *, table: str = "m") -> tuple[int, bool]:
         """One pass of the predicate -> ``temp.<table>`` (at most ``TOTAL_CAP + 1`` rows); ``(rows, capped)``."""
@@ -292,14 +323,18 @@ class SearchIndex:
         )
         try:
             # ``first``: the group's representative row in this result (the primary row when it matched).
-            connection.execute(
+            inserted = connection.execute(
                 f"INSERT INTO temp.{table} (doc_id, group_id, ts, domain, collection, artifact_type, ts_kind, ts_labels, actor, computer, first) "
                 "SELECT d.doc_id, d.group_id, d.ts, d.domain, d.collection, d.artifact_type, d.ts_kind, d.ts_labels, d.actor, d.computer, d.doc_id = d.group_id "
                 f"FROM search_doc d WHERE {where} LIMIT ?",
                 [*params, TOTAL_CAP + 1],
             )
-            count = int(connection.execute(f"SELECT COUNT(*) FROM temp.{table}").fetchone()[0])
+            count = inserted.rowcount
             capped = count > TOTAL_CAP
+            if capped:
+                # An index scan can visit doc_ids out of order. The last insert is the lookahead.
+                connection.execute(f"DELETE FROM temp.{table} WHERE doc_id = ?", (inserted.lastrowid,))
+                count -= 1
             connection.execute(f"CREATE INDEX temp.{table}_group ON {table}(group_id)")
             # Groups whose primary row did not match (a time window hit only a repeated row): their smallest row.
             connection.execute(

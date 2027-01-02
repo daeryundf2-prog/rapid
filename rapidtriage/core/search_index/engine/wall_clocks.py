@@ -92,8 +92,8 @@ def _range(column: str, form: _Form) -> str:
     return f"({column} > '' AND {column} >= ? AND {column} < ? AND {form.guard.format(column=column)})"
 
 
-def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, list[object]]:
-    """How many indexed clocks only their zone decides about, counted up to ``limit``; they lie at the limits of a window."""
+def boundary_sql(windows: Sequence[Window]) -> tuple[str, list[object]]:
+    """Indexed ranges containing the clocks that a change of zone can move across a window boundary."""
     parts: list[str] = []
     params: list[object] = []
     for window in windows:
@@ -104,5 +104,4 @@ def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, lis
             for low, high in limits:
                 parts.append(_range("ts_wall", form))
                 params.extend([low, high])
-    where = f"{any_of(parts)} AND sx_wall(ts_wall, ?) IS NULL"
-    return f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {where} LIMIT ?)", [*params, json.dumps(windows), limit]
+    return any_of(parts), params

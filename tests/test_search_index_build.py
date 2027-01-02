@@ -452,6 +452,22 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(result["mode"], "full")
         self.assertEqual(result["doc_count"], EXPECTED_DOCS)
 
+    def test_equal_row_count_cannot_hide_replaced_or_missing_analysis_results(self) -> None:
+        analysis_id = "20251013T000000-aaaaaaaa"
+        directory = self.run_dir / "analyses" / analysis_id
+        build_search_index(self.run_dir, self.summary)
+        rows = directory / "rows.jsonl"
+        rows.write_text(rows.read_text(encoding="utf-8").replace("jpeg", "updated"), encoding="utf-8")
+        self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        meta = index_meta(self.index)
+        self.assertEqual(stale_reasons(meta, self.summary, self.run_dir), [])
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE text LIKE '%updated%'"), 1)
+        rows.unlink()
+        self.assertTrue(stale_reasons(meta, self.summary, self.run_dir))
+        directory.rename(self.run_dir / "removed")
+        self.assertTrue(stale_reasons(meta, self.summary, self.run_dir))
+
     def test_stale_when_an_output_changes(self) -> None:
         build_search_index(self.run_dir, self.summary)
         meta = index_meta(self.index)
@@ -462,6 +478,62 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(reasons, ["색인한 뒤 바뀐 출력 파일이 있습니다(1개)"])
         changed = {**self.summary, "outputs": {**self.summary["outputs"], "extra": "x"}}
         self.assertIn("처리 작업 출력 목록이 바뀌었습니다", stale_reasons(meta, changed, self.run_dir))
+
+    def test_missing_body_cannot_prove_a_negative_text_match(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        docs = json.loads(output.read_text(encoding="utf-8"))
+        docs["candidates"].append(dict(path="missing.txt", kind="txt", text_status="ok"))
+        output.write_text(json.dumps(docs), encoding="utf-8")
+        build_search_index(self.run_dir, self.summary)
+        meta = index_meta(self.index)
+        terms = ["in:docs 미확인", "in:docs NOT 미확인", "in:docs", "in:files 미확인"]
+        counts = run_count(self.index, meta, [{"q": q} for q in terms], SearchOptions(), offset=0, budget=Budget(15))
+        for item, expected in zip(counts["items"], [(0, False), (1, False), (2, True), (0, True)], strict=True):
+            page = run_query(self.index, meta, QueryRequest(item["q"]), budget=Budget(15))["page"]
+            self.assertEqual((page["total"], page["total_exact"]), expected)
+            self.assertEqual((item["count"], item["count_exact"]), expected)
+
+    def test_unread_document_status_is_distinct_from_confirmed_empty_text(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        statuses = ["error", "cancelled", "too-large", "encrypted", "binary-rejected", "unsupported", "no-text", "empty"]
+        docs = [dict(path=f"{status}.txt", kind="txt", text_status=status) for status in statuses]
+        output.write_text(json.dumps({"candidates": docs}), encoding="utf-8")
+        build_search_index(self.run_dir, self.summary)
+        meta = index_meta(self.index)
+        q = "in:docs NOT missingword"
+        result = run_query(self.index, meta, QueryRequest(q), budget=Budget(15))
+        self.assertEqual([row["path"] for row in result["rows"]], ["no-text.txt", "empty.txt"])
+        self.assertFalse(result["page"]["total_exact"])
+        terms = [{"q": q}, {"q": "in:docs path:*.txt"}, {"q": "in:docs path:empty.txt NOT missingword"}]
+        counts = run_count(self.index, meta, terms, SearchOptions(), offset=0, budget=Budget(15))
+        self.assertEqual([(item["count"], item["count_exact"]) for item in counts["items"]], [(2, False), (8, True), (1, True)])
+
+    def test_stored_document_text_survives_leading_and_embedded_nuls(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        rows = [dict(path=f"note{i}.txt", kind="txt", text_status="ok") for i in range(2)]
+        output.write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        texts = ["처음\0수정표시", "\0수정표시"]
+        db_path = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db_path).import_run_output(
+            self.summary, case_id="text", hash_files=False,
+            document_texts=[(row["path"], text, None) for row, text in zip(rows, texts, strict=True)],
+        )
+        build_search_index(self.run_dir, self.summary)
+        result = run_query(self.index, index_meta(self.index), QueryRequest("수정표시"), budget=Budget(5))
+        self.assertEqual([row["path"] for row in result["rows"]], ["note0.txt", "note1.txt"])
+        with closing(sqlite3.connect(db_path)) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT body FROM indexed_document WHERE source_type='document' ORDER BY id")], texts)
+
+    def test_incremental_rebuilds_rows_from_older_flattening_rules(self) -> None:
+        build_search_index(self.run_dir, self.summary)
+        with closing(sqlite3.connect(self.index)) as db, db:
+            db.execute("UPDATE search_meta SET value='old' WHERE key='flatten_version'")
+            db.execute("UPDATE search_doc SET deleted=0")
+        self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
+        result = build_search_index(self.run_dir, self.summary, mode="incremental")
+        self.assertEqual(result["mode"], "full")
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE deleted=1"), 1)
+        self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [])
 
     def test_legacy_office_body_requires_a_full_rebuild_under_current_extractor(self) -> None:
         source = self.fixture["evidence"] / "revisions.docx"
@@ -624,6 +696,26 @@ class SearchIndexMutationTests(unittest.TestCase):
         with closing(sqlite3.connect(self.index)) as db:
             hits = db.execute("SELECT path FROM search_doc WHERE text LIKE '%이월내역%'")
             self.assertEqual({Path(path).name for path, in hits}, {book.name, slides.name, notice.name})
+
+        # The surviving sheet and slide prove a hit, but cannot prove a word absent.
+        result = run_query(self.index, index_meta(self.index), QueryRequest("in:docs 이월내역 NOT 미확인"), budget=Budget(15))
+        self.assertEqual([Path(row["path"]).name for row in result["rows"]], [notice.name])
+        self.assertFalse(result["page"]["total_exact"])
+
+    def test_partial_sheet_in_the_case_database_cannot_prove_a_negative_match(self) -> None:
+        path = self.fixture["evidence"] / "ledger.xlsx"
+        docs = Path(self.summary["outputs"]["docs"])
+        row = {"path": str(path), "kind": "xlsx", "text_status": "ok", "text_reason": "읽지 못한 문서 부분 1개"}
+        docs.write_text(json.dumps({"candidates": [row]}), encoding="utf-8")
+        db = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db).import_run_output(
+            self.summary, case_id="partial", hash_files=False, document_texts=[(str(path), "이월내역", None)],
+        )
+        build_search_index(self.run_dir, self.summary)
+        for q, expected in (("이월내역", 1), ("이월내역 NOT 미확인", 0)):
+            result = run_query(self.index, index_meta(self.index), QueryRequest("in:docs " + q), budget=Budget(15))
+            self.assertEqual(len(result["rows"]), expected)
+            self.assertFalse(result["page"]["total_exact"])
 
     def test_legacy_office_body_falls_back_to_case_db_when_source_is_gone(self) -> None:
         source = self.add_legacy_docx("ledger.docx", "Wire to account ZEBRA9931", "Wire to account ZEBRA9931")

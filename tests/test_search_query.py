@@ -585,6 +585,72 @@ class FileQueryBoundaryTests(unittest.TestCase):
         result = run_query(self.index, self.meta, QueryRequest(q=f"in:files {condition}"), budget=Budget(15))
         return [row["title"] for row in result["rows"]]
 
+    def test_unknown_clocks_are_not_daytime_and_only_affect_relevant_totals(self) -> None:
+        self.index_files(
+            dict(path="log-day.txt", fs_created_at="2025-05-28T03:00Z"),
+            dict(path="log-date.txt", fs_created_at="2025-05-28"),
+            dict(path="log-local.txt", fs_created_at="2025-05-28T14:00:00", fs_timezone="local-unknown"),
+        )
+        cases = [
+            ("log NOT afterhours:true", 1, False),
+            ("log afterhours:false", 1, False),
+            ("log time:2025-05-28", 1, False),
+            ("log NOT time:2025-05-28", 0, False),
+            ("log-day time:2025-05-28", 1, True),
+            ("log time:2025-05", 3, True),
+            ("log OR afterhours:true", 3, True),
+            ("log NOT re:/date|local/ time:2025-05-28", 1, True),
+        ]
+        cases = [(f"in:files ({q})", count, exact) for q, count, exact in cases]
+        counts = run_count(self.index, self.meta, [{"q": q} for q, _, _ in cases], SearchOptions(), offset=0, budget=Budget(15))
+        for (q, count, exact), item in zip(cases, counts["items"], strict=True):
+            with self.subTest(q=q):
+                result = run_query(self.index, self.meta, QueryRequest(q), budget=Budget(15))
+                self.assertEqual((result["page"]["total"], result["page"]["total_exact"]), (count, exact))
+                self.assertEqual(result["facets"]["exact"], exact)
+                self.assertEqual((item["count"], item["count_exact"]), (count, exact))
+                fast = run_query(self.index, self.meta, QueryRequest(q, aggregates=False), budget=Budget(15))
+                self.assertEqual(fast["truncated"], not exact)
+
+    def test_exact_count_does_not_recheck_clocks_far_outside_the_window(self) -> None:
+        self.index_files(
+            dict(path="old.txt", fs_created_at="2022-05-28"),
+            dict(path="edge.txt", fs_created_at="2025-05-28"),
+            dict(path="new.txt", fs_created_at="2025-05-28T03:00Z"),
+        )
+        request = QueryRequest("time:2025-05-28 path:new.txt")
+        with mock.patch.object(engine.sql_functions, "sx_wall", wraps=engine.sql_functions.sx_wall) as checked:
+            result = run_query(self.index, self.meta, request, budget=Budget(15))
+        self.assertEqual((result["page"]["total"], result["page"]["total_exact"]), (1, True))
+        clocks = {call.args[0] for call in checked.call_args_list}
+        self.assertIn("2025-05-28", clocks)
+        self.assertNotIn("2022-05-28", clocks)
+
+    def test_count_lookahead_does_not_enter_facets_or_hide_times_on_later_pages(self) -> None:
+        self.index_files(*[
+            dict(path=f"log{i}.txt", fs_created_at="2025-05-20T10:00Z", fs_modified_at="2025-05-21T10:00Z")
+            for i in range(4)
+        ])
+        with mock.patch.object(engine.session, "TOTAL_CAP", 4), mock.patch.object(engine.execution, "TOTAL_CAP", 4):
+            request = QueryRequest("in:files", histogram="1d")
+            result = run_query(self.index, self.meta, request, budget=Budget(15))
+            item = run_count(self.index, self.meta, [{"q": request.q}], SearchOptions(), offset=0, budget=Budget(15))["items"][0]
+        self.assertEqual((result["page"]["total"], item["count"]), (2, 2))
+        self.assertEqual(result["facets"]["collection"], [{"key": "files", "count": 2}])
+        self.assertEqual([bucket["count"] for bucket in result["histogram"]["buckets"]], [2, 2])
+        self.assertEqual([row["ts_kinds"] for row in result["rows"]], [["created", "modified"]] * 4)
+
+    def test_count_lookahead_follows_scan_order_even_when_ids_decrease(self) -> None:
+        self.index_files(*[dict(path=f"note{i}.txt") for i in range(4)])
+        with engine.session.SearchIndex(self.index, self.meta, budget=Budget(15)) as index, mock.patch.object(engine.session, "TOTAL_CAP", 2):
+            db = index.connection
+            db.execute("PRAGMA reverse_unordered_selects = ON")
+            where = "d.collection = 'files'"
+            first = [row[0] for row in db.execute(f"SELECT d.doc_id FROM search_doc d WHERE {where} LIMIT 2")]
+            self.assertGreater(first[0], first[1])
+            self.assertEqual(index.materialize(where, []), (2, True))
+            self.assertCountEqual([row[0] for row in db.execute("SELECT doc_id FROM temp.m")], first)
+
     def test_size_filter_distinguishes_adjacent_byte_counts_above_2_to_53(self) -> None:
         self.index_files({"path": "small.bin", "size": 2**53}, {"path": "large.bin", "size": 2**53 + 1})
         self.assertEqual(self.files(f"size:{2**53 + 1}"), ["large.bin"])

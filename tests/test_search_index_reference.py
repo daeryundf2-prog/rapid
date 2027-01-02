@@ -12,6 +12,8 @@ from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import (
     Budget,
     QueryRequest,
+    SearchOptions,
+    run_count,
     run_hashes,
     run_query,
 )
@@ -42,6 +44,17 @@ class IndexedRowsCase(unittest.TestCase):
 
 
 class IndexedTextTests(IndexedRowsCase):
+    def test_interrupted_negative_keeps_checked_rows_inside_the_last_batch(self) -> None:
+        from rapidtriage.core.search_index.engine.budget import Interrupted
+        from rapidtriage.core.search_index.regex_guard import GuardedRegex, RowTimeout
+
+        self.build([{"details": {"message": "검토용"}}] * 5)
+        outcomes = [None, (0, 1), RowTimeout(), None, Interrupted("시간 한도")]
+        with mock.patch.object(GuardedRegex, "search", side_effect=outcomes):
+            result = self.query("검토용 NOT re:/제./")
+        self.assertFalse(result["page"]["total_exact"])
+        self.assertEqual([row["locator"] for row in result["rows"]], ["/artifacts/0", "/artifacts/3"])
+
     def test_text_behind_a_nul_character_is_searchable(self) -> None:
         self.build([{"details": {"message": "앞부분\x00숨은단어 뒤"}}, {"details": {"message": "무관"}}])
         for keyword in ("앞부분", "숨은단어", "hidden OR 숨은단어"):
@@ -194,6 +207,65 @@ class HashLookupTests(IndexedRowsCase):
 
 
 class IncrementalTests(IndexedRowsCase):
+    def test_cut_text_and_uncertain_clock_cannot_rule_each_other_out(self) -> None:
+        self.build([{"details": {"message": "정상자료"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"path": "통지.png", "details": {"text": "가" * 35000 + "끝표시", "timestamp": "2025-05-28"}},
+        ])
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        cases = [
+            ("in:analysis 끝표시 time:2025-05-28", False),
+            ("in:analysis NOT 끝표시 afterhours:true", False),
+            ("in:analysis 끝표시 time:2024-05-28", True),
+            ("in:files 끝표시 afterhours:true", True),
+        ]
+        counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, _ in cases],
+                           SearchOptions(), offset=0, budget=Budget(15))
+        for (q, exact), item in zip(cases, counts["items"], strict=True):
+            with self.subTest(q=q):
+                page = self.query(q)["page"]
+                self.assertEqual((page["total"], page["total_exact"]), (0, exact))
+                self.assertEqual((item["count"], item["count_exact"]), (0, exact))
+                self.assertEqual(self.query(q, aggregates=False)["truncated"], not exact)
+
+    def test_cut_ocr_does_not_lower_totals_outside_its_scope(self) -> None:
+        self.build([{"details": {"message": "정상자료"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"artifact_type": "ocr-batch-row", "path": "통지.png", "details": {"text": "가" * 35000 + "끝표시"}},
+        ])
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        terms = [
+            ("in:docs 끝표시", 0, True),
+            ("type:sample-row 정상자료", 1, True),
+            ("(in:docs OR in:artifacts) 정상자료", 1, True),
+            ("in:media NOT (끝표시 AND in:docs)", 1, True),
+            ("in:analysis 끝표시", 0, False),
+            ("in:media NOT 끝표시", 0, False),
+            ("in:docs OR 끝표시", 0, False),
+        ]
+        counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, _, _ in terms],
+                           SearchOptions(), offset=0, budget=Budget(15))
+        for (q, count, exact), item in zip(terms, counts["items"], strict=True):
+            with self.subTest(q=q):
+                page = self.query(q)["page"]
+                self.assertEqual((page["total"], page["total_exact"]), (count, exact))
+                self.assertEqual((item["count"], item["count_exact"]), (count, exact))
+                self.assertEqual(any("잘린 행" in text for text in item["warnings"]), not exact)
+
+    def test_ocr_text_keeps_its_searchable_tail_after_refresh(self) -> None:
+        self.build([{"details": {"message": "첨부"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        text = "가" * 31000 + "통지완료"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"artifact_type": "ocr-batch-row", "path": "통지.png", "details": {"text": text, "text_length": len(text)}},
+        ])
+        for mode in ("full", "incremental"):
+            build_search_index(self.run_dir, self.summary, mode=mode, analysis_ids=[analysis_id])
+            self.assertEqual(self.found("통지완료"), [0])
+            self.assertTrue(self.query("통지완료")["page"]["total_exact"])
+
     def test_indexing_an_analysis_again_does_not_count_its_cuts_twice(self) -> None:
         self.build([{"details": {"message": "가" * 2000}}])
         analysis_id = "20251018T000000-ffffffff"

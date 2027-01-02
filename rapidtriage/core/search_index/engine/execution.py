@@ -88,16 +88,32 @@ def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
     return True
 
 
-def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str | None:
-    """Matched domains (all domains when nothing matched) that hold rows cut at an index cap."""
+def _partial_text(index: SearchIndex, prepared: Prepared) -> bool:
+    """A domain can lose every hit to a text cap, so use the requested scope."""
+    ctx = prepared.ctx
+    if not ctx.uses_text:
+        return False
+    meta = index.meta
     summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
     by_domain = summary.get("truncated_by_domain") if isinstance(summary.get("truncated_by_domain"), Mapping) else {}
-    wanted = set(domains) or set(by_domain)
-    hits = {str(name): int(count) for name, count in by_domain.items() if name in wanted and isinstance(count, int) and count > 0}
+    hits = {str(name): count for name, count in by_domain.items() if isinstance(count, int) and count > 0}
     if not hits:
-        return None
+        return False
+    if ctx.text_scope is not None:
+        scope, params = ctx.text_scope
+        try:
+            row = index.connection.execute(
+                f"SELECT 1 FROM search_doc d WHERE d.truncated = 1 AND ({scope}) LIMIT 1", params
+            ).fetchone()
+        except sqlite3.OperationalError:
+            if not index.budget.expired():
+                raise
+        else:
+            if row is None:
+                return False
     detail = ", ".join(f"{DOMAIN_LABELS.get(name, name)} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
-    return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail})"
+    ctx.warn(f"본문이 잘린 행이나 읽지 못한 본문이 있어 일부 내용은 검색되지 않습니다(색인 전체 기준 {detail})")
+    return True
 
 
 def stale_index_warnings(reasons: Sequence[str]) -> list[str]:
@@ -196,6 +212,7 @@ def _run_query(
     )
     ctx = prepared.ctx
     partial_times = _partial_times(meta, prepared)
+    partial_text = _partial_text(index, prepared)
     warnings = ctx.warnings
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     warnings.extend(stale_index_warnings(stale_reasons))
@@ -236,7 +253,7 @@ def _run_query(
         if materialized:
             groups, docs = connection.execute("SELECT COALESCE(SUM(first), 0), COUNT(*) FROM temp.m").fetchone()
             total = int(groups if request.collapse else docs)
-            complete = truncated_reason is None and not capped and not partial_times and not rows_not_read(meta)
+            complete = truncated_reason is None and not capped and not partial_times and not partial_text and not rows_not_read(meta)
             if cursor_sort is None:
                 effective = sort
                 if sort in {"ts", "-ts"} and total > SORT_TS_CAP:
@@ -260,11 +277,10 @@ def _run_query(
                 if isinstance(exc, sqlite3.OperationalError) and not index.budget.expired():
                     raise
                 truncated_reason = truncated_reason or index.budget.reason
-    rows_payload = _page_payload(index, prepared, request, page_rows, review_lookup, materialized=materialized)
+    rows_payload = _page_payload(index, prepared, request, page_rows, review_lookup, materialized=materialized and not capped)
     next_cursor, previous_cursor = _page_cursors(qhash, sort, effective, page_rows, more=more, direction=direction, resumed=after is not None)
     facets: dict[str, object] | None = None
     histogram: dict[str, object] | None = None
-    matched_domains: set[str] = {str(row.get("domain") or "") for row in rows_payload}
     if materialized and request.aggregates:
         try:
             facets, histogram = build_aggregates(
@@ -278,8 +294,6 @@ def _run_query(
                 warnings=warnings,
                 exact=complete,
             )
-            if facets is not None:
-                matched_domains |= {str(item["key"]) for item in facets["domain"]}  # type: ignore[index, union-attr]
         except sqlite3.OperationalError:
             if not index.budget.expired():
                 raise
@@ -287,15 +301,18 @@ def _run_query(
             truncated_reason = truncated_reason or index.budget.reason
     if request.aggregates and request.facets and facets is None:
         facets = {"exact": False, **EMPTY_FACETS}
-    index.warn_undecided_times(ctx)
+    if index.partial_clocks(ctx):
+        complete = False
+        partial_times = True
+        for aggregate in (facets, histogram):
+            if aggregate is not None:
+                aggregate["exact"] = False
+    if truncated_reason is None and not materialized and (partial_text or partial_times or rows_not_read(meta)):
+        truncated_reason = "일부 내용을 확인하지 못해 전체 검색 건수를 알 수 없습니다"
     if capped:
         warnings.append(f"결과가 {TOTAL_CAP:,}건을 넘어 건수·집계는 처음 {TOTAL_CAP:,}건 기준입니다")
     if ctx.text_terms and total == 0:
         warnings.append(NO_MATCH_NOTE)
-    if ctx.text_terms or ctx.regex_jobs:
-        message = truncated_warning(meta, {domain for domain in matched_domains if domain})
-        if message:
-            warnings.append(message)
     return {
         "query": {"raw": request.q, "parsed": {"clauses": parsed.clauses(), "warnings": warnings}},
         "rows": rows_payload,
@@ -495,10 +512,13 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    item["count_exact"] = not (_partial_times(meta, prepared) or rows_not_read(meta) or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    partial_text = _partial_text(index, prepared)
+                    item["count_exact"] = not (_partial_times(meta, prepared) or partial_text or rows_not_read(meta) or capped
+                                               or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
-                    index.warn_undecided_times(prepared.ctx)
+                    if index.partial_clocks(prepared.ctx):
+                        item["count_exact"] = False
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None
                     item["by_domain"] = {

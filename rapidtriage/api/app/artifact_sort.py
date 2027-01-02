@@ -66,6 +66,7 @@ from ...core.filetime import (
     event_timestamp_utc_ticks,
     precise_time_value,
 )
+from ...core.json_stream import iter_jsonl_bytes
 from ...core.triage_rules.catalog import load_catalog
 from .artifact_filter import filter_artifact_page, mark_unreadable_rows
 from .jsonl_records import (
@@ -526,7 +527,7 @@ def _scan(
         progress.bytes_read = 0
     with open(records_path, "rb") as handle:
         stat = os.fstat(handle.fileno())
-        for line_number, line in enumerate(handle, start=1):
+        for line_number, line in enumerate(iter_jsonl_bytes(handle), start=1):
             start = position
             position += len(line)
             if progress is not None:
@@ -797,7 +798,7 @@ def read_rows_at(
             if index.is_invalid(record_index):
                 continue
             handle.seek(index.offsets[record_index])
-            line = handle.readline().strip()
+            line = next(iter_jsonl_bytes(handle), b"").strip()
             try:
                 row = json.loads(line) if line.startswith(b"{") else None
             except ValueError:

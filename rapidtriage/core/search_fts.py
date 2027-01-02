@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import sqlite3
 import threading
 import unicodedata
@@ -65,6 +64,7 @@ from .search import (
 )
 from .search.sources import iter_file_matches
 from .search_budget import SearchBudget, SourceScan
+from .search_index.regex_guard import leading_word
 from .sqlite_files import sqlite_file_uri
 from .textnorm import json_search_text, normalize_nfc, normalize_search_text
 
@@ -72,8 +72,6 @@ ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
 BROWSER_OUTPUT_NAME = "artifacts_browser"
 FTS_SOURCE_ORDER = ("documents", "files", "artifacts", "indicators", "timeline")
-_REGEX_PREFIX_RE = re.compile(r"^(?:\^|\\b|\(\?[a-zA-Z]+\)|\(\?:|\()*")
-_REGEX_QUANTIFIER_CHARS = "?*{"
 # WHY: an FTS5 query ORing more vocabulary terms than this costs more than walking the SQLite rows in order.
 MAX_EXPANDED_TERMS = 1024
 MAX_CACHED_VOCABULARY_CHARS = 32 * 1024 * 1024
@@ -128,8 +126,18 @@ def keyword_needles(entry: Mapping[str, object]) -> list[str] | None:
     keyword = str(entry["keyword"])
     mode = str(entry.get("mode") or "exact")
     if mode == "regex":
-        literal = regex_leading_literal(keyword)
-        return [literal] if literal else None
+        literal = regex_leading_literal(keyword, ignorecase=True)
+        if not literal:
+            return None
+        # Bound the alternatives even for a run of i's. Both spellings of
+        # the first i are required by Python's Unicode IGNORECASE.
+        first = literal.find("i")
+        if first < 0:
+            return [literal]
+        second = literal.find("i", first + 1)
+        if second >= 0:
+            literal = literal[:second]
+        return [literal, literal.replace("i", "ı")]
     stems = entry.get("stems")
     if not isinstance(stems, (set, frozenset)) or not stems:
         return [normalize_search_text(keyword)]
@@ -157,55 +165,8 @@ def candidate_needles(plan: Sequence[Mapping[str, object]]) -> list[list[str]] |
     return needles or None
 
 
-def regex_leading_literal(pattern: str) -> str | None:
-    """The literal word every regex match contains (``\\bpowershell\\.exe`` ->
-    ``powershell``), or None when the pattern has no fixed leading word."""
-    if "|" in pattern:
-        return None
-    pattern = normalize_nfc(pattern)
-    body = _REGEX_PREFIX_RE.sub("", pattern, count=1)
-    match = re.match(r"[^\W_]{2,}", body)
-    if not match:
-        return None
-    literal = match.group(0)
-    rest = body[match.end() :]
-    if rest[:1] and rest[:1] in _REGEX_QUANTIFIER_CHARS:
-        literal = literal[:-1]
-    prefix = pattern[: len(pattern) - len(body)]
-    open_groups = prefix.count("(") - len(re.findall(r"\(\?[a-zA-Z]+\)", prefix))
-    if _closes_optional_group(open_groups, rest):
-        return None
-    literal = literal.lower()
-    return literal if len(literal) >= 2 else None
-
-
-def _closes_optional_group(open_groups: int, rest: str) -> bool:
-    """True when a group opened before the literal closes in ``rest`` with ``?``, ``*`` or ``{``.
-
-    WHY: the literal is optional then (``(?:www\\.)?evil``), wherever it sits in the group.
-    """
-    inner = 0
-    in_class = False
-    index = 0
-    while open_groups and index < len(rest):
-        char = rest[index]
-        index += 1
-        if char == "\\":
-            index += 1
-        elif in_class:
-            in_class = char != "]"
-        elif char == "[":
-            in_class = True
-        elif char == "(":
-            inner += 1
-        elif char == ")" and inner:
-            inner -= 1
-        elif char == ")":
-            open_groups -= 1
-            following = rest[index : index + 1]
-            if following and following in _REGEX_QUANTIFIER_CHARS:
-                return True
-    return False
+def regex_leading_literal(pattern: str, *, ignorecase: bool = False) -> str | None:
+    return leading_word(normalize_nfc(pattern), ignorecase=ignorecase)
 
 
 def fts_tokenize(connection: sqlite3.Connection, texts: Sequence[str]) -> dict[str, list[str]]:

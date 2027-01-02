@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import logging
@@ -30,7 +31,7 @@ from ..docs import (
 )
 from ..docs.formats import DOCUMENT_TEXT_MAX_CHARS, SAME_FORMAT_KINDS
 from ..evidence_text import stored_path
-from ..json_stream import iter_array_items
+from ..json_stream import iter_array_items, iter_jsonl_bytes
 from ..textnorm import normalize_nfc
 from .row_values import MAX_TIMES_PER_ROW, DocTime, doc_time
 
@@ -53,7 +54,7 @@ def iter_jsonl_rows(path: Path, *, limit: int | None = None) -> Iterator[tuple[i
     """``(record_index, row)``: every ``{``-line takes one index (invalid JSON -> ``None``), like the API readers."""
     index = 0
     with open(path, "rb") as handle:
-        for line in handle:
+        for line in iter_jsonl_bytes(handle):
             stripped = line.strip()
             if not stripped.startswith(b"{"):
                 continue
@@ -196,6 +197,8 @@ class DocumentBodies:
             return
         try:
             self._connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+            encoding = self._connection.execute("PRAGMA encoding").fetchone()[0]
+            self._decoder = codecs.getincrementaldecoder(encoding)
             # WHY: provenance: a resumed run adds its rows beside those of its earlier import, whose bodies an older reader wrote.
             current = attributed_evidence_source_id(self._connection, summary)
             rows = self._connection.execute(
@@ -205,7 +208,7 @@ class DocumentBodies:
                 "FROM indexed_document d JOIN start ON start.evidence_source_id IS d.evidence_source_id "
                 "LEFT JOIN file_record f ON f.id = d.file_record_id "
                 "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-                "WHERE d.source_type = 'document' AND length(d.body) > 0 AND (? IS NULL OR d.evidence_source_id = ?) "
+                "WHERE d.source_type = 'document' AND d.body != '' AND (? IS NULL OR d.evidence_source_id = ?) "
                 "ORDER BY d.evidence_source_id DESC, d.id",
                 (*OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION, current, current),
             )
@@ -227,14 +230,16 @@ class DocumentBodies:
         if row is None or self._connection is None:
             return None
         try:
-            body, cut = self._connection.execute(
-                "SELECT substr(body, 1, ?), length(body) > ? FROM indexed_document WHERE id = ?",
-                (DOCUMENT_TEXT_MAX_CHARS, DOCUMENT_TEXT_MAX_CHARS, row[0]),
-            ).fetchone()
-        except sqlite3.Error as exc:
+            # SQLite text functions stop at NUL. Read enough bytes for one character beyond the cap.
+            limit = 4 * (DOCUMENT_TEXT_MAX_CHARS + 1)
+            raw = self._connection.execute(
+                "SELECT substr(CAST(body AS BLOB), 1, ?) FROM indexed_document WHERE id = ?", (limit, row[0])
+            ).fetchone()[0]
+            body = self._decoder().decode(raw, final=len(raw) < limit)
+        except (sqlite3.Error, UnicodeDecodeError) as exc:
             LOGGER.warning("search index: the text of document %s is unavailable: %s", row[0], exc)
             return None
-        return str(body), bool(cut), row[1]
+        return body[:DOCUMENT_TEXT_MAX_CHARS], len(body) > DOCUMENT_TEXT_MAX_CHARS, row[1]
 
     def close(self) -> None:
         if self._connection is not None:
@@ -290,17 +295,31 @@ def _source_present(path: str) -> bool:
         return False
 
 
+def partial_document_text(reason: object) -> bool:
+    """Saved candidates keep the reader's reason even when a readable section gave them status ok."""
+    return isinstance(reason, str) and any(note in reason for note in (
+        "읽지 못한 문서 부분", "읽지 못한 구역", "읽기 한도를 넘어 일부만", "참조한 공유 문자열을 읽지 못한",
+    ))
+
+
 def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
     """Fallback without a case DB: re-extract the text (bounded); ``(body, cut)``."""
     try:
         source = Path(path)
-        from ..docs import extract_text
+        from ..docs import extract_document_text, extract_text
         from ..docs.archive_members import split_member_path
 
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
-        text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES, preserve_cells=True)
-        return text[:DOCUMENT_TEXT_MAX_CHARS], len(text) > DOCUMENT_TEXT_MAX_CHARS
+        partial = False
+        if SAME_FORMAT_KINDS.get(kind, kind) in {"xlsx", "cell", "pptx", "show", "docx", "hwpx"}:
+            result = extract_document_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
+            if result.status not in {"ok", "no-text"}:
+                return None
+            text, partial = result.text, partial_document_text(result.reason)
+        else:
+            text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
+        return text[:DOCUMENT_TEXT_MAX_CHARS], partial or len(text) > DOCUMENT_TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None
 
@@ -356,5 +375,11 @@ def indexable_analyses(
         if state.get("status") not in TERMINAL_STATUSES:
             continue
         row_count = int(state.get("row_count") or 0)
-        found.append({"analysis_id": child.name, "kind": str(state.get("kind") or ""), "row_count": row_count, "status": state.get("status")})
+        found.append({
+            "analysis_id": child.name,
+            "kind": str(state.get("kind") or ""),
+            "row_count": row_count,
+            "status": state.get("status"),
+            "rows_signature": source_signature(child / "rows.jsonl"),
+        })
     return found

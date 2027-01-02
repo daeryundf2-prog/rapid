@@ -18,6 +18,7 @@ from pathlib import Path
 from ...core.artifact_profiles import payload_record_count
 from ...core.client_waiting import raise_if_client_gone
 from ...core.eventlog_channels import GROUP_LABELS, ChannelFilter
+from ...core.json_stream import iter_jsonl_bytes
 from .json_rows import (
     JsonRowIndex,
     LazyRows,
@@ -315,7 +316,7 @@ class KindMatches:
                 return None
             for position in window:
                 handle.seek(self.offsets[position])
-                row = parse_record_line(handle.readline().strip(), path=records_path, line_number=0)
+                row = parse_record_line(next(iter_jsonl_bytes(handle), b"").strip(), path=records_path, line_number=0)
                 if row is None:
                     return None
                 rows.append(expand_row(row, self.profiles))
@@ -397,8 +398,12 @@ def kind_matches(
     scan = _open_native_filter_scan(records_path, profiles, matches)
     engine = "python" if scan is None else "rust"
 
-    def rows() -> Iterator[tuple[int, int, bool | dict[str, object] | None, int]]:
+    def resume(index: int) -> Iterator[tuple[int, int, dict[str, object] | None, int]]:
         nonlocal engine
+        engine = "mixed" if index else "python"
+        return iter_jsonl_records(records_path, start=index)
+
+    def rows() -> Iterator[tuple[int, int, bool | dict[str, object] | None, int]]:
         if scan is None:
             yield from iter_jsonl_records(records_path)
             return
@@ -411,11 +416,13 @@ def kind_matches(
             except OSError:
                 # PyO3's I/O exception can lose the platform errno and filename.
                 # Retry from the first record the scanner hasn't yielded.
-                engine = "mixed" if index else "python"
-                yield from iter_jsonl_records(records_path, start=index)
+                yield from resume(index)
                 return
             for offset, line_number, value in batch:
                 if isinstance(value, bytes):
+                    if b"\r" in value:
+                        yield from resume(index)
+                        return
                     value = parse_record_line(value, path=records_path, line_number=line_number)
                 yield index, offset, value, line_number
                 index += 1

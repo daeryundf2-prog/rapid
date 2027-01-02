@@ -78,6 +78,19 @@ class OutputTests(unittest.TestCase):
         self.assertTrue(hit["source_verification_profile"]["source_hash_available"])
         self.assertEqual(hit["advanced_search_hit_manifest"]["source_sha256"], digest)
 
+    def test_source_manifest_needs_a_valid_digest_for_the_named_file(self):
+        digest = hashlib.sha256(b"example").hexdigest()
+        self.save("files", candidates=[dict(path="memo.txt", hashes={"sha256": "unavailable"})])
+        hit = self.search("files", "memo")["matches"][0]
+        self.assertFalse(hit["source_verification_profile"]["source_hash_available"])
+        self.assertEqual(hit["advanced_search_hit_manifest"]["source_sha256"], "")
+        rows = [dict(path="memo.docx", artifact_type="document-metadata-risk",
+                     details=dict(source_path=path, source_hashes={"sha256": digest}))
+                for path in ("memo.docx", "other.docx")]
+        self.save("artifacts_generic-documents", artifacts=rows)
+        hits = self.search("artifacts", "memo")["matches"]
+        self.assertEqual([row["advanced_search_hit_manifest"]["source_sha256"] for row in hits], [digest, ""])
+
     def client(self):
         from types import SimpleNamespace
 
@@ -132,6 +145,21 @@ class OutputTests(unittest.TestCase):
         for key in ("messenger.deleted_recovered", "mobile.deleted_calls_sms"):
             self.assertEqual(rules[key], 1)
 
+    def test_deleted_filter_uses_declared_message_states(self):
+        from tests.search_index_fixture import write_kind
+
+        for kind, artifact, deleted in (
+            ("mobile-export", "mobile-message", "Deleted"),
+            ("email", "email-message", "deleted-folder"),
+            ("windows-messenger", "chat-message", "deleted-in-app"),
+        ):
+            rows = [dict(artifact_type=artifact, path=kind, details={"deleted_state": state})
+                    for state in (deleted, "not deleted", "undeleted", "deleted-or-recovered-candidate", "live")]
+            self.outputs["artifacts_" + kind] = str(write_kind(self.run, kind, rows))
+        self.build()
+        hits = [(row["kind"], row["locator"]) for row in self.query("deleted:true")["rows"]]
+        self.assertCountEqual(hits, [(kind, "/artifacts/0") for kind in ("mobile-export", "email", "windows-messenger")])
+
     def search(self, source, word, **options):
         from rapidtriage.core.search import run_unified_search
 
@@ -140,6 +168,56 @@ class OutputTests(unittest.TestCase):
     def test_inventory_pointer(self):
         self.save("files", candidates=[], inventory=[{"name": "Security.evtx", "path": "logs/Security.evtx"}])
         self.assertEqual(self.search("files", "Security.evtx")["matches"][0]["pointer"], "/inventory/0")
+
+    def test_file_time_uses_the_row_offset_only_without_an_explicit_offset(self):
+        self.save("files", candidates=[
+            dict(path="east.txt", fs_created_at="2025-05-28 12:00", fs_timezone="+09:00"),
+            dict(path="west.txt", fs_created_at="2025-05-27T23:30:00", fs_timezone="-0330"),
+            dict(path="explicit.txt", fs_created_at="2025-05-28T03:00Z", fs_timezone="+09:00"),
+            dict(path="invalid.txt", fs_created_at="2025-05-28T12:00:00", fs_timezone="+99:00"),
+        ])
+        self.build()
+        rows = self.query("time:2025-05-28T03:00Z")["rows"]
+        self.assertCountEqual([row["path"] for row in rows], ["east.txt", "west.txt", "explicit.txt"])
+        self.assertEqual(self.query("time:2025-05-28T12:00Z")["rows"], [])
+        self.assertEqual(self.query("invalid.txt")["rows"][0]["ts_wall"], "2025-05-28T12:00:00")
+
+    def test_search_preserves_artifact_positions_across_unread_records(self):
+        from tests.search_index_fixture import write_kind
+
+        row = dict(artifact_type="browser-visit", path="History", details={"title": "방문기록"})
+        path = write_kind(self.run, "browser", [row] * 3)
+        self.outputs["artifacts_browser"] = str(path)
+        records = path.with_suffix(".jsonl")
+        line = records.read_bytes().splitlines(keepends=True)[0]
+        records.write_bytes(line + b"\n{bad\n" + line)
+        for inline in (False, True):
+            if inline:
+                self.save("artifacts_browser", artifacts=[row, None, row])
+            result = self.search("web", "방문기록")
+            self.assertEqual([hit["pointer"] for hit in result["matches"]], ["/artifacts/0", "/artifacts/2"])
+            self.assertFalse(result["scanned"]["artifacts"]["complete"])
+
+    def test_search_keeps_legacy_line_endings_and_reports_unnumbered_damage(self):
+        records = self.run / "rows.jsonl"
+        self.save("artifacts_browser", records_file=records.name, record_count=2)
+        line = b'{"artifact_type":"browser-visit","path":"History"}'
+        for separator, complete in ((b"\r", True), (b"\r\n", True), (b"\ninvalid\n", False)):
+            with self.subTest(separator=separator):
+                records.write_bytes(line + separator + line)
+                result = self.search("web", "History")
+                self.assertEqual([hit["pointer"] for hit in result["matches"]], ["/artifacts/0", "/artifacts/1"])
+                self.assertEqual(result["scanned"]["artifacts"]["complete"], complete)
+
+    def test_bad_utf8_keeps_the_record_number_and_shared_fields(self):
+        records = self.run / "rows.jsonl"
+        self.save("artifacts_browser", records_file=records.name, record_count=3,
+                  artifact_type_profiles={"visit": {"details": {"title": "방문기록"}}})
+        line = b'{"profile_ref":"visit","artifact_type":"browser-visit","details":{}}\r\n'
+        records.write_bytes(line + b'{"title":"\xff"}\r\n' + line)
+        result = self.search("web", "방문기록")
+        self.assertEqual([hit["pointer"] for hit in result["matches"]], ["/artifacts/0", "/artifacts/2"])
+        self.assertFalse(result["scanned"]["artifacts"]["complete"])
 
     def test_large_decimal_message_id_gap(self):
         rows = [dict(artifact_type="mobile-message", details=dict(message_id=str(10**17 + i), conversation_id="room"))

@@ -41,6 +41,7 @@ from .row_values import (
 from .textutil import fold, normalize_hash
 
 MESSAGE_TYPES = frozenset({"email-message", "cloud-mail"})
+DELETED_STATES = frozenset({"deleted", "deleted-folder", "deleted-in-app"})
 
 ANALYSIS_DOMAINS = {
     "carve": "filesystem",
@@ -95,7 +96,8 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
     )
     doc.path2 = target_path(details)
     lowered = artifact_type.lower()
-    if "deleted" in lowered or details.get("deleted") is True or details.get("is_deleted") is True:
+    state = str(details.get("deleted_state") or "").strip().casefold()
+    if state in DELETED_STATES or "deleted" in lowered or details.get("deleted") is True or details.get("is_deleted") is True:
         doc.deleted = 1
     if "signature-mismatch" in lowered:
         doc.sig_mismatch = 1
@@ -434,6 +436,8 @@ def flatten_analysis_row(ctx: BuildContext, analysis_id: str, analysis_kind: str
     parts: list[str] = []
     text = details.get("text")
     if isinstance(text, str) and text.strip():
+        if analysis_kind == "ocr-batch":
+            doc.text_cap = TEXT_MAX_CHARS
         if len(text) > TEXT_MAX_CHARS // 2:
             doc.cuts["text-truncated:text"] += 1
         parts.append(text[: TEXT_MAX_CHARS // 2])

@@ -68,6 +68,7 @@ from .build_inputs import (
     indexable_analyses,
     iter_jsonl_rows,
     load_timeline_times,
+    partial_document_text,
     run_outputs,
     source_signature,
     summary_sha256,
@@ -92,6 +93,7 @@ from .schema import (
 )
 from .staleness import (
     drop_skipped_fields,
+    format_changed,
     index_meta,
     merge_skipped_fields,
     read_index_meta,
@@ -168,19 +170,27 @@ def _index_documents(
             stored = bodies.get(index, path)
             loaded = stored[:2] if stored is not None and not stored[2] else None
             kind = str(row.get("kind") or "")
-            if loaded is None and (stored is not None or row.get("text_status") == "ok" or _legacy_empty_office_source(path, kind, row, summary)):
+            status = row.get("text_status")
+            incomplete = ""
+            if loaded is not None and partial_document_text(row.get("text_reason")):
+                incomplete = "doc-body-partial"
+            if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, row, summary)):
                 admitted = source_allowed is None or source_allowed(path)
-                if not admitted:
-                    ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1
                 loaded = extract_document_body(locate(path), kind) if admitted else None
                 if loaded is None and stored is not None:
-                    # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
                     loaded = stored[:2]
-                    ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP] += 1
-                elif loaded is None and admitted:
-                    ctx.skipped[DOC_BODY_UNAVAILABLE_SKIP] += 1
+                    if not admitted:
+                        ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1
+                    incomplete = LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP
+                elif loaded is None:
+                    incomplete = DOC_BODY_UNAVAILABLE_SKIP if admitted else OUTSIDE_ROOTS_DOC_SKIP
+            elif loaded is None and status in ("error", "cancelled", "too-large", "encrypted", "binary-rejected", "unsupported"):
+                incomplete = "doc-body-not-extracted"
             body, body_cut = loaded if loaded is not None else (None, False)
-            writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+            doc = flatten_doc(ctx, index, row, body, body_cut=body_cut)
+            if incomplete:
+                doc.cuts[f"{incomplete}:body"] += 1
+            writer.add(doc)
 
 
 def _index_files(
@@ -265,8 +275,8 @@ def build_search_index(
     target = Path(index_path) if index_path is not None else output_dir / INDEX_FILE_NAME
     if mode == "incremental":
         meta = (index_meta(target) or {}) if target.is_file() else {}
-        if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
-            mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
+        if format_changed(meta) or _requires_office_text_rebuild(meta, summary):
+            mode = "full"
         else:
             return _build_incremental(
                 output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state,

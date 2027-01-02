@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
@@ -111,6 +112,7 @@ class RegexJob:
     matcher: GuardedRegex
     positive: bool
     position: int
+    checked_through: int = 0
 
 
 @dataclass
@@ -135,6 +137,8 @@ class CompileContext:
     time_range: tuple[int | None, int | None] | None = None
     uses_time: bool = False
     """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
+    uses_text: bool = False
+    text_scope: tuple[str, list[object]] | None = None
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)
@@ -145,6 +149,8 @@ class CompileContext:
     zone_undetermined: int = 0
     # WHY: the ranges asked for; evidence times of unknown zone at their limits are counted once the result is there.
     undecided_windows: list[Window] = field(default_factory=list)
+    clock_scope: tuple[str, list[object]] | None = None
+    needs_instant: bool = False
     fixed_offset_note: str = ""
     _marks: list[Mapping[str, object]] | None = None
 
@@ -154,6 +160,7 @@ class CompileContext:
 
     def warn_undetermined_times(self) -> None:
         """The hour of the evidence clock and gaps need UTC instants; say how many indexed times are none."""
+        self.uses_time = self.needs_instant = True
         if self.fixed_offset_note:
             self.warn(self.fixed_offset_note)
         if self.zone_undetermined:
@@ -174,11 +181,47 @@ class Compiler:
     def __init__(self, ctx: CompileContext, *, mode: str = "set") -> None:
         self.ctx = ctx
         self.mode = mode
-        self._regex_tables: dict[int, str] = {}
+        self._regex_jobs: dict[int, RegexJob] = {}
+        self._terms: dict[int, tuple[str, list[object]]] = {}
+        self._text: set[int] = set()
+        self._clocks: dict[int, tuple[str, list[object]]] = {}
+
+    def uncertain_scope(self, root: Node, hidden: str | None, *, clocks: bool = False) -> tuple[str, list[object]] | None:
+        """SQL NULL means the term needs missing text or a zone. FALSE AND NULL and TRUE OR NULL are decided."""
+        if not (self._clocks if clocks else self._text):
+            return None
+        if not clocks and not hidden and len(self._text) == len(self._terms):
+            return None
+        bindings: list[object] = []
+
+        def expression(node: Node) -> str:
+            if isinstance(node, Term):
+                key = id(node)
+                if not clocks and key in self._text:
+                    return "NULL"
+                if clocks and key in self._clocks:
+                    sql, params = self._clocks[key]
+                    bindings.extend(params)
+                    return sql
+                sql, params = self._terms[key]
+                bindings.extend(params)
+                if clocks and key in self._text:
+                    # A cut row can also have an unknown clock. Neither missing value rules out the other.
+                    return f"CASE WHEN d.truncated = 0 THEN COALESCE(({sql}), 0) END"
+                return f"COALESCE(({sql}), 0)"
+            if isinstance(node, Not):
+                return f"NOT ({expression(node.child)})"
+            return "(" + f" {node.op} ".join(expression(child) for child in node.children) + ")"
+
+        scope = f"({expression(root)}) IS NULL"
+        return (f"({scope}) AND NOT ({hidden})" if hidden else scope), bindings
 
     def compile(self, node: Node, *, negated: bool = False, top: bool = True) -> tuple[str, list[object]]:
         if isinstance(node, Term):
-            return self.term(node, negated, top)
+            result = self.term(node, negated, top)
+            if self.mode == "set":
+                self._terms[id(node)] = result
+            return result
         if isinstance(node, Not):
             sql, params = self.compile(node.child, negated=not negated, top=False)
             return f"NOT COALESCE(({sql}), 0)", params
@@ -230,20 +273,21 @@ class Compiler:
 
     def regex_term(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         key = id(term)
-        table = self._regex_tables.get(key)
-        if table is None:
+        job = self._regex_jobs.get(key)
+        if job is None:
             flags = value.flags if value.kind == "regex" else ""
             info = validate_regex(value.text, value.pos or term.pos, flags)
             self.ctx.temp_tables += 1
             table = f"rx_{self.ctx.temp_tables}"
-            self._regex_tables[key] = table
             literal = info.literal if len(info.literal) >= 3 else ""
             if not literal:
                 self.ctx.warn("정규식에 3자 이상 고정 문자열이 없어 전체 본문을 훑습니다(느릴 수 있음)")
-            self.ctx.regex_jobs.append(
-                RegexJob(table, value.text, flags, literal, GuardedRegex(info.compiled), not negated, value.pos or term.pos)
-            )
-        return f"d.group_id IN (SELECT doc_id FROM temp.{table})", []
+            job = RegexJob(table, value.text, flags, literal, GuardedRegex(info.compiled), not negated, value.pos or term.pos)
+            self._regex_jobs[key] = job
+            self.ctx.regex_jobs.append(job)
+        hits = f"d.group_id IN (SELECT doc_id FROM temp.{job.table})"
+        # A negative term can only admit rows the pre-pass has ruled out.
+        return (f"({hits} OR d.group_id > ?)", [job]) if negated else (hits, [])
 
     def warn_letter_case(self, literal: str) -> None:
         if not self.ctx.options.case_sensitive and any(not char.isascii() and char.lower() != char.upper() for char in literal):
@@ -326,18 +370,22 @@ class Compiler:
     def term(self, term: Term, negated: bool, top: bool) -> tuple[str, list[object]]:
         name = term.field
         value = term.value
-        if name in {"kw", "word", "re", "near"}:
-            return self.text_term(term, value, negated, top)
-        if name.startswith("data."):
-            return self.data_field(term, negated, top)
+        if name in {"kw", "word", "re", "near"} or name.startswith("data."):
+            self.ctx.uses_text = True
+            sql, params = self.data_field(term, negated, top) if name.startswith("data.") else self.text_term(term, value, negated, top)
+            self._text.add(id(term))
+            return (f"(d.truncated = 1 OR {sql})" if negated else sql), params
         if name in REVIEW_FIELDS:
             self.ctx.uses_review = True
         handler = getattr(self, "field_" + name, None)
         if handler is None:
             raise QueryError(f"알 수 없는 필드입니다: {name}", term.pos)
-        if name in {"time", "around"}:
-            return handler(term, value, negated, top)
-        return handler(term, value, negated)
+        result = handler(term, value, negated, top) if name in {"time", "around"} else handler(term, value, negated)
+        if name in {"afterhours", "gap"} and self.ctx.zone_undetermined:
+            self._clocks[id(term)] = ("NULL", [])
+            if negated:
+                result = f"(d.ts_wall > '' OR ({result[0]}))", result[1]
+        return result
 
     def data_field(self, term: Term, negated: bool, top: bool) -> tuple[str, list[object]]:
         data_name = term.field[5:]
@@ -383,10 +431,10 @@ class Compiler:
         if high is not None:
             clauses.append("d.ts <= ?")
             params.append(high)
-        return self._with_wall_clocks(" AND ".join(clauses), params, [low, high], negated)
+        return self._with_wall_clocks(term, " AND ".join(clauses), params, [low, high], negated)
 
     def _with_wall_clocks(
-        self, instants: str, params: list[object], windows: list[int | None], negated: bool
+        self, term: Term, instants: str, params: list[object], windows: list[int | None], negated: bool
     ) -> tuple[str, list[object]]:
         """``instants`` or a time of unknown zone that lies in one of ``windows`` (low, high, ...) whatever its zone."""
         self.ctx.uses_time = True
@@ -396,6 +444,7 @@ class Compiler:
             return instants, params
         asked = [Window(low, high) for low, high in zip(windows[::2], windows[1::2], strict=True)]
         if self.mode == "set":
+            self._clocks[id(term)] = ("sx_wall(d.ts_wall, ?)", [json.dumps(asked)])
             self.ctx.undecided_windows.extend(window for window in asked if window not in self.ctx.undecided_windows)
         # WHY: NOT turns the clause around, and an undecided timestamp belongs to neither side.
         walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated)
@@ -427,7 +476,7 @@ class Compiler:
         if not negated and top and self.ctx.time_range is None:
             self.ctx.time_range = (spans[0][0], spans[-1][1])
         bounds: list[int | None] = [bound for span in spans for bound in span]
-        return self._with_wall_clocks(any_of(["(d.ts BETWEEN ? AND ?)"] * len(spans)), list(bounds), bounds, negated)
+        return self._with_wall_clocks(term, any_of(["(d.ts BETWEEN ? AND ?)"] * len(spans)), list(bounds), bounds, negated)
 
     def reference_times(self, reference: str, position: int) -> list[int]:
         connection = self.ctx.connection
