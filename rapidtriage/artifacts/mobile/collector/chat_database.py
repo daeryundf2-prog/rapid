@@ -5,9 +5,11 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from ....core.collector_errors import classify_collector_error
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from ....core.submission import compute_hashes
+from ..._shared import sqlite_table_names
 from ..constants import MAX_SQLITE_TABLES
 from ..detect import chat_profile_message_tables, detect_chat_service, service_family
 from ..helpers import (
@@ -16,7 +18,6 @@ from ..helpers import (
     chat_table_is_message_candidate,
     sqlite_columns,
     sqlite_row_count,
-    sqlite_table_names,
 )
 from ..messengers import (
     chat_app_issue_matrix,
@@ -38,6 +39,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
     database_copy = DatabaseCopy()
     table_summaries: list[dict[str, object]] = []
     tables_skipped = 0
+    failure: sqlite3.Error | None = None
     validation: dict[str, object] = {
         "chat_database_candidate": True,
         "opened_readonly": False,
@@ -50,9 +52,9 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
-            validation["opened_readonly"] = True
             profile_tables = chat_profile_message_tables(service)
             tables = sqlite_table_names(connection)
+            validation["opened_readonly"] = True
             if len(tables) > MAX_SQLITE_TABLES:
                 tables_skipped = len(tables) - MAX_SQLITE_TABLES
                 tables.sort(key=lambda name: (
@@ -60,14 +62,19 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
                     not chat_table_is_message_candidate(name, (), profile_tables),
                 ))
             for table_name in tables[:MAX_SQLITE_TABLES]:
-                columns = sqlite_columns(connection, table_name)
+                errors: list[sqlite3.Error] = []
+                columns = sqlite_columns(connection, table_name, errors=errors)
+                row_count = sqlite_row_count(connection, table_name, errors=errors)
+                if errors and failure is None:
+                    failure = errors[0]
                 is_message_candidate = chat_table_is_message_candidate(table_name, columns, profile_tables)
                 if is_message_candidate:
                     validation["message_table_candidate_count"] = int(validation["message_table_candidate_count"]) + 1
                 table_summaries.append(
                     {
                         "table": table_name,
-                        "row_count": sqlite_row_count(connection, table_name),
+                        "row_count": row_count,
+                        **({"sqlite_error": str(errors[0])[:240]} if errors else {}),
                         "columns": columns,
                         "message_table_candidate": is_message_candidate,
                         "timestamp_column_candidates": [column for column in columns if "time" in column.lower() or "date" in column.lower()][:10],
@@ -84,15 +91,32 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
                     }
                 )
     except sqlite3.Error as error:
-        validation["sqlite_error"] = str(error)[:240]
+        failure = error
+    error_details: dict[str, object] = {}
+    if failure is not None:
+        validation["sqlite_error"] = str(failure)[:240]
+        if not validation["opened_readonly"]:
+            validation["message_table_candidate_count"] = None
+        error_details = {
+            "parser_error": True,
+            "collection_status": "unreadable-partial",
+            "error": validation["sqlite_error"],
+            "reason": classify_collector_error(failure),
+            "reason_ko": "메신저 DB의 표 목록이나 행 수를 끝까지 읽지 못했습니다. 원본 DB와 함께 복사한 파일을 확인하세요.",
+        }
+    if snapshot_provenance.get("damaged_pages"):
+        error_details["count_scope_note"] = "손상된 DB에서 읽을 수 있는 행만 셌습니다. 0건으로 표시된 표도 원래 비어 있었다고 단정할 수 없습니다."
+    if error_details or tables_skipped:
+        error_details["coverage_status"] = "partial"
     reviews = {
         **kakaotalk_database_review_payload(service, table_summaries),
         **whatsapp_database_review_payload(service, table_summaries),
         **telegram_database_review_payload(service, table_summaries),
         **signal_database_review_payload(service, table_summaries),
         **extended_messenger_database_review_payload(service, table_summaries),
-    }
+    } if validation["opened_readonly"] else {}
     if tables_skipped:
+        error_details["tables_skipped"] = tables_skipped
         validation["table_count"] = len(tables)
         validation["tables_skipped"] = tables_skipped
         for profile in reviews.values():
@@ -113,7 +137,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
             "sqlite_snapshot_provenance": snapshot_provenance,
             "table_summaries": table_summaries,
             **reviews,
-            **({"tables_skipped": tables_skipped, "coverage_status": "partial"} if tables_skipped else {}),
+            **error_details,
             "validation_checks": validation,
             "chat_app_gap_ids": chat_app_gap_ids(service),
             "chat_app_report_grade_assessment": chat_app_report_grade_assessment(service),

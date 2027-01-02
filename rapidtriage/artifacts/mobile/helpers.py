@@ -17,8 +17,10 @@ from .._shared import (
     normalize_key,
     normalize_timestamp,
     optional_text,
+    quote_sqlite_identifier,
     sha256_text,
 )
+from .._shared import sqlite_table_names as read_sqlite_table_names
 from .constants import (
     CHAT_APP_GAP_IDS,
 )
@@ -726,31 +728,26 @@ def looks_like_ios_backup_path(path: Path) -> bool:
 
 def sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
     try:
-        return [
-            str(row[0])
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
-            )
-        ]
+        return read_sqlite_table_names(connection)
     except sqlite3.Error:
         return []
 
 
-def sqlite_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:
-    if not safe_sqlite_identifier(table_name):
-        return []
+def sqlite_columns(connection: sqlite3.Connection, table_name: str, *, errors: list[sqlite3.Error] | None = None) -> list[str]:
     try:
-        return [str(row[1]) for row in connection.execute(f'PRAGMA table_info("{table_name}")')]
-    except sqlite3.Error:
+        return [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})")]
+    except sqlite3.Error as error:
+        if errors is not None:
+            errors.append(error)
         return []
 
 
-def sqlite_row_count(connection: sqlite3.Connection, table_name: str) -> int | None:
-    if not safe_sqlite_identifier(table_name):
-        return None
+def sqlite_row_count(connection: sqlite3.Connection, table_name: str, *, errors: list[sqlite3.Error] | None = None) -> int | None:
     try:
-        row = connection.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()
-    except sqlite3.Error:
+        row = connection.execute(f"SELECT COUNT(*) FROM {quote_sqlite_identifier(table_name)}").fetchone()
+    except sqlite3.Error as error:
+        if errors is not None:
+            errors.append(error)
         return None
     return int(row[0]) if row else None
 

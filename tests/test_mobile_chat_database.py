@@ -8,6 +8,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.mobile.collector import collect_chat_app_database_inventory
 from rapidtriage.artifacts.mobile.constants import MAX_SQLITE_TABLES
+from rapidtriage.core.sqlite_salvage import source_damage_sink
 
 
 class MobileChatDatabaseTests(unittest.TestCase):
@@ -50,3 +51,60 @@ class MobileChatDatabaseTests(unittest.TestCase):
         review = details["whatsapp_parser_manifest"]["database_review"]
         self.assertEqual(review["jid_table_candidates"], ["messages"])
         self.assertEqual(review["table_inventory"][0]["jid_column_candidates"], ["remote_jid"])
+
+    def test_inventory_quotes_table_names_and_keeps_committed_wal_changes(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.executescript(
+                'CREATE TABLE "대화 ""백업""" (chat_id, body);'
+                'INSERT INTO "대화 ""백업""" VALUES (1, 1), (2, 2);'
+                'PRAGMA wal_checkpoint(TRUNCATE);'
+                'DELETE FROM "대화 ""백업""" WHERE chat_id=1;'
+            )
+            wal = self.path.with_name(self.path.name + "-wal")
+            original = self.path.read_bytes(), wal.read_bytes()
+            details = collect_chat_app_database_inventory(self.path).details
+            self.assertEqual(original, (self.path.read_bytes(), wal.read_bytes()))
+        table, = details["table_summaries"]
+        self.assertEqual((table["table"], table["row_count"], table["columns"]), ('대화 "백업"', 1, ["chat_id", "body"]))
+        self.assertTrue(table["message_table_candidate"])
+
+    def test_unreadable_schema_is_not_an_empty_database(self) -> None:
+        from rapidtriage.core.artifacts import run_artifact_collection
+
+        root = self.path.parent
+        path = root / "data/data/com.whatsapp/databases/msgstore.db"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"SQLite format 3\x00" + bytes(120))
+        payload = run_artifact_collection(root, kind="mobile-export", use_cache=False)
+        self.assertEqual(payload["summary"]["collection_status"], "unreadable-partial")
+        self.assertEqual(payload["summary"]["parser_error_count"], 1)
+        details = next(row["details"] for row in payload["artifacts"] if row["artifact_type"] == "mobile-chat-database")
+        self.assertTrue(details["validation_checks"]["sqlite_error"])
+        self.assertIsNone(details["validation_checks"]["message_table_candidate_count"])
+        self.assertFalse(details["whatsapp_parser_manifest"]["database_review"]["present"])
+
+    def test_damaged_table_does_not_hide_the_next_count(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.executescript(
+                "PRAGMA page_size=4096;"
+                "CREATE TABLE message (chat_id, text_data);"
+                "CREATE TABLE messages (chat_id, body);"
+                "INSERT INTO messages VALUES (1, 2);"
+            )
+            page = connection.execute("SELECT rootpage FROM sqlite_master WHERE name='message'").fetchone()[0]
+        with self.path.open("r+b") as source:
+            source.seek((page - 1) * 4096)
+            source.write(bytes(4096))
+        details = collect_chat_app_database_inventory(self.path).details
+        self.assertTrue(details["parser_error"])
+        first, second = details["table_summaries"]
+        self.assertTrue(first["sqlite_error"])
+        self.assertIsNone(first["row_count"])
+        self.assertEqual(second["row_count"], 1)
+
+        with source_damage_sink(lambda *_: None):
+            recovered = collect_chat_app_database_inventory(self.path).details
+        self.assertEqual(recovered["coverage_status"], "partial")
+        self.assertIn("읽을 수 있는 행", recovered["count_scope_note"])
+        self.assertEqual(recovered["table_summaries"][1]["row_count"], 1)
