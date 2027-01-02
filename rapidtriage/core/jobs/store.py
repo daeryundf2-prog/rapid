@@ -966,6 +966,7 @@ class RunJobStore:
             )
             return
         jobs: dict[str, RunJob] = {}
+        originals: dict[str, object] = {}
         conflicts: set[str] = set()
         problems: builtins.list[str] = []
         payload: object = None
@@ -983,11 +984,13 @@ class RunJobStore:
             except (AttributeError, TypeError, ValueError, OverflowError) as exc:
                 problems.append(f"record {index}: {type(exc).__name__}: {exc}")
                 continue
-            if job.run_id in jobs and jobs[job.run_id] != job:
+            # A legacy record gets fresh timestamps and a creation event on each read.
+            if job.run_id in jobs and originals[job.run_id] != record and jobs[job.run_id] != job:
                 problems.append(f"record {index}: conflicting run id")
                 conflicts.add(job.run_id)
             else:
                 jobs[job.run_id] = job
+                originals[job.run_id] = record
         for run_id in conflicts:
             del jobs[run_id]
         if problems and not self._set_damaged_state_aside(self._state_path, problems, kept=len(jobs)):
@@ -996,7 +999,8 @@ class RunJobStore:
         legacy_removed = [dict(record) for record in removed if isinstance(record, Mapping)] if isinstance(removed, list) else []
         # runs.json written before the removal log: move its records to the log (once; the
         # rewrite below drops them from runs.json).
-        changed = bool(legacy_removed)
+        # After a successful backup, save the usable rows once, even if none was running.
+        changed = bool(legacy_removed or (problems and jobs))
         if legacy_removed:
             with self._lock:
                 self._append_jsonl_locked(self.removed_runs_log_path, self._removed, legacy_removed)

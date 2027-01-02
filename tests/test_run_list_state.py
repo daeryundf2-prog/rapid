@@ -220,6 +220,15 @@ class DamagedListTests(RunListTests):
         (kept,) = self.corrupt_files()
         self.assertEqual(kept.read_bytes(), content)
         self.assertIn("1건", store.state_notices[0])
+        self.assertEqual([job.run_id for job in self.store().list()], ["good"])
+        self.assertEqual(self.corrupt_files(), [kept])
+
+    def test_identical_legacy_records_without_timestamps_are_one_run(self) -> None:
+        record = {"run_id": "same", "status": "completed", "request": {"root": "자료", "mode": "fraud"}}
+        self.state.write_text(json.dumps({"runs": [record, record]}), encoding="utf-8")
+        store = self.store()
+        self.assertEqual([job.run_id for job in store.list()], ["same"])
+        self.assertEqual(store.state_notices, ())
 
     def test_a_conflicting_id_never_replaces_another_run_on_restart(self) -> None:
         good = {"run_id": "good", "status": "running", "request": {"root": "가", "mode": "fraud"}}
