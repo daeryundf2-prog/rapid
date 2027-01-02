@@ -383,7 +383,10 @@ def write_package(
         package = _Package(temporary, manifest())
         for _piece in package.add(CASE_NAME, [case], packed=False):
             pass
-        done = copied
+        # A database copy includes committed WAL pages absent from the planned file size.
+        packed_bytes = sum(member.size for member in members)
+        hash_work = packed_bytes // 3
+        total = copied + packed_bytes + hash_work
         digests: dict[str, tuple[int, str]] = {}
         streams = {f"images/{number}": hashlib.sha256() for number in range(1, len(plan.images) + 1)}
         with closing(_read_ahead(members)) as ahead:
@@ -408,7 +411,7 @@ def write_package(
                 stop_if(cancelled)
                 whole.update(piece)
                 size += len(piece)
-                progress("파일 전체의 SHA-256 계산", done + plan.size // 3 * size // length, total)
+                progress("파일 전체의 SHA-256 계산", done + hash_work * size // length, total)
         evidence = {item["citation_id"]: item for item in plan.case["evidence"]}  # type: ignore[attr-defined]
         notes: list[str] = []
         for number, image in enumerate(plan.images, start=1):

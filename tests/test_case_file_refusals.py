@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from rapidtriage.core.case_db.schema import apply_schema
 from rapidtriage.core.case_package import (
     PackageError,
     plan_export,
@@ -92,6 +93,25 @@ def _plan(tmp_path: Path, files: dict[str, bytes] | None = None) -> send.ExportP
 
 def _write(plan: send.ExportPlan, target: Path) -> dict[str, object]:
     return write_package(plan, target, actor="", created_at="", progress=lambda *_a: None, cancelled=threading.Event())
+
+
+def test_progress_counts_the_snapshot_with_committed_wal_pages(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "rapidtriage-run-summary.json").write_bytes(b"{}")
+    db = run / "rapidtriage-case.db"
+    target = _usb(tmp_path) / "a.rapidcase"
+    seen = []
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        apply_schema(connection)
+        connection.commit()
+        plan = plan_export({"case": {"case_number": "1"}, "evidence": []}, [RunToSend("r", run, "E-1")], [], extracted=True)
+        write_package(plan, target, actor="", created_at="", progress=lambda _, done, total: seen.append((done, total)), cancelled=threading.Event())
+        with zipfile.ZipFile(target) as archive:
+            assert archive.getinfo("runs/1/rapidtriage-case.db").file_size > db.stat().st_size
+    assert all(done <= total for done, total in seen)
+    assert seen[-1][0] == seen[-1][1]
 
 
 def test_export_preserves_files_on_both_sides_of_the_read_limit(tmp_path: Path) -> None:
