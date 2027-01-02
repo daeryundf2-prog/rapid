@@ -13,15 +13,31 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
-from ..core.audit import audit_path_for
+from ..core.audit import audit_path_for, compute_sha256
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
 from ..core.evidence_text import PLAIN_ERRORS, json_text
+from ..core.json_stream import read_member
 from ..core.local_paths import path_within
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 
 
 def resolved_path(value: str | Path) -> Path:
     return Path(value).expanduser().resolve()
+
+
+def _unchanged_reports(outputs: tuple[Path, ...]) -> bool:
+    """A scan may refresh its own reports in the input folder when the previous audit still matches."""
+    *reports, audit = outputs
+    if not reports or audit != audit_path_for(reports[0]):
+        return False
+    try:
+        recorded = read_member(audit, "integrity")["generated_outputs"]
+        return len(recorded) == len(reports) and all(
+            path.stat().st_nlink == 1 and row["path"] == str(path) and row["sha256"] == compute_sha256(path)
+            for path, row in zip(reports, recorded)
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def check_output_paths(parser: argparse.ArgumentParser, outputs: tuple[Path, ...], inputs: Iterable[Path]) -> None:
@@ -49,8 +65,11 @@ def check_output_paths(parser: argparse.ArgumentParser, outputs: tuple[Path, ...
             if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG) or getattr(exc, "winerror", None) == 206:
                 continue
             parser.error(f"원본 파일을 확인할 수 없습니다. {exc}")
+        if stat.S_ISDIR(original.st_mode) and any(path_within(str(target), str(source)) for target, _ in destinations):
+            if not _unchanged_reports(outputs):
+                parser.error(f"결과나 감사 기록이 증거 폴더 안의 기존 파일을 덮어씁니다. 다른 이름을 지정하세요. {source}")
         for target, destination in destinations:
-            if os.path.samestat(destination, original) or (stat.S_ISDIR(original.st_mode) and path_within(str(target), str(source))):
+            if os.path.samestat(destination, original):
                 parser.error(f"결과나 감사 기록이 원본 파일 또는 추출한 파일을 덮어씁니다. 다른 이름을 지정하세요. {target}")
 
 

@@ -110,6 +110,19 @@ class RapidTriageSourcePathTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             self.assertFalse(output.exists())
 
+    def test_refreshing_a_scan_inside_its_root_preserves_a_changed_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "list.json"
+            args = ["files", str(root), "--output", str(output)]
+            self.assertEqual(main(args), 0)
+            self.assertEqual(main(args), 0)
+            output.write_bytes(b"other content")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                main(args)
+            self.assertEqual(error.exception.code, 2)
+            self.assertEqual(output.read_bytes(), b"other content")
+
     def test_relative_source_path_resolves_inside_allowed_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "analysis"
