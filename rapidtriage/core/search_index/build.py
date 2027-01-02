@@ -181,6 +181,8 @@ def _index_documents(
                     incomplete = LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP
                 elif loaded is None:
                     incomplete = DOC_BODY_UNAVAILABLE_SKIP if admitted else OUTSIDE_ROOTS_DOC_SKIP
+            elif loaded is None and status in ("error", "cancelled", "too-large", "encrypted", "binary-rejected", "unsupported"):
+                incomplete = "doc-body-not-extracted"
             body, body_cut = loaded if loaded is not None else (None, False)
             doc = flatten_doc(ctx, index, row, body, body_cut=body_cut)
             if incomplete:

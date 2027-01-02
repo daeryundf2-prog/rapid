@@ -493,6 +493,21 @@ class SearchIndexMutationTests(unittest.TestCase):
             self.assertEqual((page["total"], page["total_exact"]), expected)
             self.assertEqual((item["count"], item["count_exact"]), expected)
 
+    def test_unread_document_status_is_distinct_from_confirmed_empty_text(self) -> None:
+        output = Path(self.summary["outputs"]["docs"])
+        statuses = ["error", "cancelled", "too-large", "encrypted", "binary-rejected", "unsupported", "no-text", "empty"]
+        docs = [dict(path=f"{status}.txt", kind="txt", text_status=status) for status in statuses]
+        output.write_text(json.dumps({"candidates": docs}), encoding="utf-8")
+        build_search_index(self.run_dir, self.summary)
+        meta = index_meta(self.index)
+        q = "in:docs NOT missingword"
+        result = run_query(self.index, meta, QueryRequest(q), budget=Budget(15))
+        self.assertEqual([row["path"] for row in result["rows"]], ["no-text.txt", "empty.txt"])
+        self.assertFalse(result["page"]["total_exact"])
+        terms = [{"q": q}, {"q": "in:docs path:*.txt"}, {"q": "in:docs path:empty.txt NOT missingword"}]
+        counts = run_count(self.index, meta, terms, SearchOptions(), offset=0, budget=Budget(15))
+        self.assertEqual([(item["count"], item["count_exact"]) for item in counts["items"]], [(2, False), (8, True), (1, True)])
+
     def test_stored_document_text_survives_leading_and_embedded_nuls(self) -> None:
         output = Path(self.summary["outputs"]["docs"])
         rows = [dict(path=f"note{i}.txt", kind="txt", text_status="ok") for i in range(2)]
