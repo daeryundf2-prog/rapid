@@ -116,7 +116,7 @@ class ParserVersionReuseTests(unittest.TestCase):
             ("artifacts.generic.constants.PARSER_VERSION", "generic-documents-v7", "generic-documents"),
             ("artifacts.kakaotalk_messages.PARSER_VERSION", "kakaotalk-windows-messages-v1", "kakaotalk-windows"),
             ("artifacts.linux.PARSER_VERSION", "linux-system-v2", "linux-system"),
-            ("artifacts.macos.PARSER_VERSION", "macos-system-v5", "macos-system"),
+            ("artifacts.macos.PARSER_VERSION", "macos-system-v6", "macos-system"),
             ("artifacts.media.constants.PARSER_VERSION", "media-image-v6", "media-image"),
             ("artifacts.memory.constants.PARSER_VERSION", "memory-volatility-v4", "memory-volatility"),
             ("artifacts.mobile.adb_backup.PARSER_VERSION", "android-adb-backup-v1", "mobile-export"),
@@ -315,7 +315,7 @@ class ParserVersionReuseTests(unittest.TestCase):
     def test_resume_reads_windows_records_again_after_their_readers_were_corrected(self) -> None:
         """The readers of this list were complete in their older version and gave another result for the same evidence."""
         older = {
-            "browser": ("browser.constants.PARSER_VERSION", "windows-browser-v11"),
+            "browser": ("browser.constants.PARSER_VERSION", "windows-browser-v12"),
             "eventlog": ("eventlog.constants.PARSER_VERSION", "eventlog-normalized-v24"),
             "windows-execution": ("execution.constants.PARSER_VERSION", "windows-execution-v19"),
             "windows-filesystem": ("filesystem.constants.PARSER_VERSION", "windows-filesystem-v13"),

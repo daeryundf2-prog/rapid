@@ -134,7 +134,7 @@ class RapidTriageSqliteWalPreviewTests(unittest.TestCase):
             self.assertTrue(Path(payload["outputs"]["markdown"]).is_file())
             self.assertTrue(Path(payload["safe_copy"]["analysis_database_path"]).is_file())
 
-        self.assertEqual(payload["profile_version"], "sqlite-wal-recovery-mvp-preview-v1")
+        self.assertEqual(payload["profile_version"], "sqlite-wal-recovery-mvp-preview-v2")
         self.assertEqual(payload["wal"]["status"], "parsed")
         self.assertEqual(payload["wal"]["header"]["page_size"], 1024)
         self.assertEqual(payload["wal"]["estimated_frame_count"], 1)
