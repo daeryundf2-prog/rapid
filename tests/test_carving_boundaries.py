@@ -163,6 +163,25 @@ class SqliteTests(unittest.TestCase):
         data = self.database()
         self.assertEqual(carve(data + SLACK, "sqlite"), [(0, len(data), "length-field")])
 
+    def test_wal_page_one_frames_are_not_standalone_databases(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "x.db"
+            with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as connection:
+                connection.execute("PRAGMA page_size=1024")
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("CREATE TABLE t(a)")
+                connection.execute("INSERT INTO t VALUES ('한글')")
+                connection.execute("PRAGMA user_version=2")
+                wal = Path(f"{path}-wal").read_bytes()
+            database = path.read_bytes()
+        frames = [at + 24 for at in range(32, len(wal), 1024 + 24) if wal[at : at + 4] == b"\0\0\0\1"]
+        self.assertGreaterEqual(len(frames), 2)
+        self.assertEqual(
+            carve(wal + database, "sqlite"),
+            [(at, at, "false-positive-rejected") for at in frames] + [(len(wal), len(wal) + len(database), "length-field")],
+        )
+        self.assertEqual(carve(wal[:56] + database, "sqlite"), [(56, 56 + len(database), "length-field")])
+
     def test_size_left_by_an_old_writer_is_not_the_length(self) -> None:
         data = self.database()
         for name, field in (("never written", bytes(4)), ("stale", (1).to_bytes(4, "big"))):

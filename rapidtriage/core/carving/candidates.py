@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import struct
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -18,6 +19,12 @@ from ..recovery import (
     VALIDATION_UNVERIFIED,
     build_recovery_record,
 )
+from ..sqlite_wal.constants import (
+    SQLITE_WAL_FRAME_HEADER_SIZE,
+    SQLITE_WAL_HEADER_SIZE,
+    SQLITE_WAL_MAGIC_VALUES,
+)
+from ..sqlite_wal.wal_frames import wal_checksum
 from .allocation import UNKNOWN
 from .signatures import (
     CARVED_FAMILIES,
@@ -31,6 +38,7 @@ from .signatures import (
     STATUS_REJECTED,
     STATUS_TEXT_BOUNDARY,
     CarvingSignature,
+    _sqlite_page_size,
 )
 
 # Rejections that mean "the bytes after this offset are the same unterminated header block":
@@ -136,6 +144,38 @@ def carved_family(kind: str) -> dict[str, object]:
     return fields
 
 
+def _sqlite_wal_frame(handle, offset: int, probe: bytes, file_size: int) -> bool:
+    """Check page one's salt and rolling checksum against the WAL header or the immediately preceding frame."""
+    start = offset - SQLITE_WAL_FRAME_HEADER_SIZE
+    page_size = _sqlite_page_size(probe)
+    if page_size is None or start < SQLITE_WAL_HEADER_SIZE or offset + page_size > file_size:
+        return False
+    handle.seek(start - SQLITE_WAL_HEADER_SIZE)
+    header = handle.read(SQLITE_WAL_HEADER_SIZE)
+    frame = handle.read(SQLITE_WAL_FRAME_HEADER_SIZE)
+    if len(header) != SQLITE_WAL_HEADER_SIZE or len(frame) != SQLITE_WAL_FRAME_HEADER_SIZE:
+        raise OSError("short read before SQLite page one")
+    if frame[:4] != b"\0\0\0\1":
+        return False
+    if int.from_bytes(header[:4], "big") not in SQLITE_WAL_MAGIC_VALUES or int.from_bytes(header[8:12], "big") != page_size:
+        previous = start - page_size - SQLITE_WAL_FRAME_HEADER_SIZE
+        if previous < 0:
+            return False
+        handle.seek(previous)
+        header = handle.read(SQLITE_WAL_FRAME_HEADER_SIZE)
+        if len(header) != SQLITE_WAL_FRAME_HEADER_SIZE:
+            raise OSError("short read in previous SQLite WAL frame")
+    if header[-16:-8] != frame[8:16]:
+        return False
+    handle.seek(offset)
+    page = handle.read(page_size)
+    if len(page) != page_size:
+        raise OSError("short read in SQLite WAL frame")
+    seed = struct.unpack(">II", header[-8:])
+    expected = struct.unpack(">II", frame[16:])
+    return any(wal_checksum(frame[:8] + page, order, seed) == expected for order in ("<", ">"))
+
+
 def _build_candidate_entry(
     handle,
     *,
@@ -159,6 +199,8 @@ def _build_candidate_entry(
         probe = handle.read(min(signature.probe_bytes, file_size - offset))
     probe = probe[: max(0, min(len(probe), file_size - offset))]
     rejection = _safe_call(signature.validator, probe) if signature.validator else None
+    if rejection is None and signature.kind == "sqlite" and _sqlite_wal_frame(handle, offset, probe, file_size):
+        rejection = "sqlite-wal-frame"
     if rejection is not None:
         if rejection.startswith("truncated-") and offset + len(probe) >= file_size:
             return None  # a header cut by the end of the file is not a false positive (silent)

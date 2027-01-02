@@ -33,9 +33,9 @@ from .sources import (
 )
 
 CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v3"
-CARVE_RESULT_REVISION = 3
+CARVE_RESULT_REVISION = 4
 """What carving finds in the same bytes: raised when a format is read differently (2: EML header names in any letter case, MIME
-boundaries, 3: Office parts beyond the ZIP probe). Re-scan when the selected formats changed since the checkpoint (1 if absent)."""
+boundaries, 3: Office parts beyond the ZIP probe, 4: SQLite WAL frames)."""
 CARVE_CHECKPOINT_NAME = "rapidtriage-carve.checkpoint.json"
 CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
 _UNREAD_REASONS = ("read-error:", "stat-error:", "scan-io-error:")
@@ -254,6 +254,10 @@ def _load_checkpoint(
     _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
         _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
+    if result_revision(state) == 3 and not any(
+        row["kind"] == "sqlite" and row["status"] != STATUS_REJECTED for row in state["entries"]
+    ):
+        state["result_revision"] = 4
     if missing:
         unreadable = {
             row["path"] for row in state.get("skipped", [])
