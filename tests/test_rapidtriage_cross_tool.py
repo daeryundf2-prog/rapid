@@ -9,10 +9,38 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.cli import main
-from rapidtriage.core.cross_tool import build_cross_tool_validation_report
+from rapidtriage.core.cross_tool import (
+    CrossToolValidationError,
+    build_cross_tool_validation_report,
+)
 
 
 class RapidTriageCrossToolTests(unittest.TestCase):
+    def test_report_cannot_change_an_input_or_a_file_in_the_evidence_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            rapid, reference, review = root / "rapid.json", root / "export.csv", root / "review.txt"
+            folder = root / "자료"
+            folder.mkdir()
+            source = folder / "기록.bin"
+            rapid.write_bytes(b'[{"path":"a"}]')
+            reference.write_bytes(b"path\na\n")
+            review.write_bytes(b"review")
+            source.write_bytes(b"original")
+            linked = root / "linked.json"
+            linked.hardlink_to(source)
+            before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+            for target in (rapid, reference, review, source, folder / "new.json", linked):
+                with self.assertRaises(CrossToolValidationError, msg=target.name):
+                    build_cross_tool_validation_report(
+                        rapid_output=rapid,
+                        reference_outputs={"export": reference},
+                        source_evidence=iter([source if target == source else folder]),
+                        independent_reports=iter([review]),
+                        output=target,
+                    )
+            self.assertEqual({path: path.read_bytes() for path in root.rglob("*") if path.is_file()}, before)
+
     def test_cross_tool_validate_compares_nested_usn_state_replay_transitions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
