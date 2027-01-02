@@ -87,6 +87,18 @@ class MailAttachmentParityTests(unittest.TestCase):
                     self.assertEqual((message["attachment_count"], message["inline_attachment_count"]), (len(files) - inline, inline), reader)
                     self.assertEqual(sum(row.artifact_type == "email-attachment" for row in records), len(files), reader)
 
+    def test_readpst_continues_after_a_damaged_attachment_header(self) -> None:
+        envelope = b"From - Mon Jan 15 10:30:00 2024\r\n"
+        broken = b"Content-Disposition: attachment; filename*=utf-8\x00''a.txt\r\n\r\nbad\r\n"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "mbox").write_bytes(envelope + HEAD + TEXT + envelope + HEAD + broken + envelope + HEAD + PDF % b"attachment")
+            rows, counts = normalize_readpst_tree(root, base={"source_path": "a.pst"})
+        self.assertEqual((counts["messages"], counts["errors"]), (2, 1))
+        messages = [row.details for row in rows if row.artifact_type == "email-message"]
+        self.assertEqual([row["export_item"] for row in messages], ["mbox#1", "mbox#3"])
+        self.assertEqual(listed(messages[1]), [PDF_ROW])
+
     def test_the_transfer_rule_counts_a_pdf_marked_inline(self) -> None:
         self.assertFalse(attachment_inline({"content_type": "application/pdf", "content_disposition": "inline"}))
         self.assertTrue(attachment_inline({"content_type": "image/png", "content_disposition": "inline"}))

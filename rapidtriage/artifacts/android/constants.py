@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-PARSER_VERSION = "android-apk-v5"
+PARSER_VERSION = "android-apk-v6"
 PROVIDER_NAME = "android-apk-artifacts"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 ANDROID_NAMESPACE = "{http://schemas.android.com/apk/res/android}"

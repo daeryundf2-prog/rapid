@@ -126,6 +126,27 @@ class MarksFollowTests(unittest.TestCase):
                     # WHY: evidence: the corrected row can as well be the one that had moved the values of the others out of the shared ones.
                     self.assertEqual(self.follow(read_again(new), old, earlier_version=earlier), {n: n for n in (0, 1, 3, 4, 5)})
 
+    def test_only_unchanged_evidence_keeps_its_mark_when_rows_move(self) -> None:
+        old: list[Row] = [
+            {"artifact_type": "recycle-bin-entry", "path": "$I1", "details": {"recovery": {"confidence": "high"}}},
+            {"artifact_type": "eventlog-logon-session", "path": "Security.xml", "details": {"session_status": "closed"}},
+            {"artifact_type": "browser-history", "path": "History", "details": {"query_hint": "C"}},
+            {"artifact_type": "email-message", "path": "mail.eml", "details": {"date_utc": "2024-05-01T01:30:00"}},
+            message(1),
+        ]
+        new = read_again(old)
+        for row, fields in zip(new[:4], (
+            {"recovery": {"confidence": "low"}},
+            {"session_status": "open-or-not-observed"},
+            {"query_hint": "C++"},
+            {"date_utc": "2024-04-30T16:30:00+00:00"},
+        ), strict=True):
+            row["details"].update(fields)  # type: ignore[attr-defined]
+        new.insert(0, message(2))
+        for earlier in (False, True):
+            with self.subTest(earlier=earlier):
+                self.assertEqual(self.follow(old, new, earlier_version=earlier), {4: 5})
+
     def test_a_value_that_changed_in_every_row_moves_no_mark(self) -> None:
         """The value stands in no row of the case DB: all rows share it, before and after."""
         old = [message(n) for n in range(4)]

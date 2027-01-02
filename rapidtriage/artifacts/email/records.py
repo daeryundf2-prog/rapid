@@ -111,13 +111,14 @@ def build_message_record(
     source_path = str(path)
     body_preview, body_hash, body_truncated = message_body_summary(message)
     message_id = header_value(message, "Message-ID")
+    truncated = bool(extra_details and (extra_details.get("message_bytes_truncated") or extra_details.get("message_incomplete")))
     attachments = attach_email_attachment_locators(
         path,
         source_hashes,
         source_format=source_format,
         message_index=source_index + 1,
         message_id=message_id,
-        attachments=attachment_summaries(message, raw=raw, raw_offset=raw_offset),
+        attachments=attachment_summaries(message, raw=raw, raw_offset=raw_offset, truncated=truncated),
     )
     attachment_locator_profile = email_attachment_locator_profile(
         source_path=path,

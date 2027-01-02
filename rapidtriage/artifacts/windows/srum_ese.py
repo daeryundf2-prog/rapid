@@ -213,17 +213,38 @@ def is_srum_data_table(name: str) -> bool:
     return not name.startswith("MSys")
 
 
-def srum_id_map(tables: Iterable[EseTable], db: EseDatabase) -> dict[int, dict[str, object]]:
-    """``IdIndex`` -> SruDbIdMapTable row (a live row before a deleted one): what AppId and UserId numbers point at."""
-    live: dict[int, dict[str, object]] = {}
-    deleted: dict[int, dict[str, object]] = {}
+def _same_mapping(first: Mapping[str, object], other: Mapping[str, object]) -> bool:
+    if first.get("IdType") != other.get("IdType"):
+        return False
+    a, b = first.get("IdBlob"), other.get("IdBlob")
+    if a == b:
+        return True
+    if first.get("IdType") == 3 or not isinstance(a, bytes) or not isinstance(b, bytes):
+        return False
+    try:
+        return a.decode("utf-16le").rstrip("\0").lower() == b.decode("utf-16le").rstrip("\0").lower()
+    except UnicodeDecodeError:
+        return False
+
+
+def srum_id_map(tables: Iterable[EseTable], db: EseDatabase) -> dict[int, dict[str, object] | str]:
+    """Map each IdIndex to its unique live value or the reason it cannot identify usage."""
+    entries: dict[int, dict[str, object] | str] = {}
     for table in tables:
         if table.name == SRUM_ID_MAP_TABLE:
             for node, row, _markers in db.iter_table_rows(table):
                 index = row.get("IdIndex")
-                if isinstance(index, int):
-                    (deleted if node.deleted else live).setdefault(index, row)
-    return deleted | live
+                if not isinstance(index, int):
+                    continue
+                if node.deleted:
+                    entries.setdefault(index, "deleted-id-map")
+                    continue
+                previous = entries.get(index)
+                if previous is None or previous == "deleted-id-map":
+                    entries[index] = row
+                elif isinstance(previous, dict) and not _same_mapping(previous, row):
+                    entries[index] = "ambiguous-id-map"
+    return entries
 
 
 def srum_row_limits(row_counts: Mapping[str, int], limit: int) -> dict[str, int]:

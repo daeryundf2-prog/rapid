@@ -91,6 +91,50 @@ class TimestampTests(unittest.TestCase):
 class ExportEncodingTests(unittest.TestCase):
     """regedit writes UTF-16LE with a BOM (version 5.00) or ANSI text (REGEDIT4)."""
 
+    def test_delete_directives_and_comments_are_not_services_or_devices(self) -> None:
+        text = (
+            "[-HKLM\\SYSTEM\\ControlSet002\\Services\\Gone]\n"
+            '[HKLM\\SYSTEM\\MountedDevices]\n'
+            '"\\\\DosDevices\\\\E:"=-\n'
+            '; "old"="comment"\n'
+            '@="default"\n'
+            '"\\\\DosDevices\\\\F:"=hex:01,02,03,04,00,00,10,00,00,00,00,00\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "devices.reg").write_text(text, encoding="utf-16")
+            rows = list(collect_registry_export_hints(Path(tmp)))
+        self.assertEqual(rows[0].details["service_count"], 0)
+        self.assertEqual(rows[0].details["mounted_device_count"], 1)
+        self.assertEqual([r.details["drive_letter"] for r in rows[1:]], [r"\DosDevices\F:"])
+
+    def test_mounted_devices_export_counts_the_value_and_not_its_key(self) -> None:
+        text = (
+            "Windows Registry Editor Version 5.00\r\n\r\n"
+            "[HKEY_LOCAL_MACHINE\\SYSTEM\\MountedDevices]\r\n"
+            '"\\\\DosDevices\\\\E:"=hex:01,02,03,04,00,00,10,00,00,00,00,00\r\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for extra in ("", '\r\n[HKEY_LOCAL_MACHINE\\SYSTEM\\Select]\r\n"Current"=dword:00000001\r\n'):
+                with self.subTest(extra=extra):
+                    Path(tmp, "mounted.reg").write_text(text + extra, encoding="utf-16")
+                    summary, device = collect_registry_export_hints(Path(tmp))
+                    self.assertEqual(summary.details["mounted_device_count"], 1)
+                    self.assertEqual(device.details["drive_letter"], r"\DosDevices\E:")
+
+    def test_single_system_branch_is_collected_for_each_control_set(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for control_set in (r"SYSTEM\CurrentControlSet", r"SYSTEM\ControlSet001", r"SYSTEM\controlset002", r"Offline\ControlSet001"):
+                for key, name, field, expected in (
+                    (r"Control\ComputerName\ComputerName", "ComputerName", "computer_names", ["Lab"]),
+                    (r"Control\TimeZoneInformation", "TimeZoneKeyName", "time_zones", ["Lab"]),
+                    (r"Services\Sample", "DisplayName", "service_count", 1),
+                ):
+                    with self.subTest(control_set=control_set, key=key):
+                        text = f'[HKEY_LOCAL_MACHINE\\{control_set}\\{key}]\r\n"{name}"="Lab"\r\n'
+                        Path(tmp, "system.REG").write_text(text, encoding="utf-16")
+                        rows = list(collect_registry_export_hints(Path(tmp)))
+                        self.assertEqual([r.details[field] for r in rows if r.artifact_type == "windows-os-account-summary"], [expected])
+
     def test_text_without_a_bom_is_not_read_as_utf16(self) -> None:
         text = "REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\X]\r\n"
         self.assertEqual(len(text) % 2, 0)

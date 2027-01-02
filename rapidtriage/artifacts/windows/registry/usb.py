@@ -19,6 +19,7 @@ USB_DEVICE_PROPERTY_FIELDS = {
 }
 DEVICE_CLASS_DISK = "{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
 DEVICE_CLASS_VOLUME = "{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}"
+_UsbIndex = dict[str, list[dict[str, str]]]
 
 
 def parse_usbstor_device_class(name: str) -> dict[str, str]:
@@ -82,25 +83,16 @@ def match_usbstor_to_usb(
     serial_core: str,
     container_id: str,
     usb_by_serial: Mapping[str, Sequence[Mapping[str, str]]],
-    usb_by_parent_prefix: Mapping[str, Mapping[str, str]],
+    usb_by_parent_prefix: Mapping[str, Sequence[Mapping[str, str]]],
     usb_by_container: Mapping[str, Sequence[Mapping[str, str]]],
     *,
     full_serial: str = "",
 ) -> tuple[Mapping[str, str], str, list[Mapping[str, str]]]:
     """Join a USBSTOR instance to its Enum\\USB parent: ``(usb_entry, join_method, ambiguous)``.
 
-    Order: exact serial, truncated serial prefix (USBSTOR clips long serials), the USB
-    instance's ParentIdPrefix (OS-generated ``7&...&0`` serials), then a ContainerID shared by
-    exactly one VID/PID. A serial is not an identity on its own: different devices can report
-    the same serial, so every Enum\\USB instance carrying it is kept and, when they disagree on
-    VID/PID, the USBSTOR ContainerID decides. Without a deciding ContainerID nothing is joined,
-    ``join_method`` is ``"ambiguous-serial"`` and the competing instances are returned.
-    A serial (or ParentIdPrefix) join is cross-checked against the USBSTOR ContainerID: when
-    that ContainerID names a different VID/PID in the same hive, nothing is joined,
-    ``join_method`` is ``"conflict-serial-vs-container-id"`` and both sides are returned. The
-    same holds when the serial's candidates and the ContainerID's candidates are disjoint sets.
-    A ContainerID shared by several VID/PIDs yields ``"ambiguous-container-id"`` with every
-    candidate. ``join_method`` is ``""`` when nothing matched.
+    Try the serial, its clipped prefix, then ParentIdPrefix. ContainerID can
+    distinguish instances even of one model. Keep competing instances when
+    these identifiers disagree or more than one device fits.
     """
     container_lower = container_id.lower()
     container_candidates = list(usb_by_container.get(container_lower, [])) if container_id else []
@@ -109,65 +101,30 @@ def match_usbstor_to_usb(
     ]
     container_candidates = container_storage or container_candidates
 
-    def checked(
-        entry: Mapping[str, str], method: str, alternatives: Sequence[Mapping[str, str]]
-    ) -> tuple[Mapping[str, str], str, list[Mapping[str, str]]]:
-        if entry.get("container_id", "") == container_lower or not container_candidates:
-            return entry, method, []
-        rivals = [
-            item for item in container_candidates if (item["vid"], item["pid"]) != (entry["vid"], entry["pid"])
-        ]
-        if not rivals:
-            return entry, method, []
-        kept = list(alternatives) or [entry]
-        return {}, "conflict-serial-vs-container-id", kept + [item for item in rivals if item not in kept]
-
-    def resolve(candidates: Sequence[Mapping[str, str]], method: str) -> tuple[Mapping[str, str], str] | None:
-        if not candidates:
-            return None
-        same_container = (
-            [entry for entry in candidates if entry.get("container_id", "") == container_lower]
-            if container_lower
-            else []
-        )
-        if len({(entry["vid"], entry["pid"]) for entry in candidates}) == 1:
-            return (same_container or candidates)[0], method
-        if same_container and len({(entry["vid"], entry["pid"]) for entry in same_container}) == 1:
-            return same_container[0], f"{method}+container-id"
-        return None
-
     serial_lower = serial_core.lower()
-    ambiguous: list[Mapping[str, str]] = []
-    exact = list(usb_by_serial.get(serial_lower, []))
-    resolved = resolve(exact, "serial")
-    if resolved:
-        return checked(resolved[0], resolved[1], exact)
-    ambiguous.extend(exact)
-    if len(serial_lower) >= 16 and not exact:
-        prefixed = [
+    matches = list(usb_by_serial.get(serial_lower, []))
+    method = "serial"
+    if len(serial_lower) >= 16 and not matches:
+        method = "serial-prefix"
+        matches = [
             entry for name, entries in usb_by_serial.items() if name.startswith(serial_lower) for entry in entries
         ]
-        resolved = resolve(prefixed, "serial-prefix")
-        if resolved:
-            return checked(resolved[0], resolved[1], prefixed)
-        ambiguous.extend(prefixed)
-    for prefix in (full_serial.lower(), serial_lower):
-        if prefix and prefix in usb_by_parent_prefix:
-            return checked(usb_by_parent_prefix[prefix], "parent-id-prefix", [])
-    candidates = container_candidates
-    serial_devices = {(entry["vid"], entry["pid"]) for entry in ambiguous}
-    if serial_devices and candidates and serial_devices.isdisjoint((entry["vid"], entry["pid"]) for entry in candidates):
-        # The serial names other devices than the ContainerID does: the two
-        # identifiers disagree, so neither side is picked and both candidate
-        # sets are kept.
-        return {}, "conflict-serial-vs-container-id", ambiguous + [item for item in candidates if item not in ambiguous]
-    if candidates and len({(entry["vid"], entry["pid"]) for entry in candidates}) == 1:
-        usbstor_first = sorted(candidates, key=lambda entry: entry.get("usb_service", "").lower() != "usbstor")
-        return usbstor_first[0], "container-id", []
-    if ambiguous:
-        return {}, "ambiguous-serial", ambiguous
-    if candidates:
-        return {}, "ambiguous-container-id", candidates
+    if not matches:
+        method = "parent-id-prefix"
+        matches = list(usb_by_parent_prefix.get(full_serial.lower()) or usb_by_parent_prefix.get(serial_lower, []))
+    if matches:
+        same_container = [item for item in matches if container_lower and item["container_id"] == container_lower]
+        if container_candidates and not same_container:
+            return {}, "conflict-serial-vs-container-id", matches + container_candidates
+        if len(matches) == 1:
+            return matches[0], method, []
+        if len(same_container) == 1:
+            return same_container[0], f"{method}+container-id", []
+        return {}, "ambiguous-serial", matches
+    if len(container_candidates) == 1:
+        return container_candidates[0], "container-id", []
+    if container_candidates:
+        return {}, "ambiguous-container-id", container_candidates
     return {}, "", []
 
 
@@ -247,12 +204,12 @@ def _device_interface_times(hive: NativeRegistryHive, ccs: str) -> dict[str, lis
 
 def _usb_parents(
     context: NativeHiveRowContext, ccs: str
-) -> tuple[dict[str, list[dict[str, str]]], dict[str, dict[str, str]], dict[str, list[dict[str, str]]]]:
+) -> tuple[_UsbIndex, _UsbIndex, _UsbIndex]:
     """Enum\\USB instances by serial, by ParentIdPrefix and by ContainerID."""
     hive = context.hive
-    by_serial: dict[str, list[dict[str, str]]] = {}
-    by_parent_prefix: dict[str, dict[str, str]] = {}
-    by_container: dict[str, list[dict[str, str]]] = {}
+    by_serial: _UsbIndex = {}
+    by_parent_prefix: _UsbIndex = {}
+    by_container: _UsbIndex = {}
     usb_root = hive.open_key(f"{ccs}\\Enum\\USB")
     for vid_pid in hive.subkeys(usb_root) if usb_root is not None else []:
         vid_match = re.search(r"VID_([0-9A-Fa-f]{4})", str(vid_pid.name))
@@ -272,7 +229,7 @@ def _usb_parents(
             by_serial.setdefault(str(instance.name).lower(), []).append(entry)
             parent_prefix = registry_text(values.get("ParentIdPrefix")).lower()
             if parent_prefix:
-                by_parent_prefix.setdefault(parent_prefix, entry)
+                by_parent_prefix.setdefault(parent_prefix, []).append(entry)
             if container and "&mi_" not in str(vid_pid.name).lower():
                 by_container.setdefault(container, []).append(entry)
     return by_serial, by_parent_prefix, by_container
@@ -285,11 +242,7 @@ def _usbstor_record(
     instance: NativeRegistryKey,
     mounts: Sequence[Mapping[str, object]],
     interface_times: Sequence[str],
-    usb_parents: tuple[
-        Mapping[str, Sequence[Mapping[str, str]]],
-        Mapping[str, Mapping[str, str]],
-        Mapping[str, Sequence[Mapping[str, str]]],
-    ],
+    usb_parents: tuple[_UsbIndex, _UsbIndex, _UsbIndex],
 ) -> ArtifactRecord:
     hive = context.hive
     serial = str(instance.name)

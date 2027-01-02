@@ -302,8 +302,6 @@ def hash_attachment(attachment: Attachment, entry: dict[str, object]) -> None:
     for block in data:
         digest.update(block)
         size += len(block)
-    if data.size is not None and data.size != size:
-        raise PstError(f"{data.size:,}바이트 중 {size:,}바이트만 저장됨")
     entry.update(size=size, sha256=digest.hexdigest())
 
 
