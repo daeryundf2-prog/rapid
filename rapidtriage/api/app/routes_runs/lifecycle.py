@@ -141,6 +141,8 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
         summary_path = checked_run_summary_path(request.output_dir, label="가져올 처리 작업 출력 폴더")
         try:
             job = store.import_completed_run(summary_path, owner=server_actor())
+        except (RunOutputDirBusy, RunControlConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         # WHY: an imported run's on-demand E01 tree reads its evidence from the image only while a

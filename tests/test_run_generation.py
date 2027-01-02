@@ -3,6 +3,7 @@ from unittest.mock import patch
 import pytest
 
 from rapidtriage.core.jobs.store import RunJobStore, RunRequest
+from tests import crash_log_sandbox  # noqa: F401
 
 
 @pytest.mark.parametrize("failure", ["append_jsonl", "write_text_atomic"])
@@ -35,3 +36,61 @@ def test_rejected_cancellation_has_no_success_transition(tmp_path):
     assert not job.cancellation_requested
     assert job.transition_log[-1]["event_type"] == "running-cancel-failed"
     assert control_path(tmp_path).read_text(encoding="utf-8") == "{"
+
+
+def test_import_refuses_a_folder_while_a_run_rewrites_it(tmp_path):
+    import json
+    from threading import Event
+
+    from fastapi.testclient import TestClient
+
+    from rapidtriage.api.app import create_app
+
+    out = tmp_path / "결과"
+    out.mkdir()
+    summary = out / "rapidtriage-run-summary.json"
+    summary.write_text(json.dumps({"mode": "fraud", "outputs": {}}), encoding="utf-8")
+    store = RunJobStore()
+    client = TestClient(create_app(store, require_auth=False))
+    started, release = Event(), Event()
+
+    def rewrite(*args, **kwargs):
+        started.set()
+        assert release.wait(15)
+        result = {"mode": "hacking", "outputs": {}, "output_dir": str(out)}
+        summary.write_text(json.dumps(result), encoding="utf-8")
+        return result
+
+    with patch("rapidtriage.core.jobs.store.execute_run_request", rewrite):
+        job = store.submit(RunRequest(str(tmp_path / "자료"), "hacking", str(out), overwrite=True))
+        try:
+            assert started.wait(15)
+            response = client.post("/api/runs/import", json={"output_dir": str(out)})
+            assert response.status_code == 409
+            assert store.list() == [job]
+        finally:
+            release.set()
+            store.completion_future(job.run_id).result(timeout=15)
+    assert client.post("/api/runs/import", json={"output_dir": str(out)}).json()["summary"]["mode"] == "hacking"
+
+
+def test_an_import_cannot_replace_a_newer_revision_with_a_stale_read(tmp_path):
+    from rapidtriage.core.jobs import RunControlConflict
+    from rapidtriage.core.run_summary_file import read_run_summary_bytes
+
+    summary = tmp_path / "rapidtriage-run-summary.json"
+    summary.write_bytes(b'{"mode":"fraud","outputs":{}}')
+    store = RunJobStore()
+    first = store.import_completed_run(tmp_path)
+
+    def read_then_replace(path):
+        data = read_run_summary_bytes(path)
+        summary.write_bytes(b'{"mode":"hacking","outputs":{}}')
+        with patch("rapidtriage.core.jobs.store.read_run_summary_bytes", read_run_summary_bytes):
+            store.import_completed_run(tmp_path)
+        return data
+
+    with patch("rapidtriage.core.jobs.store.read_run_summary_bytes", read_then_replace), pytest.raises(RunControlConflict):
+        store.import_completed_run(tmp_path)
+    assert store.get(first.run_id).summary["mode"] == "hacking"
+    assert len(store.import_revisions(first.run_id)) == 1

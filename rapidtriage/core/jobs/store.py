@@ -57,6 +57,7 @@ from .execution import (
 from .jsonl_log import append_jsonl, read_jsonl
 from .output_cache import (
     _invalidate_summary_outputs,
+    file_revision,
     invalidate_output_json_cache,
     read_output_json,
 )
@@ -409,6 +410,10 @@ class RunJobStore:
         :meth:`import_revisions` before the new one is registered.
         """
         summary_path = resolve_run_summary_path(Path(output_dir_or_summary).expanduser())
+        busy = self.busy_output_dir_job(summary_path.parent)
+        if busy:
+            raise RunOutputDirBusy(busy)
+        revision = file_revision(summary_path.stat())
         data = read_run_summary_bytes(summary_path)
         summary = json.loads(data.decode("utf-8"))
         if not isinstance(summary, dict):
@@ -456,6 +461,9 @@ class RunJobStore:
         if output_dir_replaced:
             details["declared_output_dir"] = declared_output_dir
         with self._lock:
+            self._raise_if_output_dir_busy_locked(job)
+            if file_revision(summary_path.stat()) != revision:
+                raise RunControlConflict("가져오는 동안 처리 요약이 바뀌었습니다. 다시 가져오세요.")
             existing = self._jobs.get(run_id)
             if existing is None:
                 append_job_transition(
