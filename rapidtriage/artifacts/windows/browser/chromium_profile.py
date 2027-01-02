@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -509,12 +510,20 @@ def collect_chromium_profile_rows(
     history = profile_dir / "History"
     if history.is_file():
         records.extend(browser_sqlite_rows(context, history, errors, chromium_history_row_reader(context)))
-    cookies = profile_dir / "Network" / "Cookies"
-    legacy = profile_dir / "Cookies"
-    if cookies.is_file():
+    cookie_id = None
+    for cookies in (profile_dir / "Network" / "Cookies", profile_dir / "Cookies"):
+        try:
+            info = cookies.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            errors.append(browser_parse_error_record(context, cookies, reason="쿠키 파일 정보 확인 실패", error=exc))
+            continue
+        # Some Windows filesystems return zero when a file ID is unavailable.
+        if not stat.S_ISREG(info.st_mode) or (info.st_ino and cookie_id == (info.st_dev, info.st_ino)):
+            continue
+        cookie_id = (info.st_dev, info.st_ino)
         records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
-    if legacy.is_file() and (not cookies.is_file() or not legacy.samefile(cookies)):
-        records.extend(browser_sqlite_rows(context, legacy, errors, chromium_cookie_reader(context)))
     for name, reader in (
         ("Login Data", chromium_login_reader),
         ("Login Data For Account", chromium_login_reader),

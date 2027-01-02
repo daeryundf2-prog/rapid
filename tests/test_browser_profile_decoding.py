@@ -8,6 +8,7 @@ Every expected time is worked out from the epoch in the format description, not 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import struct
 import tempfile
@@ -372,6 +373,34 @@ class BookmarkAndExtensionTests(_Temp):
 
 
 class CookieStoreTests(_Temp):
+    def test_unavailable_cookie_file_ids_and_stat_errors_do_not_hide_profile_rows(self) -> None:
+        legacy, current = self.root / "Cookies", self.root / "Network" / "Cookies"
+        current.parent.mkdir()
+        for path, name in ((legacy, "old"), (current, "new")):
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript(f"CREATE TABLE cookies(name, host_key); INSERT INTO cookies VALUES ('{name}', 'example.test');")
+        with closing(sqlite3.connect(self.root / "Login Data")) as db:
+            db.executescript("CREATE TABLE logins(id); INSERT INTO logins VALUES (1);")
+        original = Path.stat
+
+        def stat(path, **kwargs):
+            info = original(path, **kwargs)
+            if path not in (legacy, current):
+                return info
+            if path == blocked:
+                raise PermissionError("sharing violation")
+            return os.stat_result((info.st_mode, 0, *info[2:]))
+
+        for blocked in (None, legacy, current):
+            with self.subTest(blocked=blocked), patch.object(Path, "stat", stat):
+                rows = chromium_profile.collect_chromium_profile_rows(
+                    provider="browser", user="sample", browser="chrome", profile="Default", profile_dir=self.root
+                )
+                self.assertEqual([r.details["name"] for r in rows if r.artifact_type == "browser-cookie"],
+                                 [name for path, name in ((current, "new"), (legacy, "old")) if path != blocked])
+                self.assertEqual([r.artifact_type for r in rows if r.artifact_type != "browser-cookie"],
+                                 ["browser-login"] + (["browser-parse-error"] if blocked else []))
+
     def test_legacy_store_survives_a_separate_or_damaged_network_store(self) -> None:
         legacy, current = self.root / "Cookies", self.root / "Network" / "Cookies"
         current.parent.mkdir()
