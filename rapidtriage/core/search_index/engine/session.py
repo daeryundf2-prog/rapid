@@ -222,10 +222,14 @@ class SearchIndex:
         compiler = Compiler(ctx)
         assert parsed.root is not None
         where, params = compiler.compile(parsed.root)
+        ctx.text_scope = compiler.text_scope(parsed.root)
         hide = [str(hashset_id) for hashset_id in options.hide_hashsets[:MAX_LIST_ITEMS]]
         hidden = compiler.hidden_clause(hide)
         if hidden is not None:
             where = f"({where}) AND NOT ({hidden})"
+            if ctx.uses_text:
+                scope, bindings = ctx.text_scope or ("1", [])
+                ctx.text_scope = f"({scope}) AND NOT ({hidden})", bindings
         prepared = Prepared(where=where, bindings=params, ctx=ctx)
         if row_mode and not ctx.regex_jobs:
             row_compiler = Compiler(ctx, mode="row")

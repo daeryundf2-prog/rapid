@@ -88,19 +88,31 @@ def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
     return True
 
 
-def _partial_text(meta: Mapping[str, object], prepared: Prepared) -> bool:
+def _partial_text(index: SearchIndex, prepared: Prepared) -> bool:
     """A domain can lose every hit to a text cap, so use the requested scope."""
     ctx = prepared.ctx
     if not ctx.uses_text:
         return False
+    meta = index.meta
     summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
     by_domain = summary.get("truncated_by_domain") if isinstance(summary.get("truncated_by_domain"), Mapping) else {}
-    wanted = ctx.domains if ctx.domains is not None else by_domain
-    hits = {str(name): int(count) for name, count in by_domain.items() if name in wanted and isinstance(count, int) and count > 0}
+    hits = {str(name): count for name, count in by_domain.items() if isinstance(count, int) and count > 0}
     if not hits:
         return False
+    if ctx.text_scope is not None:
+        scope, params = ctx.text_scope
+        try:
+            row = index.connection.execute(
+                f"SELECT 1 FROM search_doc d WHERE d.truncated = 1 AND ({scope}) LIMIT 1", params
+            ).fetchone()
+        except sqlite3.OperationalError:
+            if not index.budget.expired():
+                raise
+        else:
+            if row is None:
+                return False
     detail = ", ".join(f"{DOMAIN_LABELS.get(name, name)} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
-    ctx.warn(f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail})")
+    ctx.warn(f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다(색인 전체 기준 {detail})")
     return True
 
 
@@ -200,7 +212,7 @@ def _run_query(
     )
     ctx = prepared.ctx
     partial_times = _partial_times(meta, prepared)
-    partial_text = _partial_text(meta, prepared)
+    partial_text = _partial_text(index, prepared)
     warnings = ctx.warnings
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     warnings.extend(stale_index_warnings(stale_reasons))
@@ -493,7 +505,7 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    partial_text = _partial_text(meta, prepared)
+                    partial_text = _partial_text(index, prepared)
                     item["count_exact"] = not (_partial_times(meta, prepared) or partial_text or rows_not_read(meta) or capped
                                                or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_long_rows:

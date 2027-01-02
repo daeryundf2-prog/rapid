@@ -137,7 +137,7 @@ class CompileContext:
     uses_time: bool = False
     """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
     uses_text: bool = False
-    domains: set[str] | None = None
+    text_scope: tuple[str, list[object]] | None = None
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)
@@ -178,6 +178,30 @@ class Compiler:
         self.ctx = ctx
         self.mode = mode
         self._regex_jobs: dict[int, RegexJob] = {}
+        self._filters: dict[int, tuple[str, list[object]]] = {}
+
+    def text_scope(self, root: Node) -> tuple[str, list[object]] | None:
+        """Where the structured filters leave a cut row dependent on its text.
+
+        SQL NULL stands for an unknown text result. For instance, FALSE AND
+        NULL and TRUE OR NULL are already decided, even inside a NOT.
+        """
+        if not self.ctx.uses_text or not self._filters:
+            return None
+        bindings: list[object] = []
+
+        def expression(node: Node) -> str:
+            if isinstance(node, Term):
+                if id(node) not in self._filters:
+                    return "NULL"
+                sql, params = self._filters[id(node)]
+                bindings.extend(params)
+                return f"COALESCE(({sql}), 0)"
+            if isinstance(node, Not):
+                return f"NOT ({expression(node.child)})"
+            return "(" + f" {node.op} ".join(expression(child) for child in node.children) + ")"
+
+        return f"({expression(root)}) IS NULL", bindings
 
     def compile(self, node: Node, *, negated: bool = False, top: bool = True) -> tuple[str, list[object]]:
         if isinstance(node, Term):
@@ -339,9 +363,10 @@ class Compiler:
         handler = getattr(self, "field_" + name, None)
         if handler is None:
             raise QueryError(f"알 수 없는 필드입니다: {name}", term.pos)
-        if name in {"time", "around", "in"}:
-            return handler(term, value, negated, top)
-        return handler(term, value, negated)
+        result = handler(term, value, negated, top) if name in {"time", "around"} else handler(term, value, negated)
+        if self.mode == "set":
+            self._filters[id(term)] = result
+        return result
 
     def data_field(self, term: Term, negated: bool, top: bool) -> tuple[str, list[object]]:
         data_name = term.field[5:]
@@ -477,7 +502,7 @@ class Compiler:
             params.extend([family, label, f"%,{like_escape(label)},%"])
         return " OR ".join(f"({clause})" for clause in clauses), params
 
-    def field_in(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
+    def field_in(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         names: list[str] = []
         for item in _items(value):
             name = fold(_scalar(item, "in"))
@@ -485,10 +510,6 @@ class Compiler:
             if name not in DOMAINS and name not in COLLECTIONS:
                 raise QueryError(f"알 수 없는 도메인입니다: {name}", item.pos or term.pos)
             names.append(name)
-        if top and not negated and not {"artifacts", "analysis"}.intersection(names):
-            by_collection = {"files": "filesystem", "docs": "media", "indicators": "incident"}
-            domains = {by_collection.get(name, name) for name in names}
-            self.ctx.domains = domains if self.ctx.domains is None else self.ctx.domains & domains
         marks = ", ".join("?" for _ in names)
         return f"d.domain IN ({marks}) OR d.collection IN ({marks})", [*names, *names]
 

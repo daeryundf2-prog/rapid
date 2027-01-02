@@ -12,6 +12,8 @@ from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import (
     Budget,
     QueryRequest,
+    SearchOptions,
+    run_count,
     run_hashes,
     run_query,
 )
@@ -194,6 +196,31 @@ class HashLookupTests(IndexedRowsCase):
 
 
 class IncrementalTests(IndexedRowsCase):
+    def test_cut_ocr_does_not_lower_totals_outside_its_scope(self) -> None:
+        self.build([{"details": {"message": "정상자료"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"artifact_type": "ocr-batch-row", "path": "통지.png", "details": {"text": "가" * 35000 + "끝표시"}},
+        ])
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        terms = [
+            ("in:docs 끝표시", 0, True),
+            ("type:sample-row 정상자료", 1, True),
+            ("(in:docs OR in:artifacts) 정상자료", 1, True),
+            ("in:media NOT (끝표시 AND in:docs)", 1, True),
+            ("in:analysis 끝표시", 0, False),
+            ("in:media NOT 끝표시", 0, False),
+            ("in:docs OR 끝표시", 0, False),
+        ]
+        counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, _, _ in terms],
+                           SearchOptions(), offset=0, budget=Budget(15))
+        for (q, count, exact), item in zip(terms, counts["items"], strict=True):
+            with self.subTest(q=q):
+                page = self.query(q)["page"]
+                self.assertEqual((page["total"], page["total_exact"]), (count, exact))
+                self.assertEqual((item["count"], item["count_exact"]), (count, exact))
+                self.assertEqual(any("잘린 행" in text for text in item["warnings"]), not exact)
+
     def test_ocr_text_keeps_its_searchable_tail_after_refresh(self) -> None:
         self.build([{"details": {"message": "첨부"}}])
         analysis_id = "20251018T000000-aaaaaaaa"
