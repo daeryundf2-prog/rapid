@@ -165,7 +165,7 @@ def enclosed_mail_fields(count: int) -> dict[str, object]:
 class MboxReader:
     """Split a stream once, retaining at most one bounded message at a time.
 
-    A separator consumes the preceding LF and any blank lines before the next header.
+    A separator consumes its preceding line break and any blank lines before the next header.
     Count skipped and excess messages without buffering them. Downloads can select a
     single ordinal and stop as soon as it is yielded.
     """
@@ -186,11 +186,14 @@ class MboxReader:
         kept = bytearray()
         size = start = offset = 0
         boundaries = MboxBoundaries(self._handle, ends=self._ends)
-        line_start = True
+        tail = b""
         for line, following in lines_with_next(self._handle):
-            if line_start and boundaries.separator(line, offset, following):
+            if (not offset or tail.endswith(b"\n")) and boundaries.separator(line, offset, following):
                 if size:
-                    yield from self._finish(kept, start, size - 1, boundaries.enclosed)
+                    # A verified Content-Length can include the final line break in the attachment.
+                    width = 2 if tail == b"\r\n" and line.endswith(b"\r\n") else 1
+                    end = max(offset - width, boundaries.body_end)
+                    yield from self._finish(kept, start, end - start, boundaries.enclosed)
                 kept.clear()
                 size = boundaries.enclosed = 0
             elif size or line.strip():
@@ -200,7 +203,7 @@ class MboxReader:
                     kept.extend(line[: self._max_bytes - len(kept)])
                 size += len(line)
             offset += len(line)
-            line_start = line.endswith(b"\n")
+            tail = line[-2:] if len(line) >= 2 else tail[-1:] + line
         if size:
             yield from self._finish(kept, start, size, boundaries.enclosed)
 

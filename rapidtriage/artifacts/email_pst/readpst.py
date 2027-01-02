@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import email
 import hashlib
+import io
 import os
-import re
 from collections.abc import Mapping
 from email.message import EmailMessage
 from pathlib import Path
@@ -13,6 +13,7 @@ from pathlib import Path
 from ...core.mail_decoding import parse_mail_date, part_text, unknown_charset
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
+from .._mbox import MboxReader
 from .calendar import parse_ics_events, parse_vcards
 from .constants import EXPORT_ITEM_LIMIT, ICS_MAX_BYTES, MBOX_MAX_BYTES
 from .records import (
@@ -108,8 +109,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
 
 
 def split_mbox(data: bytes) -> list[bytes]:
-    chunks = re.split(rb"(?:^|\n)From [^\n]*\n", data)
-    return [chunk for chunk in chunks if chunk.strip()]
+    return [message.raw for message in MboxReader(io.BytesIO(data), message_limit=None, max_bytes=len(data))]
 
 
 def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, int]]:

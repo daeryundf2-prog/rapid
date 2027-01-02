@@ -13,6 +13,7 @@ from rapidtriage.api.app.email.preview import build_email_preview
 from rapidtriage.artifacts.cloud import CloudExportProvider
 from rapidtriage.artifacts.email.sources import collect_mbox
 from rapidtriage.artifacts.email_clients import EmailClientsProvider
+from rapidtriage.artifacts.email_pst import split_mbox
 from rapidtriage.core.docs.mail_text import iter_mail_messages
 
 
@@ -91,3 +92,21 @@ class MailboxIdentityTests(unittest.TestCase):
                 preview = build_email_preview(self.path, ".mbox")["email"]
                 self.assertEqual(preview["messages"][index - 1]["attachments"][0]["sha256"], digest)
                 self.assertEqual(preview["truncated"], index + 1 > 10)
+
+    def test_crlf_separator_respects_the_declared_end_of_a_binary_attachment(self):
+        header = b"Subject: A\r\nContent-Type: application/octet-stream; name=a.bin\r\n"
+        for payload, declared in ((b"abc", False), (b"a" * 65535, False), (b"abc\r", True), (b"abc\r\n", True)):
+            with self.subTest(size=len(payload), declared=declared):
+                size = b"Content-Length: %d\r\n" % len(payload) if declared else b""
+                first = header + size + b"\r\n" + payload
+                separator = b"" if payload.endswith(b"\r\n") else b"\r\n"
+                second = b"Subject: B\r\n\r\nend\r\n"
+                raw = b"From a\r\n" + first + separator + b"From b\r\n" + second
+                self.path.write_bytes(raw)
+                self.assertEqual(b"".join(file_attachment(self.path, 1, 1).blocks()), payload)
+                self.assertEqual(split_mbox(raw), [first, second])
+                self.assertEqual(_mbox_message(io.BytesIO(raw), 2), second)
+                digest = hashlib.sha256(payload).hexdigest()
+                self.assertEqual(next(iter(collect_mbox(self.path))).details["attachments"][0]["sha256"], digest)
+                preview = build_email_preview(self.path, ".mbox")["email"]["messages"]
+                self.assertEqual(preview[0]["attachments"][0]["sha256"], digest)
