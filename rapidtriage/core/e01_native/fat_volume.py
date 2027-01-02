@@ -147,6 +147,9 @@ class FatNode:
         return self.entry_offset // ENTRY_BYTES
 
 
+_FREE_BITS = tuple(tuple(bit for bit in range(8) if not used & (1 << bit)) for used in range(256))
+
+
 class ClusterMap:
     """Which clusters have been read, one bit each."""
 
@@ -157,19 +160,25 @@ class ClusterMap:
         return bool(self._bits[cluster >> 3] >> (cluster & 7) & 1)
 
     def unclaimed(self, other: ClusterMap, start: int, end: int) -> Iterator[int]:
-        """Clusters in [start, end) held by neither map, skipping eight at a time on busy volumes."""
+        """Clusters held by neither map, yielding uninterrupted free ranges together."""
+        free: int | None = start
         for index in range(start >> 3, (end + 7) >> 3):
             used = self._bits[index] | other._bits[index]
-            if used == 255:
+            if used == 255 and free is None:
+                continue
+            if not used:
+                if free is None:
+                    free = index * 8
                 continue
             first = index * 8
-            clusters = range(max(first, start), min(first + 8, end))
-            if not used:
-                yield from clusters
-            else:
-                for cluster in clusters:
-                    if not used & (1 << (cluster & 7)):
-                        yield cluster
+            if free is not None:
+                yield from range(free, first)
+                free = None
+            for bit in _FREE_BITS[used]:
+                if start <= first + bit < end:
+                    yield first + bit
+        if free is not None:
+            yield from range(free, end)
 
     def claim(self, start: int, count: int) -> bool:
         """Mark ``count`` clusters from ``start``; False (nothing marked) when any already was."""
