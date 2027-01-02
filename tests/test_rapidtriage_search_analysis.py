@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 import zlib
 from pathlib import Path
@@ -588,6 +589,21 @@ class RapidTriageUnifiedSearchTests(unittest.TestCase):
             compiled = re.compile(generator.choice(patterns), re.IGNORECASE | re.MULTILINE)
             with self.subTest(case=case, pattern=compiled.pattern):
                 self.assertEqual(GuardedRegex(compiled).matches_by(text, time.monotonic() + 30), compiled.search(text) is not None)
+
+    def test_proximity_counts_single_syllable_words_and_keywords(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            path = root / "결재.txt"
+            path.write_text(unicodedata.normalize("NFD", "결재 전 보류\n갑 과 을"), encoding="utf-8")
+            output = root / "docs.json"
+            write_json(output, {"candidates": [{"path": str(path), "kind": "txt"}], "results": []})
+            for pair in (["결재", "보류"], ["갑", "을"]):
+                result = run_unified_search({"outputs": {"docs": str(output)}}, pair, sources=["documents"],
+                                            include_ocr=False, proximity_window=1)
+                proximity = result["matches"][0]["search_match"]["proximity"]
+                self.assertFalse(proximity["matched"])
+                self.assertEqual(proximity["nearest_distance"], 2)
+                self.assertEqual(proximity["nearest_keywords"], pair)
 
     def test_nearest_distance_is_the_minimum_over_all_pairs(self) -> None:
         generator = random.Random(1224)
