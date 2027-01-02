@@ -1,9 +1,12 @@
 """Complete Office archives are classified using their content types and application part."""
 
 import io
+import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 
+from rapidtriage.core.carving import SIGNATURES, _scan_source
 from rapidtriage.core.carving_formats import ZIP_CONTAINER_PROBE
 from tests.carving_r3_fixtures import ooxml
 from tests.test_carving_boundaries import carve
@@ -52,6 +55,19 @@ class OfficeTests(unittest.TestCase):
                         archive.writestr(name, source.read(name))
             data = out.getvalue()
             self.assertEqual(carve(data, "xlsx"), [(0, len(data), "footer-validated")])
+
+    def test_a_small_carve_cap_cannot_turn_a_streamed_zip_into_office(self):
+        out = Stream()
+        with zipfile.ZipFile(out, "w") as archive:
+            archive.writestr("image.jpg", bytes(ZIP_CONTAINER_PROBE + 1))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "stream.bin"
+            size = path.write_bytes(out.getvalue())
+            entries, _ = _scan_source(
+                path, read_limit=size, source_root=path.parent, output_dir=path.parent, extract=False,
+                max_carve_bytes=65536, remaining=50, signatures=SIGNATURES,
+            )
+        self.assertEqual([(row["kind"], row["size"]) for row in entries], [("zip", 65536)])
 
     def test_declared_encoding_does_not_hide_the_ascii_types(self):
         for declared in ("utf-16", "x-user-defined", "UTF-8"):
