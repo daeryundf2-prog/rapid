@@ -138,7 +138,7 @@ class CommandTests(unittest.TestCase):
         self.tree = self.run_folder / "_e01" / "fs"
         self.file = self.tree / "docs" / "a.txt"
         self.file.parent.mkdir(parents=True)
-        # Zeros that a power cut left, with the mark of the reader that was cut off.
+        # WHY: evidence: zeros that a power cut left, with the mark of the reader that was cut off.
         self.file.write_bytes(bytes(12))
         e01_lazy.write_plan(e01_lazy.plan_path_for(self.tree), [], {"extract_dir": str(self.tree)})
         (self.tree.parent / e01_lazy.FILLED_FILE_NAME).touch()
@@ -159,7 +159,7 @@ class CommandTests(unittest.TestCase):
         def serve() -> None:
             if self.problem:
                 raise OSError(errno.EIO, self.problem, str(extract_dir))
-            # The real server is another process, whose opening the finder does not see.
+            # WHY: provenance: the real server is another process, whose opening the finder does not see.
             with mock.patch.object(on_demand_open._local, "asking", True, create=True):
                 self.file.write_bytes(b"real content")
             on_demand_open.attach(extract_dir, "pipe", "00")
