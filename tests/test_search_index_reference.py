@@ -44,6 +44,73 @@ class IndexedRowsCase(unittest.TestCase):
 
 
 class IndexedTextTests(IndexedRowsCase):
+    def test_only_unresolved_exclusions_mark_the_returned_rows(self) -> None:
+        tail = " 가" * 900
+        self.build([
+            {"artifact_type": "decision", "details": {"message": "승인 완료" + tail + "반려"}},
+            {"artifact_type": "decision", "details": {"message": "승인 완료 반려" + tail}},
+            {"artifact_type": "decision", "details": {"message": "승인 완료"}},
+            {"details": {"message": "powershell hidden" + tail}},
+        ])
+        cases = [
+            ("-반려", [0, 2, 3], [0, 3], False),
+            ("-반려 -malware", [0, 2, 3], [0, 3], False),
+            ("승인 -반려", [0, 2], [0], False),
+            ('"승인 완료" AND NOT "반려"', [0, 2], [0], False),
+            ("type:decision -(반려 OR malware)", [0, 2], [0], False),
+            ("(승인 OR powershell) -re:/반./", [0, 2, 3], [0, 3], False),
+            ("powershell -malware", [3], [3], False),
+            ("승인 OR -반려", [0, 1, 2, 3], [3], False),
+            ("type:decision (승인 OR -반려)", [0, 1, 2], [], True),
+            ("type:decision 승인", [0, 1, 2], [], True),
+            ("type:decision NOT NOT 승인", [0, 1, 2], [], True),
+            ("type:decision -승인", [], [], True),
+            ("type:decision -re:/승. 완료/", [], [], True),
+            ("type:decision 미확인", [], [], False),
+            ("type:decision (미확인 AND -승인)", [], [], True),
+            ("-type:decision powershell", [3], [], True),
+        ]
+        counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, *_ in cases], SearchOptions(), offset=0, budget=Budget(15))
+        for (q, expected, flagged, exact), item in zip(cases, counts["items"], strict=True):
+            with self.subTest(q=q):
+                self.assertEqual((item["count"], item["count_exact"]), (len(expected), exact))
+                for full in (False, True):
+                    result = self.query(q, aggregates=full)
+                    self.assertEqual([row["locator"] for row in result["rows"]], [f"/artifacts/{i}" for i in expected])
+                    marks = [row["locator"] for row in result["rows"] if row["flags"]["exclusion_unverified"]]
+                    self.assertEqual(marks, [f"/artifacts/{i}" for i in flagged])
+                    notices = [text for text in item["warnings"] if "제외어" in text]
+                    self.assertEqual([text for text in result["query"]["parsed"]["warnings"] if "제외어" in text], notices)
+                    self.assertEqual(len(notices), int(bool(flagged)))
+                    if notices:
+                        self.assertIn(f"{len(flagged)}건", notices[0])
+                    if full:
+                        self.assertEqual(result["page"]["total_exact"], exact)
+                        self.assertEqual(result["facets"]["exact"], exact)
+                    else:
+                        self.assertEqual(result["truncated"], not exact)
+
+    def test_exclusion_count_is_for_the_result_across_pages(self) -> None:
+        self.build([{"details": {"message": "powershell hidden " + "z" * 1300}}] * 10)
+        for full in (False, True):
+            page = self.query("powershell -malware", aggregates=full, limit=3)
+            seen = []
+            while True:
+                self.assertTrue(any("10건" in note and "제외어" in note for note in page["query"]["parsed"]["warnings"]))
+                seen.extend(row["locator"] for row in page["rows"] if row["flags"]["exclusion_unverified"])
+                if not (cursor := page["page"]["next_cursor"]):
+                    break
+                page = self.query("powershell -malware", aggregates=full, limit=3, cursor=cursor)
+            self.assertEqual(seen, [f"/artifacts/{i}" for i in range(10)])
+
+    def test_exclusion_on_an_index_without_the_truncation_summary(self) -> None:
+        self.build([{"details": {"message": "승인" + " 가" * 900}}])
+        meta = index_meta(self.index)
+        del meta["summary"]["truncated_by_domain"]
+        result = run_query(self.index, meta, QueryRequest("승인 -반려"), budget=Budget(15))
+        self.assertTrue(result["rows"][0]["flags"]["exclusion_unverified"])
+        self.assertFalse(result["page"]["total_exact"])
+
     def test_interrupted_negative_keeps_checked_rows_inside_the_last_batch(self) -> None:
         from rapidtriage.core.search_index.engine.budget import Interrupted
         from rapidtriage.core.search_index.regex_guard import GuardedRegex, RowTimeout
@@ -242,7 +309,7 @@ class IncrementalTests(IndexedRowsCase):
             ("(in:docs OR in:artifacts) 정상자료", 1, True),
             ("in:media NOT (끝표시 AND in:docs)", 1, True),
             ("in:analysis 끝표시", 0, False),
-            ("in:media NOT 끝표시", 0, False),
+            ("in:media NOT 끝표시", 1, False),
             ("in:docs OR 끝표시", 0, False),
         ]
         counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, _, _ in terms],

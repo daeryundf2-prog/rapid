@@ -61,6 +61,13 @@ class Prepared:
     def params(self) -> list[object]:
         return _bound_params(self.bindings)
 
+    @property
+    def text_scope(self) -> tuple[str, list[object]] | None:
+        if self.ctx.text_scope is None:
+            return None
+        sql, bindings = self.ctx.text_scope
+        return sql, _bound_params(bindings)
+
 
 def _bound_params(bindings: list[object]) -> list[object]:
     return [item.checked_through if isinstance(item, RegexJob) else item for item in bindings]
@@ -247,13 +254,17 @@ class SearchIndex:
         if row_mode and not ctx.regex_jobs:
             row_compiler = Compiler(ctx, mode="row")
             row_where, row_params = row_compiler.compile(parsed.root)
-            if hidden is not None:
-                row_where = f"({row_where}) AND NOT ({row_compiler.hidden_clause(hide)})"
+            row_hidden = row_compiler.hidden_clause(hide)
+            if row_hidden is not None:
+                row_where = f"({row_where}) AND NOT ({row_hidden})"
+            ctx.text_scope = row_compiler.uncertain_scope(parsed.root, row_hidden)
             prepared.row_where, prepared.row_params = row_where, row_params
         return prepared
 
     def run_regex_jobs(self, prepared: Prepared) -> None:
         """Match every ``re:`` term's candidates in Python (cooperative; raises :class:`Interrupted`)."""
+        if prepared.ctx.regex_jobs:
+            self.connection.execute("CREATE TEMP TABLE rx_cut (doc_id INTEGER, job TEXT, PRIMARY KEY (doc_id, job)) WITHOUT ROWID")
         for job in prepared.ctx.regex_jobs:
             self.connection.execute(f"CREATE TEMP TABLE IF NOT EXISTS {job.table} (doc_id INTEGER PRIMARY KEY)")
         for job in prepared.ctx.regex_jobs:
@@ -290,10 +301,11 @@ class SearchIndex:
                             if isinstance(exc, RowTruncated):
                                 prepared.regex_long_rows += 1
                                 prepared.regex_row_cap = exc.limit
+                                self.connection.execute("INSERT INTO temp.rx_cut VALUES (?, ?)", (doc_id, job.table))
                             else:
                                 prepared.regex_unchecked += 1
-                            if not job.positive:
-                                found.append((doc_id,))
+                                if not job.positive:
+                                    found.append((doc_id,))
                             continue
                         if span is not None:
                             found.append((doc_id,))

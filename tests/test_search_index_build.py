@@ -488,7 +488,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         meta = index_meta(self.index)
         terms = ["in:docs 미확인", "in:docs NOT 미확인", "in:docs", "in:files 미확인"]
         counts = run_count(self.index, meta, [{"q": q} for q in terms], SearchOptions(), offset=0, budget=Budget(15))
-        for item, expected in zip(counts["items"], [(0, False), (1, False), (2, True), (0, True)], strict=True):
+        for item, expected in zip(counts["items"], [(0, False), (2, False), (2, True), (0, True)], strict=True):
             page = run_query(self.index, meta, QueryRequest(item["q"]), budget=Budget(15))["page"]
             self.assertEqual((page["total"], page["total_exact"]), expected)
             self.assertEqual((item["count"], item["count_exact"]), expected)
@@ -502,11 +502,13 @@ class SearchIndexMutationTests(unittest.TestCase):
         meta = index_meta(self.index)
         q = "in:docs NOT missingword"
         result = run_query(self.index, meta, QueryRequest(q), budget=Budget(15))
-        self.assertEqual([row["path"] for row in result["rows"]], ["no-text.txt", "empty.txt"])
+        self.assertEqual(len(result["rows"]), len(statuses))
+        confirmed = [row["path"] for row in result["rows"] if not row["flags"]["exclusion_unverified"]]
+        self.assertEqual(confirmed, ["no-text.txt", "empty.txt"])
         self.assertFalse(result["page"]["total_exact"])
         terms = [{"q": q}, {"q": "in:docs path:*.txt"}, {"q": "in:docs path:empty.txt NOT missingword"}]
         counts = run_count(self.index, meta, terms, SearchOptions(), offset=0, budget=Budget(15))
-        self.assertEqual([(item["count"], item["count_exact"]) for item in counts["items"]], [(2, False), (8, True), (1, True)])
+        self.assertEqual([(item["count"], item["count_exact"]) for item in counts["items"]], [(8, False), (8, True), (1, True)])
 
     def test_stored_document_text_survives_leading_and_embedded_nuls(self) -> None:
         output = Path(self.summary["outputs"]["docs"])
@@ -701,7 +703,9 @@ class SearchIndexMutationTests(unittest.TestCase):
 
         # The surviving sheet and slide prove a hit, but cannot prove a word absent.
         result = run_query(self.index, index_meta(self.index), QueryRequest("in:docs 이월내역 NOT 미확인"), budget=Budget(15))
-        self.assertEqual([Path(row["path"]).name for row in result["rows"]], [notice.name])
+        self.assertEqual({Path(row["path"]).name for row in result["rows"]}, {book.name, slides.name, notice.name})
+        unverified = {Path(row["path"]).name for row in result["rows"] if row["flags"]["exclusion_unverified"]}
+        self.assertEqual(unverified, {book.name, slides.name})
         self.assertFalse(result["page"]["total_exact"])
 
     def test_v5_body_is_read_again_for_previously_silent_header_damage(self) -> None:
@@ -747,13 +751,16 @@ class SearchIndexMutationTests(unittest.TestCase):
             build_search_index(self.run_dir, self.summary)
             meta = index_meta(self.index)
             with self.subTest(mode=mode):
-                for suffix, expected in ((" NOT MissingWord", {intact}), ("", {word, preview, page, intact})):
+                expected = {word, preview, page, intact}
+                for suffix in (" NOT MissingWord", ""):
                     q = "in:docs Surviving" + suffix
                     result = run_query(self.index, meta, QueryRequest(q), budget=Budget(15))
                     self.assertEqual({Path(row["path"]).name for row in result["rows"]}, {path.name for path in expected})
-                    self.assertFalse(result["page"]["total_exact"])
+                    self.assertEqual(result["page"]["total_exact"], not suffix)
+                    unverified = {Path(row["path"]).name for row in result["rows"] if row["flags"]["exclusion_unverified"]}
+                    self.assertEqual(unverified, {word.name, preview.name, page.name} if suffix else set())
                     item, = run_count(self.index, meta, [{"q": q}], SearchOptions(), offset=0, budget=Budget(15))["items"]
-                    self.assertEqual((item["count"], item["count_exact"]), (len(expected), False))
+                    self.assertEqual((item["count"], item["count_exact"]), (len(expected), not suffix))
 
     def test_failed_legacy_hwp_refresh_keeps_the_recorded_body_and_discloses_it(self) -> None:
         path = self.fixture["evidence"] / "letter.hwp"
@@ -778,10 +785,11 @@ class SearchIndexMutationTests(unittest.TestCase):
             self.summary, case_id="partial", hash_files=False, document_texts=[(str(path), "이월내역", None)],
         )
         build_search_index(self.run_dir, self.summary)
-        for q, expected in (("이월내역", 1), ("이월내역 NOT 미확인", 0)):
+        for q, exact in (("이월내역", True), ("이월내역 NOT 미확인", False)):
             result = run_query(self.index, index_meta(self.index), QueryRequest("in:docs " + q), budget=Budget(15))
-            self.assertEqual(len(result["rows"]), expected)
-            self.assertFalse(result["page"]["total_exact"])
+            self.assertEqual(len(result["rows"]), 1)
+            self.assertEqual(result["rows"][0]["flags"]["exclusion_unverified"], not exact)
+            self.assertEqual(result["page"]["total_exact"], exact)
 
     def test_legacy_office_body_falls_back_to_case_db_when_source_is_gone(self) -> None:
         source = self.add_legacy_docx("ledger.docx", "Wire to account ZEBRA9931", "Wire to account ZEBRA9931")

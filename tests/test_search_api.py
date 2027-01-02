@@ -35,7 +35,7 @@ from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.search_index.hashsets import DATA_DIR_ENV
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
-from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run
+from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run, write_kind
 
 TOKEN = "search-api-token"
 
@@ -192,6 +192,25 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["detail"], "이미 색인을 만드는 중입니다")
         self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "building")
+
+    def test_exclusion_warning_counts_results_with_multiple_times(self) -> None:
+        # The timeline links this record to both item-created and item-accessed.
+        write_kind(self.run_dir, "windows-shellbags", [
+            {"artifact_type": "shellbag-entry", "path": "item", "details": {"message": "승인" + " 가" * 900}},
+        ])
+        self.build_index()
+        result = self.query("-반려")
+        self.assertEqual(sum(row["flags"]["exclusion_unverified"] for row in result["rows"]), 1)
+        self.assertTrue(any("1건" in w and "제외어" in w for w in result["query"]["parsed"]["warnings"]))
+        q = "type:shellbag-entry (tskind:item-created OR -반려)"
+        collapsed = self.query(q)
+        self.assertEqual(collapsed["page"]["total"], 1)
+        self.assertTrue(collapsed["page"]["total_exact"])
+        self.assertFalse(collapsed["rows"][0]["flags"]["exclusion_unverified"])
+        separate = self.query(q, collapse=False)
+        self.assertEqual(separate["page"]["total"], 2)
+        self.assertFalse(separate["page"]["total_exact"])
+        self.assertEqual(sum(row["flags"]["exclusion_unverified"] for row in separate["rows"]), 1)
 
     def test_query_count_and_errors(self) -> None:
         self.build_index()

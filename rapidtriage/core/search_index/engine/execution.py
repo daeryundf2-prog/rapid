@@ -12,7 +12,7 @@ from ...artifact_domains import DOMAIN_LABELS
 from ..query import ParsedQuery, QueryError, parse_query
 from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
-from ..staleness import rows_not_read
+from ..staleness import rows_not_read, truncated_by_domain
 from ..textutil import fold, ms_to_iso
 from .aggregates import BUCKETS, EMPTY_FACETS, build_aggregates
 from .budget import Budget, Interrupted
@@ -88,32 +88,71 @@ def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
     return True
 
 
-def _partial_text(index: SearchIndex, prepared: Prepared) -> bool:
-    """A domain can lose every hit to a text cap, so use the requested scope."""
+def _partial_text(
+    index: SearchIndex,
+    prepared: Prepared,
+    *,
+    collapse: bool,
+    materialized: bool,
+    page_ids: Sequence[int] = (),
+) -> tuple[bool, set[int]]:
+    """Whether missing text matters, and which displayed results rely on an unverified exclusion."""
+    scope = prepared.text_scope
+    if scope is None:
+        return False, set()
+    summary = index.meta.get("summary")
+    counts = summary.get("truncated_by_domain") if isinstance(summary, Mapping) else None
+    if not isinstance(counts, Mapping):
+        counts = truncated_by_domain(index.connection)
+    by_domain = {str(k): n for k, n in counts.items() if isinstance(n, int) and n > 0}
+    if not by_domain and not prepared.regex_long_rows:
+        return False, set()
     ctx = prepared.ctx
-    if not ctx.uses_text:
-        return False
-    meta = index.meta
-    summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
-    by_domain = summary.get("truncated_by_domain") if isinstance(summary.get("truncated_by_domain"), Mapping) else {}
-    hits = {str(name): count for name, count in by_domain.items() if isinstance(count, int) and count > 0}
-    if not hits:
-        return False
-    if ctx.text_scope is not None:
-        scope, params = ctx.text_scope
-        try:
-            row = index.connection.execute(
-                f"SELECT 1 FROM search_doc d WHERE d.truncated = 1 AND ({scope}) LIMIT 1", params
-            ).fetchone()
-        except sqlite3.OperationalError:
-            if not index.budget.expired():
-                raise
-        else:
-            if row is None:
-                return False
-    detail = ", ".join(f"{DOMAIN_LABELS.get(name, name)} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
-    ctx.warn(f"본문이 잘린 행이나 읽지 못한 본문이 있어 일부 내용은 검색되지 않습니다(색인 전체 기준 {detail})")
-    return True
+    uncertain, bindings = scope
+    candidates = "d.truncated = 1"
+    if prepared.regex_long_rows:
+        candidates += " OR d.group_id IN (SELECT doc_id FROM temp.rx_cut)"
+    if materialized:
+        matched, params = "d.doc_id IN (SELECT doc_id FROM temp.m)", []
+    elif prepared.row_where is not None:
+        matched, params = prepared.row_where, prepared.row_params
+    else:
+        matched, params = prepared.where, prepared.params
+    # Each time of a record has the same text. A collapsed result is settled
+    # if even one of its matching times is independent of the missing text.
+    rid = "d.group_id" if collapse else "d.doc_id"
+    marks = ", ".join("?" for _ in page_ids) or "NULL"
+    # Without an exclusion, only missed results are possible. Stop at the first.
+    limit = "" if ctx.excludes_text else "LIMIT 1"
+    sql = f"""
+        WITH decisions AS (
+            SELECT {rid} AS rid, ({uncertain}) AS unsure, COALESCE(({matched}), 0) AS included
+            FROM search_doc d WHERE {candidates}
+        ), affected AS (
+            SELECT rid, MAX(included) AS retained FROM decisions
+            GROUP BY rid HAVING MAX(unsure) AND NOT MAX(included AND NOT unsure)
+            {limit}
+        )
+        SELECT COUNT(*), SUM(retained), GROUP_CONCAT(CASE WHEN retained AND rid IN ({marks}) THEN rid END)
+        FROM affected
+    """
+    try:
+        affected, retained, visible = index.connection.execute(sql, [*bindings, *params, *page_ids]).fetchone()
+    except sqlite3.OperationalError:
+        if not index.budget.expired():
+            raise
+        ctx.warn("시간 한도로 잘린 행이 검색 결과에 영향을 주는지 끝까지 확인하지 못했습니다")
+        return True, set()
+    if not affected:
+        return False, set()
+    if prepared.regex_long_rows:
+        ctx.warn(long_row_warning(prepared))
+    if by_domain:
+        detail = ", ".join(f"{DOMAIN_LABELS.get(name, name)} {count:,}건" for name, count in sorted(by_domain.items(), key=lambda item: -item[1])[:6])
+        ctx.warn(f"본문이 잘린 행이나 읽지 못한 본문이 있어 일부 내용은 검색되지 않습니다(색인 전체 기준 {detail})")
+    if retained:
+        ctx.warn(f"결과 중 {retained:,}건은 읽은 범위에 제외어가 없어 남겼지만, 끝까지 확인하지 못했습니다")
+    return True, {int(value) for value in visible.split(",")} if visible else set()
 
 
 def stale_index_warnings(reasons: Sequence[str]) -> list[str]:
@@ -178,9 +217,6 @@ def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str])
     if prepared.regex_unchecked:
         warnings.append(f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다")
         truncated_reason = truncated_reason or "정규식 확인이 오래 걸리는 행이 있어 일부 행을 확인하지 못했습니다"
-    if prepared.regex_long_rows:
-        warnings.append(long_row_warning(prepared))
-        truncated_reason = truncated_reason or "정규식은 긴 행의 앞부분만 확인해 일부 행을 끝까지 확인하지 못했습니다"
     return truncated_reason
 
 
@@ -212,7 +248,6 @@ def _run_query(
     )
     ctx = prepared.ctx
     partial_times = _partial_times(meta, prepared)
-    partial_text = _partial_text(index, prepared)
     warnings = ctx.warnings
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     warnings.extend(stale_index_warnings(stale_reasons))
@@ -253,7 +288,7 @@ def _run_query(
         if materialized:
             groups, docs = connection.execute("SELECT COALESCE(SUM(first), 0), COUNT(*) FROM temp.m").fetchone()
             total = int(groups if request.collapse else docs)
-            complete = truncated_reason is None and not capped and not partial_times and not partial_text and not rows_not_read(meta)
+            complete = truncated_reason is None and not capped and not partial_times and not rows_not_read(meta)
             if cursor_sort is None:
                 effective = sort
                 if sort in {"ts", "-ts"} and total > SORT_TS_CAP:
@@ -277,7 +312,16 @@ def _run_query(
                 if isinstance(exc, sqlite3.OperationalError) and not index.budget.expired():
                     raise
                 truncated_reason = truncated_reason or index.budget.reason
-    rows_payload = _page_payload(index, prepared, request, page_rows, review_lookup, materialized=materialized and not capped)
+    partial_text, unverified = _partial_text(
+        index, prepared, collapse=request.collapse, materialized=materialized and not capped, page_ids=[rid for rid, _, _ in page_rows]
+    )
+    if partial_text:
+        complete = False
+        if prepared.regex_long_rows:
+            truncated_reason = truncated_reason or "정규식은 긴 행의 앞부분만 확인해 일부 행을 끝까지 확인하지 못했습니다"
+    rows_payload = _page_payload(
+        index, prepared, request, page_rows, review_lookup, materialized=materialized and not capped, unverified=unverified
+    )
     next_cursor, previous_cursor = _page_cursors(qhash, sort, effective, page_rows, more=more, direction=direction, resumed=after is not None)
     facets: dict[str, object] | None = None
     histogram: dict[str, object] | None = None
@@ -427,6 +471,7 @@ def _page_payload(
     review_lookup: Callable[[list[dict[str, object]]], None] | None,
     *,
     materialized: bool,
+    unverified: set[int],
 ) -> list[dict[str, object]]:
     if not page_rows:
         return []
@@ -466,6 +511,7 @@ def _page_payload(
                 regexes=regexes,
                 highlight=request.highlight,
                 ts_kinds=kinds.get(rid) if request.collapse else None,
+                exclusion_unverified=rid in unverified,
             )
         )
     if review_lookup is not None:
@@ -512,11 +558,9 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    partial_text = _partial_text(index, prepared)
+                    partial_text, _ = _partial_text(index, prepared, collapse=True, materialized=not capped)
                     item["count_exact"] = not (_partial_times(meta, prepared) or partial_text or rows_not_read(meta) or capped
-                                               or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
-                    if prepared.regex_long_rows:
-                        prepared.ctx.warnings.append(long_row_warning(prepared))
+                                               or prepared.regex_unchecked or partial_review)
                     if index.partial_clocks(prepared.ctx):
                         item["count_exact"] = False
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None

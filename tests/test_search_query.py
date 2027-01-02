@@ -84,6 +84,7 @@ class QueryGrammarTests(unittest.TestCase):
         self.assertIsInstance(root.children[2], Not)
         clauses = parse_query("x -hashset:hs-0123456789ab").clauses()
         self.assertEqual([(c["field"], c["negated"]) for c in clauses], [("kw", False), ("hashset", True)])
+        self.assertEqual([c["negated"] for c in parse_query("-a -b").clauses()], [True, True])
 
     def test_bare_values_and_unknown_fields_stay_keywords(self) -> None:
         terms = parse_query("C:\\Users\\bsh http://x.example/a").terms
@@ -130,7 +131,6 @@ class QueryGrammarTests(unittest.TestCase):
         self.assert_error("re:/(\\w*)*x/", 4, "정규식이 너무 복잡합니다")
         self.assert_error("re:/(a)\\1/", 4, "정규식이 너무 복잡합니다")
         self.assert_error("re:/[a/", 4, "정규식이 올바르지 않습니다")
-        self.assert_error("-a -b", 0, "제외 조건만으로는")
         self.assert_error("ip:10.0.0.0/8", 1, "조건은 아직 쓸 수 없습니다")
         self.assert_error("list:patients", 1, "조건은 아직 쓸 수 없습니다")
         self.assert_error("geo:near(37.5, 126.9, 3km)", 1, "조건은 아직 쓸 수 없습니다")

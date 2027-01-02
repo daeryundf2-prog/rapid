@@ -339,11 +339,17 @@ class HardeningEngineTests(unittest.TestCase):
         self.assertTrue(any("앞 1자만" in warning for warning in regex["warnings"]))
         self.assertTrue(plain["count_exact"])
 
-    def test_negated_regex_requires_a_checked_nonmatch(self) -> None:
+    def test_negated_regex_distinguishes_a_checked_prefix_from_an_unchecked_row(self) -> None:
         from rapidtriage.core.search_index.engine.budget import Interrupted
 
         term = "AnyDesk.exe AND NOT re:/AnyDesk/"
-        for error in (RowTruncated(1), RowTimeout(), Interrupted("시간 한도")):
+        with mock.patch.object(GuardedRegex, "search", side_effect=RowTruncated(1)):
+            result = self.run_q(term)
+            self.assertEqual(result["page"]["total"], self.total("AnyDesk.exe"))
+            self.assertFalse(result["page"]["total_exact"])
+            self.assertTrue(all(row["flags"]["exclusion_unverified"] for row in result["rows"]))
+            self.assertTrue(self.run_q("AnyDesk OR -re:/AnyDesk/")["page"]["total_exact"])
+        for error in (RowTimeout(), Interrupted("시간 한도")):
             with self.subTest(error=error), mock.patch.object(GuardedRegex, "search", side_effect=error):
                 result = self.run_q(term)
                 self.assertEqual(result["page"]["total"], 0)
@@ -601,7 +607,7 @@ class PayloadFieldTests(unittest.TestCase):
             self.assertEqual(result["facets"]["exact"], exact)
             self.assertEqual(item["count"], result["page"]["total"])
             self.assertEqual(any("잘린 행" in text for text in item["warnings"]), not exact)
-        self.assertEqual(counts["items"][1]["count"], counts["items"][2]["count"] - 1)
+        self.assertEqual(counts["items"][1]["count"], counts["items"][2]["count"])
 
 
 class IndexSwapTests(unittest.TestCase):

@@ -137,7 +137,7 @@ class CompileContext:
     time_range: tuple[int | None, int | None] | None = None
     uses_time: bool = False
     """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
-    uses_text: bool = False
+    excludes_text: bool = False
     text_scope: tuple[str, list[object]] | None = None
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
     regex_jobs: list[RegexJob] = field(default_factory=list)
@@ -190,24 +190,23 @@ class Compiler:
         """SQL NULL means the term needs missing text or a zone. FALSE AND NULL and TRUE OR NULL are decided."""
         if not (self._clocks if clocks else self._text):
             return None
-        if not clocks and not hidden and len(self._text) == len(self._terms):
-            return None
         bindings: list[object] = []
 
         def expression(node: Node) -> str:
             if isinstance(node, Term):
                 key = id(node)
-                if not clocks and key in self._text:
-                    return "NULL"
                 if clocks and key in self._clocks:
                     sql, params = self._clocks[key]
                     bindings.extend(params)
                     return sql
                 sql, params = self._terms[key]
                 bindings.extend(params)
-                if clocks and key in self._text:
-                    # A cut row can also have an unknown clock. Neither missing value rules out the other.
-                    return f"CASE WHEN d.truncated = 0 THEN COALESCE(({sql}), 0) END"
+                if key in self._text:
+                    # A hit is conclusive even in a prefix. Only a miss needs the unread text.
+                    complete = "d.truncated = 0"
+                    if job := self._regex_jobs.get(key):
+                        complete += f" AND NOT EXISTS (SELECT 1 FROM temp.rx_cut WHERE doc_id = d.group_id AND job = '{job.table}')"
+                    return f"CASE WHEN ({sql}) THEN 1 WHEN {complete} THEN 0 END"
                 return f"COALESCE(({sql}), 0)"
             if isinstance(node, Not):
                 return f"NOT ({expression(node.child)})"
@@ -219,8 +218,7 @@ class Compiler:
     def compile(self, node: Node, *, negated: bool = False, top: bool = True) -> tuple[str, list[object]]:
         if isinstance(node, Term):
             result = self.term(node, negated, top)
-            if self.mode == "set":
-                self._terms[id(node)] = result
+            self._terms[id(node)] = result
             return result
         if isinstance(node, Not):
             sql, params = self.compile(node.child, negated=not negated, top=False)
@@ -286,7 +284,7 @@ class Compiler:
             self._regex_jobs[key] = job
             self.ctx.regex_jobs.append(job)
         hits = f"d.group_id IN (SELECT doc_id FROM temp.{job.table})"
-        # A negative term can only admit rows the pre-pass has ruled out.
+        # The pre-pass may have stopped before even starting this row.
         return (f"({hits} OR d.group_id > ?)", [job]) if negated else (hits, [])
 
     def warn_letter_case(self, literal: str) -> None:
@@ -371,10 +369,10 @@ class Compiler:
         name = term.field
         value = term.value
         if name in {"kw", "word", "re", "near"} or name.startswith("data."):
-            self.ctx.uses_text = True
+            self.ctx.excludes_text |= negated
             sql, params = self.data_field(term, negated, top) if name.startswith("data.") else self.text_term(term, value, negated, top)
             self._text.add(id(term))
-            return (f"(d.truncated = 1 OR {sql})" if negated else sql), params
+            return sql, params
         if name in REVIEW_FIELDS:
             self.ctx.uses_review = True
         handler = getattr(self, "field_" + name, None)
