@@ -15,6 +15,7 @@ from pathlib import Path, PureWindowsPath
 
 from ..core.docs import write_result
 from ..core.evidence_text import PLAIN_ERRORS
+from ..core.link_safe_walk import lstat_is_link
 from ..core.local_paths import path_within
 from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
@@ -50,6 +51,23 @@ class EmailExternalParserError(ValueError):
     """Raised when external email parser input is invalid."""
 
 
+def _source_uses_export(source: Path, export: Path) -> bool:
+    """Removing an intermediate link can break the supplied path even when both ends are outside export."""
+    source = source.absolute()
+    seen: set[Path] = set()
+    while source not in seen:
+        if path_within(str(source), str(export)):
+            return True
+        seen.add(source)
+        for part in (*reversed(source.parents), source):
+            if part.parent != part and lstat_is_link(part):
+                source = part.parent / part.readlink() / source.relative_to(part)
+                break
+        else:
+            return False
+    raise EmailExternalParserError("cannot resolve the source link chain")
+
+
 def run_email_external_parse(
     *,
     source_path: Path,
@@ -83,7 +101,10 @@ def run_email_external_parse(
     json_path = output_dir / "email-external-parser.json"
     markdown_path = output_dir / "email-external-parser.md"
     export_dir = output_dir / "export"
-    if overwrite and any(target.exists() and path_within(str(source_entry), str(target)) for target in (export_dir, json_path, markdown_path)):
+    if overwrite and (
+        (export_dir.exists() and _source_uses_export(source_entry, export_dir))
+        or any(target.exists() and target.samefile(source_path) for target in (json_path, markdown_path))
+    ):
         raise EmailExternalParserError("email parser output would remove or overwrite the source file")
 
     source_header = read_email_source_header(source_path)

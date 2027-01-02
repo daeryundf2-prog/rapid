@@ -213,6 +213,25 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), b"!BDN synthetic")
                 self.assertTrue(old.is_file())
 
+    def test_overwrite_preserves_intermediate_file_and_directory_links(self) -> None:
+        for directory in (False, True):
+            with self.subTest(directory=directory), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp)
+                source = output / "mail.pst"
+                source.write_bytes(b"synthetic")
+                middle = output / "export" / "middle"
+                middle.parent.mkdir()
+                entry = output / "input"
+                try:
+                    middle.symlink_to(output if directory else source, target_is_directory=directory)
+                    entry.symlink_to(middle, target_is_directory=directory)
+                except OSError as exc:
+                    self.skipTest(str(exc))
+                supplied = entry / source.name if directory else entry
+                with self.assertRaises(EmailExternalParserError):
+                    run_email_external_parse(source_path=supplied, output_dir=output, overwrite=True, tool_resolver=lambda _: None)
+                self.assertTrue(supplied.samefile(source))
+
     def test_cli_overwrite_preserves_the_supplied_source_link(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp)
