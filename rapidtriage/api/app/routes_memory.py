@@ -47,7 +47,12 @@ from ...core.case_db.case_memory import (
 )
 from ...core.case_db.earlier_decisions import not_attached
 from ...core.case_db.run_locator import RunLocatorIndex, canonical_run_case
-from ...core.jobs import UNCONFINED_IMPORT_MESSAGE, RunJobStore, is_unconfined_import
+from ...core.jobs import (
+    UNCONFINED_IMPORT_MESSAGE,
+    RunControlConflict,
+    RunJobStore,
+    is_unconfined_import,
+)
 from .case_workspace import CaseWorkspace
 from .finished_runs import get_finished_job
 from .helpers import get_job, run_output_dir_or_none
@@ -248,7 +253,10 @@ def workspace_case_memory(
         run: dict[str, object] = {"run_id": run_id, "evidence_citation_id": snapshot.get("evidence_citation_id", "")}
         runs.append(run)
         try:
-            job = store.get(run_id)
+            job = store.get_for_outputs(run_id)
+        except RunControlConflict as exc:
+            run["error"] = str(exc)
+            continue
         except KeyError:
             job = None
         if job is None or job.summary is None:

@@ -158,6 +158,7 @@ class RunJobStore:
         # ``runs-removed.jsonl`` beside ``runs.json`` (``runs.json`` stays bounded); an in-memory
         # store keeps them here.
         self._removed: list[dict[str, object]] = []
+        self._retired_imports: dict[str, str] | None = None
         # Summaries a changed re-import replaced (``runs-import-revisions.jsonl`` when persisted).
         self._import_revisions: list[dict[str, object]] = []
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rapidtriage-run")
@@ -438,6 +439,16 @@ class RunJobStore:
         """Append-only log of superseded imported summaries beside ``runs.json`` (``None`` = in-memory store)."""
         return self._state_path.with_name(IMPORT_REVISIONS_LOG_NAME) if self._state_path is not None else None
 
+    def _retired_import_locked(self, run_id: str) -> str | None:
+        # Only a superseded import loses its path ID permanently. Index the removal log once per store.
+        if self._retired_imports is None:
+            path = self.removed_runs_log_path
+            records = read_jsonl(path) if path is not None else self._removed
+            self._retired_imports = {
+                str(row["run_id"]): str(row["superseded_by"]) for row in records if row.get("run_id") and row.get("superseded_by")
+            }
+        return self._retired_imports.get(run_id)
+
     def import_completed_run(self, output_dir_or_summary: str | Path, *, owner: str | None = None) -> RunJob:
         """Register a finished run folder; ``owner`` is who imports it (the server actor).
 
@@ -504,6 +515,10 @@ class RunJobStore:
         with self._lock:
             self._raise_if_output_dir_busy_locked(job)
             existing = self._jobs.get(run_id)
+            # The import ID follows the path. A different writer must not inherit the old case links.
+            replacement = existing.superseded_by if existing is not None else self._retired_import_locked(run_id)
+            if replacement:
+                raise RunControlConflict(SUPERSEDED_MESSAGE.format(replacement))
             # A same-size rewrite can keep the file stamp on a coarse clock.
             # Another import of identical bytes is still idempotent.
             if file_revision(summary_path.stat()) != revision or (
@@ -627,8 +642,12 @@ class RunJobStore:
                 "removed_at": now_iso(),
                 "removed_by": actor,
             }
+            if job.origin == "imported" and job.superseded_by:
+                record["superseded_by"] = job.superseded_by
             # The record is on disk before the run leaves runs.json.
             self._append_jsonl_locked(self.removed_runs_log_path, self._removed, [record])
+            if self._retired_imports is not None and "superseded_by" in record:
+                self._retired_imports[run_id] = str(record["superseded_by"])
             del self._jobs[run_id]
             try:
                 self._write_state_locked()

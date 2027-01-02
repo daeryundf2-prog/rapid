@@ -80,6 +80,9 @@ def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
     current = client.get(path.format(second))
     assert current.status_code == 200
     assert "나.txt" in str(current.json())
+    # An import ID depends on the path. Re-importing cannot make that old ID serve the new files.
+    again = client.post("/api/runs/import", json={"output_dir": str(out)})
+    assert again.status_code == 409 and second in again.json()["detail"]
     rows = {row["run_id"]: row for row in client.get("/api/runs").json()["runs"]}
     assert rows[second]["direct_read"]["files_read"] == 27
     assert rows[second]["cross_case_eligible"] and rows[second]["search_index_available"]
@@ -91,6 +94,27 @@ def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
             assert "direct_read" not in row
             assert not row["case_db_available"] and not row["cross_case_eligible"]
             assert not row["search_index_available"]
+
+
+def test_removing_an_import_releases_only_ids_that_were_not_taken_over(tmp_path):
+    from rapidtriage.core.jobs import RunControlConflict
+
+    state = tmp_path / "runs.json"
+    summary = tmp_path / "rapidtriage-run-summary.json"
+    summary.write_text('{"mode":"fraud","outputs":{}}', encoding="utf-8")
+    store = RunJobStore(state_path=state)
+    run_id = store.import_completed_run(tmp_path).run_id
+    store.remove(run_id)
+    again = store.import_completed_run(tmp_path)
+    assert again.run_id == run_id
+    again.superseded_by = "replacement"
+    store.remove(run_id)
+    summary.write_text('{"mode":"fraud","outputs":{},"file_count":2}', encoding="utf-8")
+    for reopened in (store, RunJobStore(state_path=state)):
+        with pytest.raises(RunControlConflict, match="replacement"):
+            reopened.import_completed_run(tmp_path)
+        with pytest.raises(KeyError):
+            reopened.get(run_id)
 
 
 def test_claim_matches_folder_aliases_and_leaves_other_folders_alone(tmp_path):

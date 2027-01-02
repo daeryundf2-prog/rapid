@@ -457,6 +457,14 @@ class CaseMemoryApiTests(unittest.TestCase):
                 self.assertEqual({entry["run_id"] for entry in body["entries"]}, set(runs))
                 self.assertEqual(sorted(entry["text"] for entry in body["entries"]), ["처리 작업 1 남은 일", "처리 작업 2 남은 일"])
                 self.assertEqual([run["entry_count"] for run in body["runs"]], [1, 1])
+                # A case-wide read must not reopen a database through a previous writer.
+                store.get(runs[1]).superseded_by = "replacement"
+                replaced = client.get(f"/api/cases/{case_id}/memory").json()
+                self.assertEqual([entry["run_id"] for entry in replaced["entries"]], [runs[0]])
+                retired = next(row for row in replaced["runs"] if row["run_id"] == runs[1])
+                self.assertIn("replacement", retired["error"])
+                self.assertNotIn("run_case_id", retired)
+                store.get(runs[1]).superseded_by = None
                 path, _ = canonical_run_case(store.get(runs[1]).summary, runs[1])
                 for leftover in (path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
                     leftover.unlink(missing_ok=True)
