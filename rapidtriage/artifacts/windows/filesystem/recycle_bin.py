@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import stat
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
@@ -231,6 +232,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 **({} if presence is None else {"original_path_in_evidence": presence.state, "presence_note_ko": presence.note_ko}),
                 **({"original_path_kind": "folder" if presence.is_folder else "file"} if presence is not None and presence.state else {}),
                 "original_path": parsed["original_path"],
+                **({"original_path_escaped": parsed["original_path_escaped"]} if "original_path_escaped" in parsed else {}),
                 "deleted_at": parsed["deleted_at"],
                 # ``deleted_at`` stops at microseconds; the 7-digit text
                 # and the raw ticks keep 100 ns for timelines and sorting.
@@ -479,10 +481,8 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
         if len(blob) < 24 + RECYCLE_V1_PATH_BYTES:
             return {**header, "metadata_issue": f"v1-path-truncated-{len(blob) - 24}-of-{RECYCLE_V1_PATH_BYTES}-bytes"}
         raw = blob[24 : 24 + RECYCLE_V1_PATH_BYTES]
-        for offset in range(0, len(raw), 2):
-            if raw[offset : offset + 2] == b"\0\0":
-                raw = raw[:offset]
-                break
+        # Fixed-size v1 fields can have unrelated bytes after the first terminator.
+        original_path = raw.decode("utf-16le", errors="surrogatepass").partition("\0")[0]
     else:
         if len(blob) < 28:
             return {**header, "metadata_issue": "v2-path-length-missing"}
@@ -492,12 +492,14 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
         if len(blob) < 28 + name_len * 2:
             return {**header, "metadata_issue": f"v2-path-truncated-{len(blob) - 28}-of-{name_len * 2}-bytes"}
         raw = blob[28 : 28 + name_len * 2]
+        original_path = raw.decode("utf-16le", errors="surrogatepass").rstrip("\0")
+    # Preserve isolated NTFS code units as escaped text, never as a usable path.
     try:
-        original_path = raw.decode("utf-16le").rstrip("\0")
-    except UnicodeDecodeError:
-        return {**header, "metadata_issue": "original-path-invalid-utf16"}
+        original_path.encode("utf-8")
+    except UnicodeEncodeError:
+        return {**header, "metadata_issue": "original-path-invalid-utf16", "original_path_escaped": json.dumps(original_path)[1:-1]}
     if "\0" in original_path:
-        return {**header, "metadata_issue": "original-path-embedded-nul"}
+        return {**header, "metadata_issue": "original-path-embedded-nul", "original_path_escaped": json.dumps(original_path)[1:-1]}
     if not original_path.strip():
         return {**header, "metadata_issue": "original-path-empty"}
     if deleted_filetime and not header["deleted_at"]:

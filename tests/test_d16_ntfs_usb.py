@@ -110,6 +110,23 @@ class RecycleBinTests(unittest.TestCase):
                 self.assertEqual(row["recovery"]["confidence"], "low")
                 self.assertTrue(row["metadata_issue"])
 
+    def test_unpaired_utf16_units_remain_visible_without_claiming_a_path(self) -> None:
+        for make in (recycle_v1, recycle_v2):
+            raw = make(r"C:\x.txt").replace(b"x\0", b"\0\xd8")
+            (self.base / f"$I{make.__name__}").write_bytes(raw)
+        rows = self.rows()
+        self.assertEqual(set(rows), {"$Irecycle_v1", "$Irecycle_v2"})
+        for row in rows.values():
+            self.assertEqual((row["metadata_status"], row["original_path"]), ("partial", ""))
+            self.assertEqual(row["original_path_escaped"], r"C:\\\ud800.t\ud800t")
+
+    def test_v1_padding_after_the_path_is_not_part_of_the_name(self) -> None:
+        raw = recycle_v1(r"C:\ok.txt")
+        (self.base / "$IPAD").write_bytes(raw[:-2] + b"\0\xd8")
+        row = self.rows()["$IPAD"]
+        self.assertEqual((row["metadata_status"], row["original_path"]), ("parsed", r"C:\ok.txt"))
+        self.assertEqual(row["recovery"]["confidence"], "high")
+
     def test_out_of_range_deletion_time_keeps_the_path_and_raw_ticks(self) -> None:
         path = r"C:\계약.txt"
         raw = bytearray(recycle_v2(path))
