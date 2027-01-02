@@ -637,6 +637,26 @@ class LegacyChromiumDownloadTests(_Temp):
             [(1, "", None), (2, "", None), (3, "LINK", 321)],
         )
 
+    def test_two_invalid_timestamps_cannot_confirm_a_visit(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+                INSERT INTO urls VALUES(1, 'https://a.test/', '', 1, 'broken'),
+                                       (2, 'https://b.test/', '', 1, 9223372036854775807);
+                INSERT INTO visits VALUES(1, 1, 'broken', 1, 33), (2, 2, 9223372036854775807, 1, 55);
+            """)
+            db.row_factory = sqlite3.Row
+            rows = chromium_history.chromium_history_row_reader(CONTEXT)(db, path)
+        visits = [r.details for r in rows if r.artifact_type == "browser-visit"]
+        self.assertEqual([r["visit_duration_micros"] for r in visits], [55, 33])
+        history, _ = extract_chromium_history_and_downloads(path)
+        self.assertEqual(
+            [(r["last_visited_at"], r["transition"], r["transition_core"], r["visit_duration_micros"]) for r in history],
+            [(None, "", "", None)] * 2,
+        )
+
     def test_partial_url_table_does_not_hide_downloads_visits_or_searches(self) -> None:
         path = self.root / "History"
         with closing(sqlite3.connect(path)) as db:

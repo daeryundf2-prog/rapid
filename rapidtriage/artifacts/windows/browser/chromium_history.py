@@ -164,7 +164,6 @@ def _chromium_history(connection: sqlite3.Connection) -> list[dict[str, object]]
                 SELECT v.url, v.visit_time, v.transition, v.visit_duration
                 FROM (SELECT {fields} FROM visits) AS v
                 JOIN urls AS u ON u.id = v.url AND u.last_visit_time = v.visit_time
-                WHERE v.visit_time > 0
                 GROUP BY v.url, v.visit_time
                 HAVING COUNT(*) = 1
             ) AS matched ON matched.url = urls.id AND matched.visit_time = urls.last_visit_time
@@ -187,8 +186,13 @@ def _chromium_history(connection: sqlite3.Connection) -> list[dict[str, object]]
         ORDER BY last_visit_time DESC, urls.url ASC
         """
     ):
+        # SQLite can join two identical text or out-of-range values in INTEGER columns.
+        timestamp = webkit_micros_to_iso(row["last_visit_time"])
+        matched = timestamp is not None and row["matched_time"] is not None
+        transition = row["transition"] if matched else None
         numbers, unread = read_numbers(
-            visit_count=row["visit_count"], typed_count=row["typed_count"], visit_duration_micros=row["visit_duration"]
+            visit_count=row["visit_count"], typed_count=row["typed_count"],
+            visit_duration_micros=row["visit_duration"] if matched else None,
         )
         history_rows.append({
             "source_table": "urls",
@@ -197,12 +201,12 @@ def _chromium_history(connection: sqlite3.Connection) -> list[dict[str, object]]
             "title": row["title"] or "",
             "visit_count": numbers["visit_count"],
             "typed_count": numbers["typed_count"],
-            "last_visited_at": isoformat_from_webkit_micros(row["last_visit_time"]),
+            "last_visited_at": timestamp,
             "last_visit_time_source": "urls.last_visit_time" if "last_visit_time" in url_columns else "",
             # 0 is Chromium's LINK core; only NULL is unknown.
-            "transition": "" if row["transition"] is None else str(row["transition"]),
-            "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
-            "visit_duration_micros": numbers["visit_duration_micros"] if row["matched_time"] is not None else None,
+            "transition": "" if transition is None else str(transition),
+            "transition_core": chromium_transition_profile(transition)["transition_core"],
+            "visit_duration_micros": numbers["visit_duration_micros"] if matched else None,
             "query_hint": extract_query_hint(row["url"] or ""),
             **unread,
         })
