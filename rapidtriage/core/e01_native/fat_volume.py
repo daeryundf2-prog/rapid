@@ -156,6 +156,21 @@ class ClusterMap:
     def holds(self, cluster: int) -> bool:
         return bool(self._bits[cluster >> 3] >> (cluster & 7) & 1)
 
+    def unclaimed(self, other: ClusterMap, start: int, end: int) -> Iterator[int]:
+        """Clusters in [start, end) held by neither map, skipping eight at a time on busy volumes."""
+        for index in range(start >> 3, (end + 7) >> 3):
+            used = self._bits[index] | other._bits[index]
+            if used == 255:
+                continue
+            first = index * 8
+            clusters = range(max(first, start), min(first + 8, end))
+            if not used:
+                yield from clusters
+            else:
+                for cluster in clusters:
+                    if not used & (1 << (cluster & 7)):
+                        yield cluster
+
     def claim(self, start: int, count: int) -> bool:
         """Mark ``count`` clusters from ``start``; False (nothing marked) when any already was."""
         bits, end = self._bits, start + count - 1
@@ -477,12 +492,12 @@ class FatFamilyVolume:
         step = max(1, COPY_BYTES // self.cluster_size)
         for base in range(2, self.last_cluster + 1, step):
             tick()
-            clusters = range(base, min(base + step, self.last_cluster + 1))
-            wanted = [cluster for cluster in clusters if not known.holds(cluster) and not self.allocated(cluster)]
+            end = min(base + step, self.last_cluster + 1)
+            wanted = [cluster for cluster in known.unclaimed(self.live_clusters, base, end) if not self._marked_allocated(cluster)]
             if not wanted:
                 continue
             offset = self.cluster_offset(base)
-            data = self._try_read(offset, len(clusters) * self.cluster_size) if whole else None
+            data = self._try_read(offset, (end - base) * self.cluster_size) if whole else None
             for cluster in wanted:
                 if isinstance(data, bytes):
                     start = (cluster - base) * self.cluster_size

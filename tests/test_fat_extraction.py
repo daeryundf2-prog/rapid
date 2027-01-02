@@ -469,6 +469,7 @@ class HostileInputTests(ExtractionCase):
 
     def test_cluster_map_agrees_with_a_set(self) -> None:
         rng = random.Random(7)
+        intervals = random.Random(17)
         for _ in range(300):
             claims, model = ClusterMap(70), set()
             for _ in range(8):
@@ -477,6 +478,11 @@ class HostileInputTests(ExtractionCase):
                 self.assertEqual(claims.claim(start, len(run)), not run & model)
                 if not run & model:
                     model |= run
+            other = ClusterMap(70)
+            other.claim(7, 9)
+            start, end = sorted(intervals.sample(range(2, 72), 2))
+            expected = sorted(set(range(start, end)) - model - set(range(7, 16)))
+            self.assertEqual(list(claims.unclaimed(other, start, end)), expected)
 
 
 class ImageRouteTests(ExtractionCase):
