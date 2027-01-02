@@ -8,6 +8,8 @@ import struct
 from collections.abc import Mapping
 from pathlib import Path
 
+from .._shared import source_view
+
 # MINIDUMP_STREAM_TYPE (minidumpapiset.h).
 MINIDUMP_STREAM_NAMES = {
     0: "Unused",
@@ -80,7 +82,8 @@ def parse_minidump(path: Path) -> dict[str, object] | None:
             head = handle.read(32)
             if len(head) < 32 or head[:4] != b"MDMP":
                 return None
-            with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            handle.seek(0)
+            with source_view(path, handle) as data:
                 return parse_minidump_bytes(data)
     except (OSError, ValueError):
         return None

@@ -29,6 +29,7 @@
 
 ### Fixed
 
+- On a Mac, reading a folder leaves the last access times of its files as they were. Every file that was read got the time of the analysis.
 - 사건을 옮길 때 빠진 이미지 조각을 알리고, 이전 해시로 일치 여부를 확인할 수 없으면 그 판정을 해제합니다.
   메모 번호가 겹치거나 이력이 끊긴 사건 파일은 일부만 저장하지 않고 가져오기를 중단합니다.
 - 결과 폴더를 다른 작업이 이어받으면 예전 작업 번호로 새 파일이 열리거나 내보내지지 않습니다.
