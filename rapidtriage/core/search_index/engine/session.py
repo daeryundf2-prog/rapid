@@ -58,7 +58,11 @@ class Prepared:
 
     @property
     def params(self) -> list[object]:
-        return [item.checked_through if isinstance(item, RegexJob) else item for item in self.bindings]
+        return _bound_params(self.bindings)
+
+
+def _bound_params(bindings: list[object]) -> list[object]:
+    return [item.checked_through if isinstance(item, RegexJob) else item for item in bindings]
 
 
 def long_row_warning(prepared: Prepared) -> str:
@@ -101,29 +105,34 @@ class SearchIndex:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
-    def warn_undecided_times(self, ctx: CompileContext) -> None:
-        """Name the indexed times whose unknown zone decides about the asked range (whatever else is asked).
-
-        Called with the result at hand: the count has its own short budget and takes nothing from the search."""
-        if not ctx.undecided_windows or self.budget.cancelled:
-            return
+    def partial_clocks(self, ctx: CompileContext) -> bool:
+        """Warn about uncertain clocks, but leave totals exact when other conditions settle the result."""
+        if not ctx.clock_scope or self.budget.cancelled:
+            return False
         search, self.budget = self.budget, Budget(UNDECIDED_COUNT_SECONDS, self.budget.cancel_event)
         try:
-            sql, params = undecided_count_sql(ctx.undecided_windows, UNDECIDED_COUNT_MAX + 1)
-            count = int(self.connection.execute(sql, params).fetchone()[0])
+            if ctx.undecided_windows:
+                sql, params = undecided_count_sql(ctx.undecided_windows, UNDECIDED_COUNT_MAX + 1)
+                count = int(self.connection.execute(sql, params).fetchone()[0])
+                if count:
+                    number = f"{count:,}건은" if count <= UNDECIDED_COUNT_MAX else f"{UNDECIDED_COUNT_MAX:,}건 이상은"
+                    ctx.warn(
+                        f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {number} 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
+                        "(다른 검색 조건은 따지지 않은 수)"
+                    )
+                elif not ctx.needs_instant and len(ctx.undecided_windows) == 1:
+                    return False
+            scope, bindings = ctx.clock_scope
+            return self.connection.execute(
+                f"SELECT 1 FROM search_doc d WHERE d.ts_wall > '' AND ({scope}) LIMIT 1", _bound_params(bindings)
+            ).fetchone() is not None
         except sqlite3.OperationalError:
             if not self.budget.expired():
                 raise
             ctx.warn("시간대를 알 수 없는 현지 시각과 날짜만 있는 기록이 이 시간 범위 안인지 판정할 수 없어 결과에서 빠졌을 수 있습니다(많아서 세지 못함)")
-            return
+            return True
         finally:
             self.budget = search
-        if count:
-            number = f"{count:,}건은" if count <= UNDECIDED_COUNT_MAX else f"{UNDECIDED_COUNT_MAX:,}건 이상은"
-            ctx.warn(
-                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {number} 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
-                "(다른 검색 조건은 따지지 않은 수)"
-            )
 
     def grace(self) -> None:
         """After a budget cut: a short grace budget to page/aggregate what was found (not after a disconnect)."""
@@ -222,14 +231,12 @@ class SearchIndex:
         compiler = Compiler(ctx)
         assert parsed.root is not None
         where, params = compiler.compile(parsed.root)
-        ctx.text_scope = compiler.text_scope(parsed.root)
         hide = [str(hashset_id) for hashset_id in options.hide_hashsets[:MAX_LIST_ITEMS]]
         hidden = compiler.hidden_clause(hide)
         if hidden is not None:
             where = f"({where}) AND NOT ({hidden})"
-            if ctx.uses_text:
-                scope, bindings = ctx.text_scope or ("1", [])
-                ctx.text_scope = f"({scope}) AND NOT ({hidden})", bindings
+        ctx.text_scope = compiler.uncertain_scope(parsed.root, hidden)
+        ctx.clock_scope = compiler.uncertain_scope(parsed.root, hidden, clocks=True)
         prepared = Prepared(where=where, bindings=params, ctx=ctx)
         if row_mode and not ctx.regex_jobs:
             row_compiler = Compiler(ctx, mode="row")

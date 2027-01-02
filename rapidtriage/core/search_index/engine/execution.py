@@ -301,9 +301,14 @@ def _run_query(
             truncated_reason = truncated_reason or index.budget.reason
     if request.aggregates and request.facets and facets is None:
         facets = {"exact": False, **EMPTY_FACETS}
-    index.warn_undecided_times(ctx)
+    if index.partial_clocks(ctx):
+        complete = False
+        partial_times = True
+        for aggregate in (facets, histogram):
+            if aggregate is not None:
+                aggregate["exact"] = False
     if truncated_reason is None and not materialized and (partial_text or partial_times or rows_not_read(meta)):
-        truncated_reason = "색인에 빠진 내용이 있어 전체 검색 건수를 확인할 수 없습니다"
+        truncated_reason = "일부 내용을 확인하지 못해 전체 검색 건수를 알 수 없습니다"
     if capped:
         warnings.append(f"결과가 {TOTAL_CAP:,}건을 넘어 건수·집계는 처음 {TOTAL_CAP:,}건 기준입니다")
     if ctx.text_terms and total == 0:
@@ -512,7 +517,8 @@ def run_count(
                                                or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
-                    index.warn_undecided_times(prepared.ctx)
+                    if index.partial_clocks(prepared.ctx):
+                        item["count_exact"] = False
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None
                     item["by_domain"] = {

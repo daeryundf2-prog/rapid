@@ -585,6 +585,33 @@ class FileQueryBoundaryTests(unittest.TestCase):
         result = run_query(self.index, self.meta, QueryRequest(q=f"in:files {condition}"), budget=Budget(15))
         return [row["title"] for row in result["rows"]]
 
+    def test_unknown_clocks_are_not_daytime_and_only_affect_relevant_totals(self) -> None:
+        self.index_files(
+            dict(path="log-day.txt", fs_created_at="2025-05-28T03:00Z"),
+            dict(path="log-date.txt", fs_created_at="2025-05-28"),
+            dict(path="log-local.txt", fs_created_at="2025-05-28T14:00:00", fs_timezone="local-unknown"),
+        )
+        cases = [
+            ("log NOT afterhours:true", 1, False),
+            ("log afterhours:false", 1, False),
+            ("log time:2025-05-28", 1, False),
+            ("log NOT time:2025-05-28", 0, False),
+            ("log-day time:2025-05-28", 1, True),
+            ("log time:2025-05", 3, True),
+            ("log OR afterhours:true", 3, True),
+            ("log NOT re:/date|local/ time:2025-05-28", 1, True),
+        ]
+        cases = [(f"in:files ({q})", count, exact) for q, count, exact in cases]
+        counts = run_count(self.index, self.meta, [{"q": q} for q, _, _ in cases], SearchOptions(), offset=0, budget=Budget(15))
+        for (q, count, exact), item in zip(cases, counts["items"], strict=True):
+            with self.subTest(q=q):
+                result = run_query(self.index, self.meta, QueryRequest(q), budget=Budget(15))
+                self.assertEqual((result["page"]["total"], result["page"]["total_exact"]), (count, exact))
+                self.assertEqual(result["facets"]["exact"], exact)
+                self.assertEqual((item["count"], item["count_exact"]), (count, exact))
+                fast = run_query(self.index, self.meta, QueryRequest(q, aggregates=False), budget=Budget(15))
+                self.assertEqual(fast["truncated"], not exact)
+
     def test_count_lookahead_does_not_enter_facets_or_hide_times_on_later_pages(self) -> None:
         self.index_files(*[
             dict(path=f"log{i}.txt", fs_created_at="2025-05-20T10:00Z", fs_modified_at="2025-05-21T10:00Z")
