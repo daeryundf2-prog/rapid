@@ -106,3 +106,17 @@ def test_wide_range_cannot_confirm_a_nonexistent_local_time(tmp_path: Path) -> N
     result = build_unified_timeline_export(tmp_path, start="2024-03-09", end="2024-03-11", assume_local_timezone="America/New_York")
     assert [e["zone_status"] for e in result["events"]] == ["date-only"] * 2
     assert [e["raw"] for e in result["zone_undetermined_events"]] == [gap]
+
+
+@pytest.mark.parametrize(("stamp", "hour"), [
+    ("2024-05-01T10:00Z", "10"), ("2024-05-01T10:00:00z", "10"),
+    ("2024-05-01T10:00:00+09", "01"), ("2024-05-01t10:00:00+0900", "01"),
+    ("20240501T100000+0900", "01"),
+])
+def test_explicit_zone_takes_precedence_over_a_separate_offset(stamp: str, hour: str) -> None:
+    for zone in ("+09:00", "local-unknown"):
+        details = {"timestamp": stamp, "timestamp_kind": "observed", "timestamp_timezone": zone}
+        row = {"artifact_type": "lab-entry", "details": details}
+        event, = extract_artifact_events({"artifacts": [row]}, Path("events.json"))
+        assert event["timestamp"] == f"2024-05-01T{hour}:00:00+00:00"
+        assert event["timezone"] == "UTC"

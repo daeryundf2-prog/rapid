@@ -169,11 +169,12 @@ def normalize_event_time(
     return (f"{exact[:-1]}+00:00" if exact else parsed.isoformat()), tz_label, source_timezone
 
 
-_EXPLICIT_OFFSET_RE = re.compile(r"(Z|[+-]\d{2}:?\d{2})$")
+_EXPLICIT_OFFSET_RE = re.compile(r"(?:[Zz]|[+-]\d{2}(?::?\d{2})?)$")
 
 
 def _has_explicit_offset(text: str) -> bool:
-    return len(text) >= 19 and text[10:11] in ("T", " ") and bool(_EXPLICIT_OFFSET_RE.search(text))
+    # Start after the date so its final -DD cannot be an hour offset.
+    return _EXPLICIT_OFFSET_RE.search(text, 10) is not None
 
 
 def _parse_offset_label(label: str) -> dt.timedelta | None:
