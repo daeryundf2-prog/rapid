@@ -184,6 +184,19 @@ class BodyTests(unittest.TestCase):
                 self.assertEqual(" ".join(extract_email_text_body(message).split()), expected)
                 self.assertEqual(mbox_message(message, folder="", deleted="")["body_preview"], expected)
 
+    def test_an_html_copy_of_the_plain_text_is_not_a_second_body(self) -> None:
+        plain = "Please pay here <https://a.example/>\n"
+        for html, expected in (
+            ("<p>Please <b>pay</b> <a href='https://a.example/'>here</a></p>", "Please pay here <https://a.example/>"),
+            ("<p>Please pay there</p>", "Please pay here <https://a.example/> Please pay there"),
+        ):
+            with self.subTest(html=html):
+                parts = f"--B\nContent-Type: text/plain\n\n{plain}\n--B\nContent-Type: text/html\n\n{html}\n--B--\n"
+                row = mbox_message(parse(b"Content-Type: multipart/alternative; boundary=B\n\n" + parts.encode()), folder="", deleted="")
+                self.assertEqual(row["body_preview"], expected)
+                if expected == plain.strip():
+                    self.assertEqual(row["body_sha256"], hashlib.sha256(plain.encode()).hexdigest())
+
     def test_cloud_mail_with_an_explicit_text_attachment_only_has_no_body(self) -> None:
         raw = b"Content-Type: text/plain\nContent-Disposition: attachment; filename=a.txt\n\nattached"
         row = mbox_message_row(raw)

@@ -6,6 +6,7 @@ import email
 import hashlib
 import io
 import os
+import re
 from collections.abc import Mapping
 from email.message import EmailMessage
 from pathlib import Path
@@ -65,6 +66,12 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None, truncat
     return attachments
 
 
+def _adds_words(markup: str, plain: str) -> bool:
+    """Whether the visible HTML text has a word that ``plain`` lacks at that place; the plain copy can also spell out link targets."""
+    words = re.finditer(r"\w+", plain)
+    return not all(any(word[0] == found[0] for found in words) for word in re.finditer(r"\w+", markup))
+
+
 def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes | None = None, truncated: bool = False) -> dict[str, object]:
     from ..email.message_parts import (
         INCOMPLETE_MESSAGE,
@@ -83,6 +90,10 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
             continue
         if isinstance(text, str) and text.strip():
             bodies.append((text, part.get_content_type() == "text/html"))
+    plain = [text for text, markup in bodies if not markup]
+    if plain:
+        # WHY: evidence: most mail holds the same text twice, as plain text and as HTML; only an HTML copy that says more is part of the body.
+        bodies = [(text, markup) for text, markup in bodies if not markup or all(_adds_words(strip_html(text), copy) for copy in plain)]
     # WHY: Stripping HTML from a lone body would change its digest.
     if len(bodies) == 1:
         body, html = bodies[0]
