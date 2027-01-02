@@ -164,6 +164,7 @@ def build_source_search(
                     source_path,
                     kind,
                     max_input_bytes=max_plain_text_bytes,
+                    preserve_cells=True,
                     max_archive_member_bytes=max_plain_text_bytes,
                     max_archive_total_bytes=max_plain_text_bytes,
                     max_pdf_stream_decompressed_bytes=max_plain_text_bytes,

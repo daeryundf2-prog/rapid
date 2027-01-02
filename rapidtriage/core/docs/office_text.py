@@ -32,7 +32,7 @@ def _check_zip_member_limits(
     max_member_bytes: int,
     max_total_bytes: int,
     max_member_count: int,
-) -> None:
+) -> int:
     if max_member_count > 0 and len(names) > max_member_count:
         raise TextExtractionTooLarge("archive contains too many text extraction members")
     total = 0
@@ -43,6 +43,7 @@ def _check_zip_member_limits(
         total += info.file_size
         if max_total_bytes > 0 and total > max_total_bytes:
             raise TextExtractionTooLarge("archive expands beyond text extraction size limit")
+    return total
 
 
 OFFICE_SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함)"
@@ -79,6 +80,7 @@ def _extract_office_open_xml_text(
     max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     include_layout: bool = False,
+    preserve_cells: bool = False,
 ) -> tuple[str, bool]:
     """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
 
@@ -90,7 +92,7 @@ def _extract_office_open_xml_text(
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         flat = _office_flat_text(archive, kind, **limits)
         try:
-            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, **limits)
+            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, preserve_cells=preserve_cells, **limits)
         except collection_index.ChangedDuringCollectionError:
             raise
         except Exception:
@@ -260,6 +262,7 @@ def _office_layout(
     max_total_bytes: int,
     max_member_count: int,
     main_parts_only: bool = False,
+    preserve_cells: bool = False,
 ) -> _OfficeText:
     """The labelled preview and search text. ``main_parts_only`` reads, once each and labelled by part name, only
     the worksheets both main's flat extraction and the layout read, without the workbook index, so it charges the
@@ -285,7 +288,7 @@ def _office_layout(
     has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
     if has_shared:
         names.append(XLSX_SHARED_STRINGS)
-    _check_zip_member_limits(
+    part_bytes = _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
     if kind == "docx":
@@ -304,6 +307,8 @@ def _office_layout(
     alone: list[str] = []
     nodes: list[str] = []
     remaining = display_budget = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
+    # Reserve space for values still to come before expanding references shared by different rows.
+    repeat_room = remaining - part_bytes
     for label, name in sheets:
         root = safe_xml_fromstring(archive.read(name))
         if kind == "pptx":
@@ -323,17 +328,11 @@ def _office_layout(
         )
         phonetics.extend(_xlsx_phonetics(root))
         cells = [cell for row in rows for cell in row]
-        values = [
-            value
-            for cell in cells
-            for value in ([cell.cached_formula] if cell.cached_formula else []) + ([] if cell.repeated else [cell.value.strip()])
-        ]
+        values, as_shown, repeat_room = _xlsx_search_values(rows, repeat_room, preserve_cells=preserve_cells)
         if cells if include_layout else values:
             remaining = sheet_budget
         if values:
             sections.append(" ".join(values))
-        # WHY: evidence: a row is searched as it is stored and as the program shows it, each with the cells beside it.
-        as_shown = [" ".join((cell.shown or cell.value).strip() for cell in row) for row in rows if any(cell.shown for cell in row)]
         if as_shown:
             sections.append("\n".join(as_shown))
         if cells and include_layout:
@@ -504,13 +503,52 @@ class _XlsxCell(NamedTuple):
     cached_formula: str
     """The formula of a cell that also has a cached value (search text only)."""
     repeated: bool
-    """A shared string an earlier cell already referenced (left out of the search text)."""
+    """A shared string an earlier cell already referenced."""
+    shared_index: int | None
     shown: str = ""
     """What the program shows for a stored number: a day, a time or an amount; empty when it shows the number itself."""
 
 
 def _with_shown(cell: _XlsxCell) -> str:
     return f"{cell.shown} [{cell.value}]" if cell.shown else cell.value
+
+
+def _xlsx_search_values(
+    rows: list[list[_XlsxCell]], room: int, *, preserve_cells: bool,
+) -> tuple[list[str], list[str], int]:
+    """Compact consecutive identical shared rows without losing the value between different neighbours."""
+    values: list[str] = []
+    as_shown: list[str] = []
+    previous: tuple[int, ...] = ()
+    for row in rows:
+        refs = tuple(cell.shared_index for cell in row if cell.shared_index is not None and not cell.cached_formula)
+        if len(refs) == len(row) and refs == previous:
+            continue
+        previous = refs if len(refs) == len(row) else ()
+        seen: set[int] = set()
+        shown: list[str] = []
+        formatted = any(cell.shown for cell in row)
+        for cell in row:
+            if cell.cached_formula:
+                values.append(cell.cached_formula)
+            compact = not preserve_cells and cell.shared_index in seen
+            if not preserve_cells and cell.shared_index is not None:
+                seen.add(cell.shared_index)
+            value = cell.value
+            if cell.repeated:
+                cost = (len(value) + 1) * (int(not compact) + int(formatted))
+                if cost > room:
+                    # A gap must not make the values on its two sides look adjacent.
+                    value = "…"
+                else:
+                    room -= cost
+            if not compact:
+                values.append(value.strip())
+            if formatted:
+                shown.append((cell.shown or value).strip())
+        if shown:
+            as_shown.append(" ".join(shown))
+    return values, as_shown, room
 
 
 def _xlsx_rows(
@@ -524,6 +562,7 @@ def _xlsx_rows(
             value = cell.findtext("{*}v") or ""
             nodes: tuple[str, ...] = (value,)
             repeated = False
+            index = None
             shown = ""
             match cell.get("t"):
                 case "s":
@@ -556,7 +595,7 @@ def _xlsx_rows(
                 max_chars -= (0 if repeated else len(value) + 1) + (len(cached_formula) + 1 if cached_formula else 0)
             if max_chars < 0:
                 raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
-            cells.append(_XlsxCell(address, value, nodes, cached_formula, repeated, shown))
+            cells.append(_XlsxCell(address, value, nodes, cached_formula, repeated, index, shown))
         if cells:
             rows.append(cells)
     return rows, max_chars

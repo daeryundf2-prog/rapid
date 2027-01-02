@@ -169,7 +169,7 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         if not head.startswith(b"PK"):
             return DocumentText("", status="unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
-        text = extract_text(path, effective, max_input_bytes=max_input_bytes)
+        text = extract_text(path, effective, max_input_bytes=max_input_bytes, preserve_cells=True)
         return finalize_document_text(text, method=f"{effective}-xml")
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
@@ -335,9 +335,12 @@ def extract_text(
     max_archive_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_archive_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     max_pdf_stream_decompressed_bytes: int = MAX_PDF_STREAM_DECOMPRESSED_BYTES,
+    preserve_cells: bool = False,
 ) -> str:
     """Plain text of a document; checksum-valid BitLocker recovery passwords are masked
-    whatever the file name (:func:`~rapidtriage.artifacts.windows.antiforensics.redact_recovery_key_text`)."""
+    whatever the file name (:func:`~rapidtriage.artifacts.windows.antiforensics.redact_recovery_key_text`).
+
+    Set ``preserve_cells`` for phrase searches so repeated values keep their place within each row."""
     return extract_redacted_text(
         path,
         kind,
@@ -346,6 +349,7 @@ def extract_text(
         max_archive_total_bytes=max_archive_total_bytes,
         max_archive_member_count=max_archive_member_count,
         max_pdf_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes,
+        preserve_cells=preserve_cells,
     )[0]
 
 
@@ -358,6 +362,7 @@ def extract_redacted_text(
     max_archive_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_archive_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     max_pdf_stream_decompressed_bytes: int = MAX_PDF_STREAM_DECOMPRESSED_BYTES,
+    preserve_cells: bool = False,
     include_layout: bool = False,
 ) -> tuple[str, bool]:
     """``(text, redacted)``: :func:`extract_text`, and whether masking changed it (the console says so)."""
@@ -369,6 +374,7 @@ def extract_redacted_text(
         max_archive_total_bytes=max_archive_total_bytes,
         max_archive_member_count=max_archive_member_count,
         max_pdf_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes,
+        preserve_cells=preserve_cells,
         include_layout=include_layout,
     )
     if masked:
@@ -386,6 +392,7 @@ def _extract_text(
     max_archive_total_bytes: int,
     max_archive_member_count: int,
     max_pdf_stream_decompressed_bytes: int,
+    preserve_cells: bool,
     include_layout: bool,
 ) -> tuple[str, bool]:
     """``(text, masked)``: ``masked`` when the extractor returned text it already redacted."""
@@ -417,6 +424,7 @@ def _extract_text(
             max_total_bytes=max_archive_total_bytes,
             max_member_count=max_archive_member_count,
             include_layout=include_layout,
+            preserve_cells=preserve_cells,
         )
     if kind in OPEN_DOCUMENT_EXTS:
         text = _extract_open_document_text(

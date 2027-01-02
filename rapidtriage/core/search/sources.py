@@ -104,7 +104,7 @@ def search_docs(
             continue
         kind = str(candidate.get("kind", ""))
         try:
-            text = extract_text(path, kind)
+            text = extract_text(path, kind, preserve_cells=True)
         except ClientGone:
             raise
         except Exception as exc:

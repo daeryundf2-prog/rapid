@@ -1,6 +1,8 @@
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+
 from rapidtriage.core.docs import (
     extract_document_text,
     extract_redacted_text,
@@ -54,3 +56,55 @@ def test_powerpoint_search_reads_the_listed_parts_in_presentation_order(tmp_path
     assert extract_redacted_text(path, "pptx", include_layout=True)[0].splitlines()[::3] == ["표지.xml", "slide2.xml", "slide1.xml"]
     assert document_look(path, rows=4, columns=3)["lines"] == ["시작"]
     assert run_docs_search(tmp_path, ["시작 진행 종료", "종료 진행"], manifest={})["results"][0]["matched_keywords"] == ["시작 진행 종료"]
+
+
+def test_shared_cell_does_not_disappear_between_other_values(tmp_path: Path) -> None:
+    from rapidtriage.core.search_index.build import extract_document_body
+
+    path = tmp_path / "지급.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr(
+            "xl/sharedStrings.xml",
+            "<sst><si><t>갑</t></si><si><r><t>미</t></r><r><t>승인</t></r></si><si><t>을</t></si><si><t>지급</t></si></sst>",
+        )
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+            '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" t="s"><v>1</v></c><c r="C2" t="s"><v>3</v></c></row>'
+            '</sheetData></worksheet>',
+        )
+    result = run_docs_search(tmp_path, ["을 지급", "을 미승인 지급"], manifest={})
+    assert result["results"][0]["matched_keywords"] == ["을 미승인 지급"]
+    assert extract_document_body(str(path), "xlsx") == ("갑 미승인 을 미승인 지급", False)
+    assert "B2: 미승인" in extract_redacted_text(path, "xlsx", include_layout=True)[0]
+
+
+def test_workbook_leaves_a_gap_if_repeated_text_would_crowd_out_later_cells(tmp_path: Path) -> None:
+    from rapidtriage.core.docs import extract_text
+
+    path = tmp_path / "정산.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/sharedStrings.xml", f"<sst><si><t>{'가' * 1000}</t></si></sst>")
+        rows = "".join(
+            f'<row><c><v>{i}</v></c><c t="s"><v>0</v></c><c t="inlineStr"><is><t>끝{i}</t></is></c></row>'
+            for i in range(1, 11)
+        )
+        archive.writestr("xl/worksheets/sheet1.xml", f"<worksheet><sheetData>{rows}</sheetData></worksheet>")
+    text = extract_text(path, "xlsx", max_archive_total_bytes=4100)
+    assert text.startswith("1 " + "가" * 1000)
+    assert text.endswith("10 … 끝10")
+    assert len(text) <= 4100
+
+
+@pytest.mark.parametrize("separator", ["", "</row><row>"])
+def test_search_keeps_a_status_repeated_between_other_cells(tmp_path: Path, separator: str) -> None:
+    from rapidtriage.core.search_index.build import extract_document_body
+
+    path = tmp_path / "상태.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/sharedStrings.xml", "<sst><si><t>미승인</t></si><si><t>담당</t></si><si><t>지급</t></si></sst>")
+        cells = separator.join(f'<c t="s"><v>{index}</v></c>' for index in [0, 1, 0, 2])
+        archive.writestr("xl/worksheets/sheet1.xml", f"<worksheet><sheetData><row>{cells}</row></sheetData></worksheet>")
+    result = run_docs_search(tmp_path, ["담당 지급", "담당 미승인 지급"], manifest={})
+    assert result["results"][0]["matched_keywords"] == ["담당 미승인 지급"]
+    assert extract_document_body(str(path), "xlsx") == ("미승인 담당 미승인 지급", False)

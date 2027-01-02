@@ -290,7 +290,7 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
 
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
-        text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
+        text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES, preserve_cells=True)
         return text[:DOCUMENT_TEXT_MAX_CHARS], len(text) > DOCUMENT_TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None
