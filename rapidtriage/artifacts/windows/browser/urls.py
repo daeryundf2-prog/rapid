@@ -20,6 +20,10 @@ from .constants import (
     SOCIAL_HOST_HINTS,
 )
 
+# Most visited hosts are unrelated. Reject those in one suffix check before the ordered service rules.
+_AI_HOSTS = frozenset(domain for domain, _ in AI_SERVICE_DOMAINS)
+_AI_SUFFIXES = tuple(f".{domain}" for domain in _AI_HOSTS)
+
 
 def infer_ai_service_from_path(path: Path) -> str:
     lowered = str(path).lower()
@@ -102,6 +106,8 @@ def detect_ai_service(url: str, title: str = "") -> str:
     folder = parsed.path.lower().strip("/").partition("/")[0]
     if host_matches(host, M365_COPILOT_CHAT_HOST) and f"/{folder}" == M365_COPILOT_CHAT_PATH:
         return "Microsoft 365 Copilot"
+    if host not in _AI_HOSTS and not host.endswith(_AI_SUFFIXES):
+        return ""
     for domain, service in AI_SERVICE_DOMAINS:
         if not host_matches(host, domain):
             continue
