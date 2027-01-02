@@ -7,7 +7,13 @@ import json
 import zipfile
 from pathlib import Path
 
-from rapidtriage.core.bundle import build_submission_bundle, render_reviewer_html
+import pytest
+
+from rapidtriage.core.bundle import (
+    BundleError,
+    build_submission_bundle,
+    render_reviewer_html,
+)
 
 
 def _case(tmp_path: Path) -> Path:
@@ -28,6 +34,34 @@ def test_reviewer_page_lists_every_item() -> None:
     page = render_reviewer_html({"items": items}, {})
 
     assert all(f">4.{index}</td>" in page and f"n-{index}.txt" in page for index in range(1, 31))
+
+
+@pytest.mark.parametrize("collision", ["archive", "hardlink", "history"])
+def test_bundle_keeps_original_evidence_in_place(tmp_path: Path, collision: str) -> None:
+    case_json = _case(tmp_path)
+    folder = tmp_path / "제출"
+    evidence = folder.with_suffix(".zip") if collision == "archive" else tmp_path / "원본.zip"
+    history = None
+    if collision != "archive":
+        folder.mkdir()
+    if collision == "history":
+        history = tmp_path / "history"
+        evidence = folder / evidence.name
+    with zipfile.ZipFile(evidence, "w") as archive:
+        archive.writestr("원본.txt", "변경 전")
+    if collision == "hardlink":
+        (folder / "rapidtriage-case-report.csv").hardlink_to(evidence)
+    original = evidence.read_bytes()
+    payload = json.loads(case_json.read_text(encoding="utf-8"))
+    payload["bookmarks"][0]["snapshot"]["path"] = str(evidence)
+
+    with pytest.raises(BundleError, match="출력 폴더"):
+        build_submission_bundle(
+            case_json=case_json, case_payload=payload, output_dir=folder, allowed_roots=[tmp_path], history_dir=history
+        )
+
+    assert evidence.read_bytes() == original
+    assert not (folder / "rapidtriage-submission-manifest.json").exists()
 
 
 def test_bundle_folders_that_differ_after_a_dot_keep_their_own_archive(tmp_path: Path) -> None:
