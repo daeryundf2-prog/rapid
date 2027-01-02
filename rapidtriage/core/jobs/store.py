@@ -63,13 +63,13 @@ from .output_cache import (
     read_output_json,
 )
 from .output_dirs import (
-    _same_dir,
     confined_run_output_dir,
     default_run_output_dir,
     fresh_retry_output_dir,
     imported_summary_path,
     imported_summary_sha256,
     is_relative_to,
+    job_uses_output_dir,
     resolve_run_summary_path,
     summary_evidence_root,
 )
@@ -288,11 +288,14 @@ class RunJobStore:
             return self._busy_output_dir_job_locked(one_spelling(Path(output_dir).expanduser()))
 
     def _busy_output_dir_job_locked(self, target: Path, *, exclude: str | None = None) -> str | None:
+        try:
+            identity = target.stat()
+        except OSError:
+            identity = None
         for other in self._jobs.values():
             if other.run_id == exclude or other.status not in ACTIVE_JOB_STATUSES:
                 continue
-            other_dir = other.output_dir()
-            if other_dir is not None and _same_dir(other_dir, target):
+            if job_uses_output_dir(other, target, identity):
                 return other.run_id
         return None
 
@@ -862,24 +865,10 @@ class RunJobStore:
         self.check_output_replacement(folder)
         target = folder.stat()
 
-        def same_folder(job: RunJob) -> bool:
-            # The target exists now. One stat follows aliases without resolving
-            # every component of every historical path under the queue lock.
-            raw = (job.summary or {}).get("output_dir") or job.request.output_dir
-            try:
-                if isinstance(raw, str) and raw and target.st_ino:
-                    return os.path.samestat(target, os.stat(os.path.expanduser(raw)))
-            except (FileNotFoundError, ValueError):
-                return False
-            except OSError:
-                pass
-            path = job.output_dir()
-            return path is not None and _same_dir(path, folder)
-
         with self._lock:
             earlier = [
                 job for job in self._jobs.values()
-                if job.run_id != run_id and not job.superseded_by and same_folder(job)
+                if job.run_id != run_id and not job.superseded_by and job_uses_output_dir(job, folder, target)
             ]
             # A resume reserves its predecessor at submission. Only this save makes the transfer final.
             writer = self._jobs.get(run_id)

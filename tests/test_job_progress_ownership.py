@@ -134,6 +134,17 @@ def test_busy_folder_follows_the_filesystems_spelling_rules(tmp_path):
     assert store.busy_output_dir_job(other) is None
 
 
+def test_a_queued_folder_matches_before_and_after_it_is_created(tmp_path):
+    store = RunJobStore()
+    out = tmp_path / "결과"
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path / "missing" / ".." / out.name))
+    store._jobs["writer"] = RunJob("writer", request, status="queued")
+    assert store.busy_output_dir_job(out) == "writer"
+    out.mkdir()
+    assert store.busy_output_dir_job(out) == "writer"
+    assert store.busy_output_dir_job(tmp_path / "elsewhere") is None
+
+
 def test_failed_preparation_does_not_transfer_the_previous_run(tmp_path):
     from rapidtriage.api.app.routes_runs.lifecycle import _folder_fields
 

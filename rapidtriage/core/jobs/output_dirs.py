@@ -20,8 +20,27 @@ if TYPE_CHECKING:
     from .records import RunJob
 
 
-def _same_dir(left: Path, right: Path) -> bool:
-    return same_path(left, right)
+def job_uses_output_dir(job: RunJob, folder: Path, target: os.stat_result | None) -> bool:
+    """Compare a resolved target with a job's folder, including aliases and not-yet-created folders."""
+    # One stat follows aliases without resolving every path component under the queue lock.
+    raw = (job.summary or {}).get("output_dir") or job.request.output_dir
+    if target is not None and target.st_ino and isinstance(raw, str) and raw:
+        try:
+            return os.path.samestat(target, os.stat(os.path.expanduser(raw)))
+        except FileNotFoundError:
+            # realpath can resolve missing/../output even when stat of the raw path fails.
+            if ".." not in raw:
+                return False
+        except ValueError:
+            return False
+        except OSError:
+            pass
+    path = job.output_dir()
+    if path is None:
+        return False
+    if target is None:
+        return os.path.normcase(path) == os.path.normcase(folder)
+    return same_path(path, folder)
 
 
 def fresh_retry_output_dir(previous: RunJob) -> str | None:

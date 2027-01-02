@@ -184,11 +184,6 @@ def path_keys(value: str) -> frozenset[str]:
         return frozenset({absolute})
 
 
-def same_output_path(left: str, right: str) -> bool:
-    """Compare output folders even before a queued job creates them (:func:`path_keys`)."""
-    return not path_keys(left).isdisjoint(path_keys(right))
-
-
 def expected_hash_algorithm(value: str) -> str | None:
     text = value.strip()
     if not text:

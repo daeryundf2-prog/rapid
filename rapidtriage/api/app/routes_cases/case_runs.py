@@ -38,7 +38,6 @@ from ..case_workspace import (
     evidence_slug,
     infer_source_type,
     run_brief,
-    same_output_path,
 )
 from ..helpers import (
     get_job,
@@ -57,17 +56,6 @@ from .lookup import (
     case_or_404,
     visible_snapshots,
 )
-
-
-def _same_output_dir_job(store: RunJobStore, output_dir: str) -> str | None:
-    """Run id of a queued/running job that already writes into ``output_dir`` (None when free)."""
-    for other in store.list():
-        if other.status not in ("queued", "running"):
-            continue
-        other_dir = job_output_dir(other)
-        if other_dir is not None and same_output_path(str(other_dir), output_dir):
-            return other.run_id
-    return None
 
 
 def _save_snapshot(folder: Path, snapshot: dict[str, object]) -> Path:
@@ -129,13 +117,6 @@ def queue_case_run(store: RunJobStore, workspace: CaseWorkspace, submit_lock: th
     with submit_lock:
         reuse = False
         if explicit_output and output_dir:
-            # Two concurrent runs in one folder overwrite each other's summary, case DB and snapshot.
-            busy = _same_output_dir_job(store, output_dir)
-            if busy:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"같은 출력 폴더를 쓰는 처리 작업({busy})이 대기·실행 중입니다. 출력 폴더를 비우거나 다른 폴더를 지정하세요",
-                )
             refuse_folder_of_another_case(store, workspace, output_dir, processed_root, case_id)
             folder = Path(output_dir)
             reuse = holds_run_results(folder) or (folder / SNAPSHOT_FILE_NAME).exists()
