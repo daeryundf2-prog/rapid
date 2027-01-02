@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
@@ -39,12 +40,17 @@ RECORD_IDENTITY_FIELDS: tuple[str, ...] = (
 )
 # WHY: these rows are the source records themselves, while their path or row number repeats within one timestamp:
 # one SRUM interval holds a row per user and interface, and a row number is unique only within its SQLite table.
-ROW_RECORD_TYPES = frozenset({"srum-network-usage", "srum-app-resource-usage", "notification-row-candidate"})
+ROW_RECORD_TYPES = frozenset({"srum-network-usage", "srum-app-resource-usage", "notification-row-candidate", "browser-download"})
 UNREAD_TIMESTAMP_STATUSES = frozenset({"unparsed", "day-month-order-unrecorded", "epoch-unrecorded", "zero-is-unset"})
 LABEL_ALIAS_PREFIXES: tuple[str, ...] = ("lnk-",)
 
 
-def _record_identity(details: Mapping[str, object]) -> str:
+def _record_identity(details: Mapping[str, object], *, row_only: bool = False) -> str:
+    table, row_id = details.get("source_table"), details.get("source_row_id")
+    if table and row_id not in (None, ""):
+        return "source=" + json.dumps((table, str(row_id)))
+    if row_only:
+        return ""
     for key in RECORD_IDENTITY_FIELDS:
         value = details.get(key)
         if value not in (None, "", []):
@@ -305,7 +311,7 @@ def _resolve_field(
                 for position, item in enumerate(items):
                     # WHY: a Safari download is a copy of a macos-quarantine-event row; its evidence is not History.db.
                     if isinstance(item, Mapping) and item.get("download_evidence") != "macos-quarantine":
-                        item_identity = _record_identity(item) or f"[{position}]"
+                        item_identity = _record_identity(item, row_only=part == "downloads[]") or f"[{position}]"
                         yield from walk(item, index + 1, item, f"{identity}/{part[:-2]}:{item_identity}")
             return
         child = node.get(part) if isinstance(node, Mapping) else None

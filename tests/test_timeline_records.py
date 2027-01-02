@@ -1,0 +1,45 @@
+from pathlib import Path
+
+import pytest
+
+from rapidtriage.core.timeline import (
+    TimelineBuilder,
+    TimelineStats,
+    extract_artifact_events,
+)
+
+STAMP = "2024-05-01T01:02:03Z"
+
+
+@pytest.mark.parametrize("table", ["downloads", "moz_annos", ""])
+def test_simultaneous_downloads_to_one_path_keep_each_source_row(table: str) -> None:
+    rows = []
+    for number in (11, 23):
+        details = {
+            "target_path": "받기/자료.zip",
+            "source_url": f"https://example.test/{number}",
+            "started_at": STAMP,
+            "ended_at": STAMP,
+        }
+        if table:
+            details.update(source_table=table, source_row_id=number)
+        rows.append({"artifact_type": "browser-download", "path": "History", "details": details})
+    builder = TimelineBuilder(TimelineStats())
+    builder.extend(extract_artifact_events({"kind": "browser", "artifacts": rows}, Path("browser.json")))
+    events = builder.events()
+    assert [event["details"]["source_url"] for event in events] == [row["details"]["source_url"] for row in rows]
+    assert [event["labels"] for event in events] == [["started", "ended"]] * 2
+
+
+@pytest.mark.parametrize("has_table", [True, False])
+def test_row_zero_in_two_exports_can_name_different_messages(has_table: bool) -> None:
+    builder = TimelineBuilder(TimelineStats())
+    for number in (11, 23):
+        details = {"message_id": number, "timestamp": STAMP, "timestamp_kind": "message"}
+        if has_table:
+            details.update(source_table="messages", source_row_id=number)
+        row = {"artifact_type": "mobile-message", "path": "기록.db", "details": details}
+        builder.extend(extract_artifact_events({"kind": "mobile", "artifacts": [row]}, Path(f"{number}.json")))
+    assert [(e["details"]["message_id"], e["details"]["source_record"]["input_file"]) for e in builder.events()] == [
+        (11, "11.json"), (23, "23.json")
+    ]

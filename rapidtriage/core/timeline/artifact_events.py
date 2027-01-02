@@ -83,12 +83,12 @@ def iter_artifact_events(
                 if not isinstance(details, Mapping):
                     continue
                 table, row_id = details.get("source_table"), details.get("source_row_id")
-                if table not in _VISIT_TABLES.values() or row_id is None or details.get("url_id") is None or not details.get("timestamp"):
+                if table not in _VISIT_TABLES.values() or row_id in (None, "") or details.get("url_id") is None or not details.get("timestamp"):
                     continue
                 key = _visit_key(row.get("path"), table, details["url_id"], details["timestamp"])
                 visits.execute(
                     "INSERT INTO visit VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET source=NULL WHERE source != excluded.source",
-                    (key, f"{table}:{row_id}"),
+                    (key, _record_identity(details)),
                 )
             yield from _artifact_events(payload, input_path, stats, mft_records, visits)
     else:
@@ -118,6 +118,7 @@ def _artifact_events(
         # ``output`` + ``row_index`` name the run output row; ``input_file`` tells
         # apart two inputs of one kind (the same row index in different exports).
         source_record = {"output": f"artifacts_{kind}" if kind else "", "row_index": row_index, "input_file": str(input_path)}
+        record_identity = _record_identity(details, row_only=artifact_type in ROW_RECORD_TYPES) or f"row={input_path}:{row_index}"
         for detail_event in iter_artifact_detail_events(artifact_type, details, stats=stats):
             event_type = str(detail_event["event_type"])
             declared_timezone = str(detail_event.get("timezone") or "")
@@ -148,16 +149,13 @@ def _artifact_events(
                 )
                 continue
             context = compact_event_context(detail_event["context"], event_path=artifact_path)
-            record_identity = "" if artifact_type in ROW_RECORD_TYPES else _record_identity(details)
-            identity = detail_event.get("identity") or record_identity or f"row={row_index}"
+            identity = detail_event.get("identity") or record_identity
             table, row_id = details.get("source_table"), details.get("source_row_id")
-            if artifact_type == "browser-visit" and row_id is not None and table in _VISIT_TABLES.values():
-                identity = f"visit={table}:{row_id}"
-            elif artifact_type == "browser-history" and visits is not None and isinstance(table, str) and table in _VISIT_TABLES and row_id is not None:
+            if artifact_type == "browser-history" and visits is not None and isinstance(table, str) and table in _VISIT_TABLES and row_id is not None:
                 key = _visit_key(artifact_path, _VISIT_TABLES[table], row_id, timestamp)
                 match = visits.execute("SELECT source FROM visit WHERE k=?", (key,)).fetchone()
                 if match and match[0] is not None:
-                    identity = f"visit={match[0]}"
+                    identity = match[0]
             element_identity = str(detail_event.get("element_identity") or "")
             event_details: dict[str, object] = {
                 "kind": kind,
