@@ -53,9 +53,10 @@ def case_memory_report(
     for entry in shown:
         for source in entry["sources"]:  # type: ignore[union-attr]
             target = (str(source["target_type"]), str(source["target_id"]))
-            if locate is not None and (place := locate(target[0], confirmed.get(target, target[1]))) is not None:
+            current_id = confirmed.get(target, target[1])
+            if locate is not None and (place := locate(target[0], current_id)) is not None:
                 source.update({key: place.get(key) or "" for key in ("collection", "kind", "locator")})
-            verdict = current_verdict(connection, case_id, str(source["target_type"]), str(source["target_id"]))
+            verdict = current_verdict(connection, case_id, target[0], current_id)
             source["verdict_now"] = verdict
             if _verdict_changed(source, verdict):
                 warnings.append(

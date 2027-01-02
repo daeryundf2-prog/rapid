@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ..earlier_decisions import confirmed_rows
 from ..review_conflict import mark_version
 from ..review_verdict import verdict_select_sql
 from .drafts import (
@@ -150,8 +151,10 @@ def get_entry(connection: sqlite3.Connection, case_id: str, citation_id: str) ->
         raise CaseMemoryError(f"메모 항목을 찾을 수 없습니다: {citation_id}", status=404)
     row = _entry_row(connection, case_id, citation_id)
     sources = _sources_by_entry(connection, [int(row["id"])])[int(row["id"])]
+    confirmed = confirmed_rows(connection, case_id)
     for source in sources:
-        verdict = current_verdict(connection, case_id, str(source["target_type"]), str(source["target_id"]))
+        target = str(source["target_type"]), str(source["target_id"])
+        verdict = current_verdict(connection, case_id, target[0], confirmed.get(target, target[1]))
         source["verdict_now"] = verdict
         source["verdict_changed"] = _verdict_changed(source, verdict)
     payload = _entry_payload(row, sources)
@@ -318,15 +321,13 @@ def memory_refs_for_target(connection: sqlite3.Connection, case_id: str, target_
 _Verdicts = Mapping[tuple[str, str], Mapping[str, object]]
 
 
-def stale_sources(
-    connection: sqlite3.Connection, case_id: str, entries: Sequence[Mapping[str, object]], *, verdicts: _Verdicts | None = None,
-) -> list[dict[str, object]]:
+def stale_sources(entries: Sequence[Mapping[str, object]], verdicts: _Verdicts) -> list[dict[str, object]]:
     """Cited rows of ``entries`` whose verdict changed since the note: ``{citation_id, locator, was, now, by, at}``."""
     stale: list[dict[str, object]] = []
     for entry in entries:
         for source in entry.get("sources") or []:  # type: ignore[union-attr]
             target = str(source["target_type"]), str(source["target_id"])
-            verdict = verdicts[target] if verdicts is not None else current_verdict(connection, case_id, *target)
+            verdict = verdicts[target]
             if _verdict_changed(source, verdict):
                 stale.append(
                     {
