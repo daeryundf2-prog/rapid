@@ -99,6 +99,14 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
         )
         self.assertIn("email_external_trusted_diff_ready", payload["commercial_uplift_evidence"]["passed_checks"])
 
+    def test_export_does_not_quote_a_text_attachment_as_the_senders_body(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "export.eml"
+            path.write_bytes(b"Content-Type: text/plain\nContent-Disposition: attachment; filename=note.txt\n\nattached")
+            sample, = parse_external_email_export(path, {})
+        self.assertEqual(sample["body_preview"], "")
+        self.assertEqual([(a["filename"], a["size"]) for a in sample["attachments"]], [("note.txt", 8)])
+
     def test_damaged_export_sample_keeps_neighboring_messages_and_error_location(self) -> None:
         raw = (b"From a\nSubject: first\n\nhello\n\nFrom b\nSubject: bad\n"
                b"Content-Disposition: attachment; filename*=utf-8\x00''file\n\nbroken\n\nFrom c\nSubject: last\n\nend")

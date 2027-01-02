@@ -656,23 +656,15 @@ def _export_sample(
 
 def external_email_body_preview(message: email.message.EmailMessage) -> str:
     parts: list[str] = []
-    if message.is_multipart():
-        for part in message_body_parts(message):
-            try:
-                value = part_text(part)
-            except Exception:
-                continue
-            if isinstance(value, str) and value.strip():
-                parts.append(value.strip())
-            if sum(len(part) for part in parts) >= EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS:
-                break
-    else:
+    for part in message_body_parts(message):
         try:
-            value = part_text(message)
-        except Exception:
-            value = ""
-        if isinstance(value, str):
+            value = part_text(part)
+        except (LookupError, UnicodeDecodeError, AttributeError):
+            continue
+        if isinstance(value, str) and value.strip():
             parts.append(value.strip())
+        if sum(len(text) for text in parts) >= EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS:
+            break
     return "\n\n".join(parts)[:EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS]
 
 
