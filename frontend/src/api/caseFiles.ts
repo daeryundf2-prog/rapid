@@ -14,10 +14,12 @@ export interface CaseFilePlan {
   runs: number;
   images: number;
   extracted_bytes: number;
+  extracted_count: number;
   left_out: CaseFileLeftOut[];
   left_out_count: number;
   folder_evidence: number;
   folder_report_items: number;
+  image_report_items: number;
   notes: number;
   suggested_path: string;
 }
@@ -29,6 +31,7 @@ export interface CaseFileContents {
   actor: string;
   version: string;
   extracted_files: boolean;
+  copies_left_out: { files: number; size: number; pictures: number; attachments: number };
   runs: number;
   evidence: number;
   images: number;
@@ -60,6 +63,8 @@ export interface CaseFileMove {
     run_ids?: string[];
     case_number?: string;
     images?: number;
+    pictures_left_out?: number;
+    attachments_left_out?: number;
     /** WHY: provenance: what differs between an image that went along and the one that was processed. */
     notes?: string[];
   };

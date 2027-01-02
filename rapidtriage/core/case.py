@@ -14,6 +14,7 @@ from typing import Any
 
 from .artifact_profiles import read_payload_record, resolve_records_path
 from .audit import try_lock_file, write_text_atomic
+from .emptied_results import is_row
 from .evidence_zone import field_time_zone
 from .filetime import event_timestamp_utc_ticks
 from .json_safe import json_default
@@ -592,7 +593,7 @@ def find_existing_bookmark(
             reference.get("pointer") == source_pointer
             and locate_output(str(reference.get("file") or "")) == normalized_source_path
             and (
-                saved_digest == row_sha256
+                is_row(source_path, row_sha256, saved_digest)
                 if (saved_digest := reference.get("row_sha256"))
                 # WHY: format: snapshots saved before record_state and time_zone existed lack those keys.
                 else _without_record_state(item.get("snapshot")) == _without_record_state(snapshot)

@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dashcam_tools import offline_stt as stt
+from tests import crash_log_sandbox  # noqa: F401
 
 try:
     from fastapi.testclient import TestClient

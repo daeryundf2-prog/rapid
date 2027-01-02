@@ -14,6 +14,7 @@ from .collector_errors import (
     classify_collector_error,
 )
 from .e01_lazy import left_without_content
+from .emptied_results import is_row
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
 from .local_paths import lexically_within, names_remote_or_device
@@ -401,10 +402,10 @@ def verify_reference_row(reference: dict[str, object], cache: dict[str, object])
         current = case_rows.resolve_case_source_row(payload, source_command=command, source_pointer=pointer)
     except case_rows.CaseBookmarkError:
         current = None
-    if current is not None and case_rows.source_row_sha256(current) == expected:
+    if current is not None and is_row(Path(str(raw_file)), case_rows.source_row_sha256(current), expected):
         reference["row_verification"] = {"status": "verified", "row_sha256_matches": True}
         return None
-    matches = matching_row_pointers(payload, command=command, pointer=pointer, expected=expected)
+    matches = matching_row_pointers(payload, command=command, pointer=pointer, expected=expected, path=Path(str(raw_file)))
     if len(matches) == 1:
         reference["pointer"] = matches[0]
         reference["row_verification"] = {
@@ -469,7 +470,7 @@ def load_reference_document(raw_file: str, cache: dict[str, object]) -> Mapping[
     return document if isinstance(document, Mapping) else None
 
 
-def matching_row_pointers(payload: Mapping[str, object], *, command: str, pointer: str, expected: str) -> list[str]:
+def matching_row_pointers(payload: Mapping[str, object], *, command: str, pointer: str, expected: str, path: Path) -> list[str]:
     """Every pointer of the same shape (collection index, same nested path)
     whose row hashes to ``expected``. The collection is the pointer's own:
     the source's primary rows or one of its extra row arrays
@@ -479,7 +480,7 @@ def matching_row_pointers(payload: Mapping[str, object], *, command: str, pointe
 
     return [
         candidate_pointer for candidate_pointer, row in iter_reference_rows(payload, command=command, pointer=pointer)
-        if case_rows.source_row_sha256(row) == expected
+        if is_row(path, case_rows.source_row_sha256(row), expected)
     ]
 
 

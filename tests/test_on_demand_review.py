@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import errno
 import hashlib
 import io
@@ -710,6 +711,31 @@ class FinishedRunTests(unittest.TestCase):
             self._packed(self.run_folder)
         files, _left = self._packed(self.run_folder, extracted=False)
         self.assertFalse([name for name in files if name.startswith("runs/1/_e01/fs/")])
+
+    def test_a_case_file_without_the_files_holds_nothing_of_their_content(self) -> None:
+        # WHY: evidence: the text of a file is in the results, so only content that is no text shows whether a copy went along.
+        pieces = {}
+        for path in (path for folder in (self.tree, self.tree.parent / "ads") for path in folder.rglob("*") if path.is_file()):
+            content = path.read_bytes()
+            piece = content[len(content) // 2 :][:48]
+            if len(piece) == 48 and len(set(piece)) > 30 and sum(byte > 127 for byte in piece) > 12:
+                pieces[piece] = path.name
+        self.assertIn("large.bin", pieces.values())
+        for on_demand, output in self.runs.items():
+            with self.subTest(on_demand=on_demand):
+                plan = plan_export(CASE, [RunToSend("r", output, "E-1")], [], extracted=False)
+                target = self.base / "without.rapidcase"
+                self.addCleanup(target.unlink, missing_ok=True)
+                write_package(plan, target, actor="", created_at="", progress=lambda *_a: None, cancelled=threading.Event())
+                with zipfile.ZipFile(target) as archive:
+                    files = {name: archive.read(name) for name in archive.namelist()}
+                target.unlink()
+                held = [
+                    (name, pieces[piece]) for name, data in files.items() for piece in pieces
+                    if any(spelled in data for spelled in (piece, piece.hex().encode(), *(base64.b64encode(piece[skip : skip + 45]) for skip in range(3))))
+                ]
+                self.assertEqual(held, [])
+                self.assertFalse([name for name in files if name.startswith(("runs/1/_e01/fs/", "runs/1/_e01/ads/")) or name.endswith("/catalog.jsonl")])
 
     def test_the_folder_opens_as_copies_on_the_other_pc(self) -> None:
         files, _left = self._packed(self.run_folder)
