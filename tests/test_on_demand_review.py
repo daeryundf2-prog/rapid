@@ -367,13 +367,17 @@ class ResultCommandTests(_CutOffRun):
         self.assertIn(hashlib.sha256(self.contents["docs/0.txt"]).hexdigest(), answer.read_text(encoding="utf-8"))
 
     def test_a_list_of_evidence_that_lies_in_it_makes_no_result_of_it(self) -> None:
-        listing = self._listing(self.run_folder)
-        listing.write_text(json.dumps({**json.loads(listing.read_text(encoding="utf-8")), "root": str(self.case_folder)}), encoding="utf-8")
-        before = _state(self.case_folder)
-        code, text = _command("extract", str(listing), str(self.out))
-        self.assertEqual(code, 1)
-        self.assertIn("증거로 지정한 폴더", text)
-        self.assertEqual(_state(self.case_folder), before)
+        """``files E --output E/list.json``, then ``extract E/list.json``, where E is an old run folder, or holds one."""
+        listing = self.run_folder / "list.json"
+        for root in (self.case_folder, self.run_folder, self.tree.parent):
+            with self.subTest(root.name), mock.patch.object(e01_lazy, "_evidence_folders", set()):
+                self.assertEqual(_command("files", str(root), "--output", str(listing))[0], 0)
+                before = _state(self.case_folder)
+                code, text = _command("extract", str(listing), str(self.out))
+                self.assertEqual(code, 1)
+                self.assertIn("증거로 지정한 폴더", text)
+                self.assertEqual(_state(self.case_folder), before)
+                self.assertEqual(list(self.out.rglob("*.txt")), [])
 
     def test_a_bundle_does_not_change_the_evidence_that_it_is_given(self) -> None:
         case = self._case(self.run_folder)

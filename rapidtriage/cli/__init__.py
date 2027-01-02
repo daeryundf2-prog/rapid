@@ -10,7 +10,7 @@ import traceback
 from ..artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV
 from ..core import app_log as _app_log
 from ..core import telemetry as _telemetry
-from ..core.e01_lazy import remember_evidence, serving_results
+from ..core.e01_lazy import plans_below, remember_evidence, serving_results
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.failures import explain_failure as _explain_failure
 from ..core.failures import failure_text as _failure_text
@@ -113,7 +113,10 @@ def _with_result(handler, args, parser, rule_set) -> int:
         result = resolved_path(named)
         folder = result if result.is_dir() else result.parent
         listed = _root_of_listing(result) if args.command == "extract" else None
-        for evidence in (recorded_evidence_path(folder), listed, *map(resolved_path, getattr(args, "allowed_root", None) or ())):
+        if listed is not None and any(path_within(str(plan.parent), listed) for plan in plans_below(folder)):
+            # WHY: evidence: a run lists the files below the folder that it took out of its image; a list of more than that is one of evidence.
+            remember_evidence(listed)
+        for evidence in (recorded_evidence_path(folder), *map(resolved_path, getattr(args, "allowed_root", None) or ())):
             if evidence is not None and not path_within(str(evidence), str(folder)):
                 remember_evidence(evidence)
     with noting_refused() as unread, serving_results(folder):
