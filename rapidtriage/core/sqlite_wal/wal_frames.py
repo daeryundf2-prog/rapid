@@ -90,7 +90,7 @@ def parse_sqlite_wal_file(
             if page_number == 1 and schema_cookie is not None and page_one_header.get("schema_cookie") != schema_cookie:
                 schema_changed = True
             if roots and schema_changed and page_number == 1:
-                # Page one can invalidate earlier frames of its own transaction.
+                # WHY: A schema change on page one can invalidate earlier frames in the same transaction.
                 changes[transaction_start] = _unchanged_roots(page, page_one_header, roots) if checksum_valid else set()
             if commit_db_size:
                 transaction_start = frame_index
@@ -202,7 +202,6 @@ def _unchanged_roots(page: bytes, header: dict, tables: dict[int, dict[str, obje
         return set()
     encoding = sqlite_header_text_encoding(header)
     confirmed = set()
-    # Bound each complete record by the next cell, including on a damaged page.
     offsets = sorted(offset for (offset,) in struct.iter_unpack(">H", page[start + 8 : end]))
     for index, offset in enumerate(offsets):
         limit = offsets[index + 1] if index + 1 < count else usable
@@ -231,7 +230,7 @@ def _unchanged_roots(page: bytes, header: dict, tables: dict[int, dict[str, obje
             continue
         if values[1]["sha256"] != hashlib.sha256(str(table["name"]).encode(encoding)).hexdigest():
             continue
-        # The SQL is the last field. The main schema hashes UTF-8, even for UTF-16 databases.
+        # WHY: The schema digest uses UTF-8 even when SQLite stores the SQL in UTF-16.
         sql = page[payload_end - values[4]["size_bytes"] : payload_end]
         try:
             digest = hashlib.sha256(sql.decode(encoding).encode("utf-8")).hexdigest()

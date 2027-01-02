@@ -226,7 +226,7 @@ class _TarMember(tarfile.TarInfo):
 
 
 def _end_error(archive: tarfile.TarFile, stream: _Inflate) -> str:
-    # AOSP ends the tar with zero blocks. Check all padding through tarfile's read-ahead buffer.
+    # WHY: tarfile may already have buffered the bytes after the tar end marker.
     end = archive.last_header_error
     if not isinstance(end, tarfile.EOFHeaderError):
         return f"tar-end-marker-missing: {end}"[:300]

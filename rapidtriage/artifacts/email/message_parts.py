@@ -68,7 +68,7 @@ def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
             if kind == "multipart/related" and children:
                 start = str(part.get_param("start") or "").strip().strip("<>")
                 root = next((child for child in children if start and header_value(child, "Content-ID").strip("<>") == start), children[0])
-                # A presentation (SMIL), image, or empty document may precede the actual message.
+                # WHY: The MMS format allows a SMIL root with the message text in a sibling part.
                 selected = list(visit(root))
                 if any(map(_has_body_text, selected)):
                     yield from selected
@@ -139,7 +139,6 @@ def incomplete_fields(message: EmailMessage, attachments: Iterable[Mapping[str, 
 
 def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     """Attachments of ``message``'s own MIME tree: an enclosed message counts once, its own attachments belong to it."""
-    # Related resources and other non-body text must remain accessible even without a filename.
     return iter_attachment_parts(message, own_message_parts(message), body_parts=set(message_body_parts(message)))
 
 
@@ -181,7 +180,7 @@ def _attachment_payloads(
         else:
             payload, ended_early = part_bytes(part)
             provenance = {"hash_basis": "decoded-transfer-payload"}
-        # A file-only message has no closing MIME delimiter to reveal a cut at a byte limit.
+        # WHY: A single-part message has no closing MIME boundary to expose truncation at the byte limit.
         if ended_early or id(part) in last or (truncated and part is message):
             provenance.update(INCOMPLETE_ATTACHMENT)
         entries.append((part, payload, provenance))

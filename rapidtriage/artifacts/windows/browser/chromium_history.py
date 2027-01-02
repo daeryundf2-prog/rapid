@@ -158,7 +158,6 @@ def _chromium_history(connection: sqlite3.Connection) -> list[dict[str, object]]
     metadata = "NULL AS matched_time, NULL AS transition, NULL AS visit_duration"
     if "last_visit_time" in url_columns and sqlite_table_exists(connection, "visits"):
         fields = select_columns(connection, "visits", ("url", "visit_time", "transition", "visit_duration"))
-        # A URL's last visit may be missing or shared by several visit rows.
         visit_join = f"""
             LEFT JOIN (
                 SELECT v.url, v.visit_time, v.transition, v.visit_duration
@@ -186,7 +185,7 @@ def _chromium_history(connection: sqlite3.Connection) -> list[dict[str, object]]
         ORDER BY last_visit_time DESC, urls.url ASC
         """
     ):
-        # SQLite can join two identical text or out-of-range values in INTEGER columns.
+        # WHY: Matching SQLite INTEGER columns can still contain text or invalid timestamps.
         timestamp = webkit_micros_to_iso(row["last_visit_time"])
         matched = timestamp is not None and row["matched_time"] is not None
         transition = row["transition"] if matched else None
@@ -233,7 +232,7 @@ def extract_chromium_downloads(
             ):
                 if (chain_id := row_number(row["id"])) is not None:
                     url_chains.setdefault(chain_id, []).append(str(row["url"]))
-                    # A partial chain can start mid-redirect. Only a unique first hop identifies the source.
+                    # WHY: Missing or duplicate index 0 entries leave download provenance ambiguous.
                     if browser_int(row["chain_index"]) == 0:
                         origins[chain_id] = str(row["url"]) if chain_id not in origins else ""
         except sqlite3.DatabaseError as exc:

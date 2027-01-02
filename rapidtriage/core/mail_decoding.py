@@ -287,7 +287,7 @@ def parse_mail_date(value: str) -> dt.datetime | None:
     clock = re.sub(r"([\sT]\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1)
     try:
         if re.match(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:", clock):
-            # Python 3.10 requires an attached ±HH:MM offset. A mail export can separate it with spaces.
+            # WHY: Python 3.10 expects an attached ±HH:MM offset even when mail exports include a space.
             if clock.endswith("Z"):
                 clock = clock[:-1].rstrip() + "+00:00"
             elif zone := re.search(r"([+-]\d{2}):?(\d{2})$", clock):

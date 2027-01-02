@@ -14,12 +14,11 @@ def _path_string(
         return unicode_alternative
     if header_size <= offset < len(block):
         try:
-            # A missing terminator must not let the next field finish this string.
+            # WHY: A missing terminator could let a path absorb bytes from the next field.
             limit = min((start for start in offsets if start > offset), default=len(block))
             value = read_c_string(block, offset, encoding, strict=True, limit=limit)
             return unicode_alternative or value
         except UnicodeDecodeError:
-            # The writer's ANSI code page may be unavailable on the reading host.
             if unicode_alternative:
                 return unicode_alternative
         except ValueError:

@@ -123,9 +123,7 @@ def decode_lnk_ansi(data: bytes) -> str:
 
 def decode_lnk_ansi_exact(raw: bytes, *, strict: bool = False) -> str:
     """ANSI text with its white space as stored."""
-    # MS-SHLLINK ANSI strings use the *writer's* system codepage. The evidence
-    # codepage is tried first (Korean cp949 for this tool's casework), then the
-    # analysis host's ANSI codepage on Windows, then cp1252.
+    # WHY: Korean LNK files can use CP949 even when the host uses another ANSI encoding.
     if raw.isascii():
         return raw.decode("ascii")
     for encoding in (*LNK_ANSI_CODEPAGES, "mbcs") if os.name == "nt" else LNK_ANSI_CODEPAGES:

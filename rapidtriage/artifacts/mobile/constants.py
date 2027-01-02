@@ -410,7 +410,6 @@ VENDOR_ARTIFACT_MAPPER_KEYS = {
 MESSAGE_TEXT_KEYS = ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")
 
 
-# first_value uses this order when an export includes both app fields and local row metadata.
 MESSAGE_ID_KEYS = ("messageid", "msgid", "guid", "id", "serverid", "rowid")
 
 

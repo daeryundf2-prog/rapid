@@ -18,7 +18,7 @@ from .constants import CONTACT_FIELDS, MESSAGE_KEYS
 from .detect import detect_artifact_type
 from .helpers import TelegramMessage, normalize_keys
 
-# Telegram Desktop export_output_json.cpp, TypeString.
+# WHY: These labels follow the Telegram Desktop export format in export_output_json.cpp (TypeString).
 TELEGRAM_CHAT_TYPES = (
     "saved_messages", "replies", "verification_codes", "personal_chat", "bot_chat", "private_group",
     "private_supergroup", "public_supergroup", "private_channel", "public_channel",
@@ -51,7 +51,6 @@ def csv_encoding(stream: BinaryIO, *, errors: list[str] | None = None) -> str:
             errors.append("csv: undecodable bytes replaced")
         if len(encodings) == 1:
             return encodings[0]
-        # An ASCII header alone cannot distinguish CP949 from UTF-8.
         stream.seek(0)
         _, codec = detect_and_decode_text(stream.read(64 * 1024), final=False)
         return "cp949" if codec == "cp949" else "utf-8-sig"
@@ -69,9 +68,8 @@ class RecoveredCsvRow(dict[str, object]):
 
 def _loose_csv_record(lines: list[str]) -> list[str]:
     try:
-        # The last physical line ending delimits the recovered record, even with an open quote.
         return next(csv.reader([*lines[:-1], lines[-1].rstrip("\r\n")]), [])
-    except csv.Error:  # The field size limit applies to both readers.
+    except csv.Error:
         return []
 
 
@@ -103,8 +101,7 @@ def _csv_records(lines: Iterable[str], errors: list[str] | None, strict: bool) -
             if not strict:
                 raise
             recovered = number
-            # A lax reader can return the remainder of the file as one field. Restart at the
-            # next plausible row, letting the strict reader handle its quoted continuations.
+            # WHY: An unclosed quote can consume every later source record as part of one field.
             cells = _loose_csv_record(record)
             merged = len(record) - 1
             for index in range(1, len(record)):
@@ -114,7 +111,6 @@ def _csv_records(lines: Iterable[str], errors: list[str] | None, strict: bool) -
                     del record[index:]
                     cells = _loose_csv_record(record)
                     break
-            # An unmatched quote exhausts the capture iterator before raising.
             reader = csv.reader(capture(), strict=True)
             if errors is not None:
                 action = "read permissively" if cells else "skipped"
@@ -223,7 +219,6 @@ def extract_mapping_rows(value: object, *, hint: Path = Path("")) -> Iterable[Ma
     """Classify a single record with the collector's relative hint. Nested metadata has no file name of its own."""
     if isinstance(value, Mapping):
         normalized = normalize_keys(value)
-        # The export date alone in calls.json is not a call. Use the name only for a possible party or message.
         use_hint = not MESSAGE_KEYS.isdisjoint(normalized) or any(key in normalized for key in CONTACT_FIELDS)
         is_record = detect_artifact_type(normalized, hint if use_hint else Path(""))
         if CUT_MARK not in value and is_record:
@@ -271,7 +266,6 @@ def _message_rows(chat: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
                 )
             ):
                 row = TelegramMessage(row)
-                # A string that looks like a formatting array is literal message text.
                 if isinstance(message.get("text"), list):
                     row["text"] = message["text"]
             yield row

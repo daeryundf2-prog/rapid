@@ -108,7 +108,6 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     call_hint = _hint_has(words, ("call",)) and bool(keys.intersection({"phone", "phonenumber", "number", "date", "timestamp"}))
     if filled.intersection(CALL_KEYS):
         return "mobile-call"
-    # A missed call can have no duration. Mixed contact/call exports share those empty columns.
     call_columns = keys.intersection(CALL_KEYS)
     if (call_hint or call_columns) and any(call_side(optional_text(row.get(key))) for key in ("type", "direction")):
         return "mobile-call"

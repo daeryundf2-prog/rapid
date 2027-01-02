@@ -61,7 +61,6 @@ class StringDataTests(unittest.TestCase):
                 self.assertEqual((details["target_path"], details["target_path_source"]), ("", ""))
 
     def test_undecodable_ansi_byte_does_not_disappear_from_the_target(self) -> None:
-        # Pin the reader to cp949 and cp1252, independent of the test host's ANSI code page.
         with patch("rapidtriage.artifacts.windows.recent_files.values.os") as host:
             host.name = "posix"
             row = link(8, strings=b"\x06\0a\x81.txt")

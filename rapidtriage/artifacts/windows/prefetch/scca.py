@@ -471,7 +471,7 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
         result["referenced_paths"] = referenced_prefetch_paths(strings)
         result["referenced_path_source"] = "utf16-string-scan-fallback"
 
-    # A full field can end with half a surrogate pair. Match those units before replacing invalid text for display.
+    # WHY: A split surrogate at the Prefetch name limit still supplies two bytes for matching.
     name = raw_name.decode("utf-16le", errors="surrogatepass") if len(raw_name) % 2 == 0 else ""
     result["executable_reference_path"] = prefetch_executable_entry(name, result["referenced_paths"])
     result.update(decode_volume_information(blob, version))

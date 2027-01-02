@@ -78,7 +78,7 @@ FIREFOX_BOOKMARK_MAX_DEPTH = 64
 
 
 def _has_visit(count: object, last_visit: object, has_visit_row: bool) -> bool:
-    # moz_places also contains unvisited bookmarks.
+    # WHY: A moz_places row can be a bookmark without any evidence of a visit.
     return has_visit_row or (browser_int(count) or 0) > 0 or unix_micros_to_iso(last_visit) is not None
 
 
@@ -98,7 +98,7 @@ def extract_firefox_history_and_downloads(
             latest = "SELECT place_id, MAX(visit_date) AS last_visit_date FROM moz_historyvisits GROUP BY place_id"
             visits = f"SELECT *, NULL AS visit_type FROM ({latest})"
             if "visit_type" in sqlite_table_columns(connection, "moz_historyvisits"):
-                # A tie cannot identify one visit. IS keeps places whose visits are all undated.
+                # WHY: IS retains visits with NULL timestamps. Ties leave the visit type ambiguous.
                 visits = f"""
                     SELECT m.place_id, m.last_visit_date, CASE WHEN COUNT(*) = 1 THEN v.visit_type END AS visit_type
                     FROM moz_historyvisits AS v JOIN ({latest}) AS m

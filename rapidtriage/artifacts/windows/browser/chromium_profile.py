@@ -519,7 +519,7 @@ def collect_chromium_profile_rows(
         except OSError as exc:
             errors.append(browser_parse_error_record(context, cookies, reason="쿠키 파일 정보 확인 실패", error=exc))
             continue
-        # Some Windows filesystems return zero when a file ID is unavailable.
+        # WHY: Unrelated SQLite files can share ID zero when Windows lacks file IDs.
         if not stat.S_ISREG(info.st_mode) or (info.st_ino and cookie_id == (info.st_dev, info.st_ino)):
             continue
         cookie_id = (info.st_dev, info.st_ino)

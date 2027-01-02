@@ -209,7 +209,7 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
     with path.open("rb") as handle:
         boundaries = MboxBoundaries(handle, read_limit=read_limit)
         for line, following in lines_with_next(handle):
-            # A Thunderbird envelope may directly follow the body, where a bare "From ..." can also be prose.
+            # WHY: The Thunderbird mbox format can omit the blank line before an envelope, leaving "From " ambiguous.
             separator = line_start and boundaries.separator(line, offset, following, require_dated_header=not previous_blank)
             if separator and start >= 0:
                 size = boundaries.message_size(offset, size, tail, line)
@@ -217,7 +217,6 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
                 yield MboxMessage(bytes(buffer), start, size, boundaries.enclosed)
                 start = -1
             if offset >= read_limit:
-                # The next unread line still belongs to the current message unless it starts another one.
                 if start >= 0:
                     size += len(line)
                 break

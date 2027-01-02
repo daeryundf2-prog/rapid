@@ -150,7 +150,6 @@ def _account_groups(records: Sequence[ArtifactRecord]) -> Iterable[list[Artifact
     if len(set(identities)) == 1:
         return [list(records)]
 
-    # Only live events decide which aliases and incomplete identities are unambiguous.
     live = {identity for record, identity in zip(records, identities) if is_active_event_record(record.details)}
     known = live or set(identities)
     aliases: dict[str, set[str]] = defaultdict(set)
@@ -168,9 +167,8 @@ def _account_groups(records: Sequence[ArtifactRecord]) -> Iterable[list[Artifact
     for sid, domain in known:
         if sid and domain:
             by_domain[full_domain(domain)].add(sid)
-    # An account with no recorded domain is still a possible match in any domain.
+    # WHY: An EVTX record with no domain leaves its SID a possible match in any domain.
     unplaced = sids - {sid for sid, domain in known if sid and domain}
-    # A domainless reconnect can follow one SID across all its recorded aliases.
     all_domains_identified = domains == by_domain.keys()
     groups: dict[tuple[str, str], list[ArtifactRecord]] = {}
     for record, (sid, domain) in zip(records, identities):
@@ -367,7 +365,7 @@ def _build_logon_session_record(
 
 
 def _session_logon_id(details: Mapping[str, object]) -> str:
-    # A normalized target ID can be empty even when the caller's SubjectLogonId is present.
+    # WHY: SubjectLogonId identifies the caller even when the EVTX record lacks a target ID.
     value = details.get("logon_id") or first_data_text(mapping_field(details, "data"), "LogonId")
     return _identity_value(str(value))
 

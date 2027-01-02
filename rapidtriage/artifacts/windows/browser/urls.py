@@ -20,7 +20,6 @@ from .constants import (
     SOCIAL_HOST_HINTS,
 )
 
-# Most visited hosts are unrelated. Reject those in one suffix check before the ordered service rules.
 _AI_HOSTS = frozenset(domain for domain, _ in AI_SERVICE_DOMAINS)
 _AI_SUFFIXES = tuple(f".{domain}" for domain in _AI_HOSTS)
 
@@ -173,12 +172,11 @@ def _query_fields(text: str) -> dict[str, list[str]]:
         return parse_qs(text, errors="strict")
     except UnicodeDecodeError:
         stated = parse_qs(text, encoding="latin-1")
-    # A non-UTF-8 tracking field must not change the decoding of a valid search term.
+    # WHY: Tracking fields can use a different encoding from the search term.
     encodings = ("utf-8", stated.get("ie", [""])[-1], stated.get("ei", [""])[-1])
     fields: dict[str, list[str]] = {}
     for field in text.split("&"):
         for encoding in encodings:
-            # Google's "ei" can be an identifier instead of an encoding.
             if encoding:
                 with contextlib.suppress(LookupError, ValueError):
                     decoded = parse_qs(field, encoding=encoding, errors="strict")

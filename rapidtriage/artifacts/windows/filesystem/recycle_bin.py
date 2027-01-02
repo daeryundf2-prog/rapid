@@ -59,7 +59,7 @@ _File = TypeVar("_File", Path, RecycledFile)
 
 
 def _bin_name_key(name: str) -> str:
-    # NTFS compares individual UTF-16 units. Neither expansions nor surrogate pairs change.
+    # WHY: NTFS compares individual UTF-16 units, so case mappings cannot expand or span a surrogate pair.
     if name.isascii():
         return name.upper()
     return "".join(upper if ord(char) <= 0xFFFF and len(upper := char.upper()) == 1 else char for char in name)
@@ -481,7 +481,7 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
         if len(blob) < 24 + RECYCLE_V1_PATH_BYTES:
             return {**header, "metadata_issue": f"v1-path-truncated-{len(blob) - 24}-of-{RECYCLE_V1_PATH_BYTES}-bytes"}
         raw = blob[24 : 24 + RECYCLE_V1_PATH_BYTES]
-        # Fixed-size v1 fields can have unrelated bytes after the first terminator.
+        # WHY: Unused bytes after the first NUL in a v1 path can contain unrelated data.
         original_path = raw.decode("utf-16le", errors="surrogatepass").partition("\0")[0]
     else:
         if len(blob) < 28:
@@ -493,7 +493,6 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
             return {**header, "metadata_issue": f"v2-path-truncated-{len(blob) - 28}-of-{name_len * 2}-bytes"}
         raw = blob[28 : 28 + name_len * 2]
         original_path = raw.decode("utf-16le", errors="surrogatepass").rstrip("\0")
-    # Preserve isolated NTFS code units as escaped text, never as a usable path.
     try:
         original_path.encode("utf-8")
     except UnicodeEncodeError:

@@ -541,7 +541,6 @@ def unique_stream_starts(destinations: Sequence[Mapping[str, object]]) -> dict[s
 
 
 def _comparison_path(path: str) -> PureWindowsPath:
-    # Compare extended drive and UNC spellings without rewriting either source.
     if path.startswith("\\\\?\\"):
         if path[4:8].lower() == "unc\\":
             path = "\\\\" + path[8:]
@@ -589,7 +588,6 @@ def _possible_alias(left: PureWindowsPath, right: PureWindowsPath) -> bool:
             if share != folder or server in {"?", "."} or _ip_host(host) == _ip_host(server):
                 return False
         elif len(other) == len(parts) + 1:
-            # The local path may include the shared folder itself.
             parts = (share, *parts)
     return len(parts) == len(other) and all(_same_component(x.lower(), y.lower()) for x, y in zip(parts, other))
 
@@ -608,7 +606,6 @@ def destlist_path_conflict(entry: Mapping[str, object], destination: Mapping[str
         number = entry.get("entry_number")
         same_entry = isinstance(number, int) and f"{number:x}" == str(destination.get("stream_name") or "").lower()
         return not (same_entry and _possible_alias(left, right))
-    # A relative target has no known base, but a different leaf still contradicts the recorded file.
     return bool(left.name and right.name and right.name != ".." and left.name.lower() != right.name.lower())
 
 

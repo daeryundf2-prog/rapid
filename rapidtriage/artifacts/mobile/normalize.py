@@ -194,7 +194,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     else:
         text = optional_text(body)
     if telegram and row.get("type") == "service":
-        # On service events id identifies the event and message_id identifies its target.
+        # WHY: In the Telegram service event schema, id identifies the event and message_id identifies its target.
         extra.update(
             action=optional_text(row.get("action")),
             actor=optional_text(row.get("actor")),

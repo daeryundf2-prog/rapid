@@ -44,8 +44,7 @@ def _inventory_names(connection: sqlite3.Connection, tables: list[str], profile:
     if len(tables) <= MAX_SQLITE_TABLES:
         return tables
 
-    # A regular table must declare its link column. Skip a PRAGMA per unrelated table,
-    # but always verify possible matches (including virtual tables) against actual columns.
+    # WHY: SQLite virtual tables can expose columns absent from their CREATE statement.
     possible = {
         name for name, sql in connection.execute("SELECT name, lower(sql) FROM sqlite_master WHERE type='table'")
         if not sql or "virtual" in sql or any(key in sql for key in CHAT_LINK_COLUMNS)
@@ -176,7 +175,6 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
             "reporting_guidance": "Use this row to decide which authorized export/database needs app-specific validation before report-grade conclusions.",
         },
     )
-    # Service manifests and citations need the entire schema, but the exported sample stays bounded.
     for summary in table_summaries:
         columns = summary["columns"]
         if isinstance(columns, list) and len(columns) > 50:

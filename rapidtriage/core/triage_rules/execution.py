@@ -81,7 +81,7 @@ SYSTEM_BINARY_DIRS = ("windows\\system32\\", "windows\\syswow64\\", "windows\\wi
 
 
 def _prefetch_name(row: RowView) -> str:
-    # RowView.text strips spaces that distinguish two executable names.
+    # WHY: RowView.text strips spaces that can distinguish executable names in Prefetch evidence.
     name = row.get("executable_hint", "header_executable_name", "filename_executable_hint")
     return name if isinstance(name, str) else ""
 

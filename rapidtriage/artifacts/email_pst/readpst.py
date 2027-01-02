@@ -83,7 +83,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
             continue
         if isinstance(text, str) and text.strip():
             bodies.append((text, part.get_content_type() == "text/html"))
-    # Keep the original hash basis for a single rendition. Separate sections may mix HTML and plain text.
+    # WHY: Stripping HTML from a lone body would change its digest.
     if len(bodies) == 1:
         body, html = bodies[0]
     else:

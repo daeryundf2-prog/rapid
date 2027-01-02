@@ -47,7 +47,6 @@ def prefetch_executable_entry(name: str, paths: Sequence[object]) -> str:
         if candidate == wanted:
             return text
         if full and candidate.startswith(prefix):
-            # Only a split surrogate requires comparing part of a character.
             if not split_pair or candidate[: len(wanted)].encode("utf-16le", errors="surrogatepass").startswith(units):
                 prefixed.append(text)
     preferred = [text for text in prefixed if text.lower().endswith(EXECUTABLE_SUFFIXES)]

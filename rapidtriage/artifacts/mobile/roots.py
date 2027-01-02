@@ -236,7 +236,6 @@ def _table_kind(path: Path) -> str:
             _, encoding = detect_and_decode_text(stream.read(_HEAD_BYTES), final=False)
             stream.seek(0)
             with io.TextIOWrapper(stream, encoding=encoding, errors="replace", newline="") as text:
-                # Use the same record boundaries as collection, even when the first quote is broken.
                 remaining = _HEAD_BYTES
                 for row in csv_rows(text):
                     rows.append(row)

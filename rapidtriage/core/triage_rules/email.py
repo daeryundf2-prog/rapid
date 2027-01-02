@@ -483,7 +483,7 @@ def account_address(mailbox: str) -> str:
 def message_time(row: RowView) -> dt.datetime | None:
     """Submit / delivery time of a normalised PST row, else the Date header."""
     moment = row.time("submit_time", "delivery_time") or header_date(row)
-    # A text Date was already tried, including its offset validation. Keep the epoch fallback.
+    # WHY: Generic timestamp parsing could accept a Date header with an invalid offset.
     return moment if moment is not None or isinstance(row.get("date"), str) else row.time("date")
 
 

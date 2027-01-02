@@ -146,8 +146,7 @@ def sqlite_freelist_deleted_table_rows(
         return []
     trunk_pages = freelist_profile["trunk_pages"]
     roots = {1}
-    # The user-facing schema profile excludes internal tables such as sqlite_sequence.
-    # Read just the root numbers, including internal tables and automatic indexes.
+    # WHY: The schema profile omits internal SQLite tables whose root pages are still in use.
     with contextlib.suppress(sqlite3.Error, OSError):
         with contextlib.closing(sqlite3.connect(f"{database_path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)) as db:
             roots.update(
@@ -250,7 +249,6 @@ def _interior_table_roots(handle: BinaryIO, roots: set[int], page_size: int) -> 
 def _live_leaf(handle: BinaryIO, roots: Sequence[int], page_size: int, target: int, rowid: int) -> bool:
     """Follow one key per candidate, without scanning the live tables or matching on rowid alone."""
     for number in roots:
-        # A balanced tree with 32-bit page numbers cannot be deeper. Damaged pointers can loop.
         for _ in range(32):
             handle.seek((number - 1) * page_size)
             number = _table_child(handle.read(page_size), number, rowid)

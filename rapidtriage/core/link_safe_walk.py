@@ -101,7 +101,7 @@ def report_path_conflicts(report: Path, *sources: Path) -> bool:
             return True
     except FileNotFoundError:
         return False
-    # A hard link has no link flag. Compare the existing files, including optional sidecars.
+    # WHY: A hard link can alias an evidence file without setting a link flag.
     return any(source.exists() and report.samefile(source) for source in sources)
 
 

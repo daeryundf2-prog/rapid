@@ -24,7 +24,6 @@ _MAIL_HEADER = re.compile(
     rb"(?:return-path|received|delivered-to|from|to|cc|subject|date|message-id|mime-version|content-type|reply-to|sender|status|x-[\w-]+):",
     re.IGNORECASE,
 )
-# Without a blank line, require the envelope date to look like a date, not a time range in prose.
 _DATED_ENVELOPE = re.compile(
     rb"From \S+\s+(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?"
     rb"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+"
@@ -46,7 +45,7 @@ def mbox_separator(line: bytes, following: bytes = b"") -> bool:
     if len(parts) == 2 or parts[1:2] == [b"-"] or b"@" in b"".join(parts[1:2]):
         return True
     clock, year = _CLOCK.search(line), _YEAR.search(line)
-    # A time range in the body can include a year and be followed by a literal "Subject:" line.
+    # WHY: A time range in the body can mimic an mbox envelope timestamp even before a "Subject:" line.
     if clock and line[clock.end():].lstrip().lower().startswith(b"to "):
         return False
     # WHY: an older envelope format has a two-digit year or no clock ("From joe Sat Jan  3 01:05:34 96"); the mail header after it decides.
