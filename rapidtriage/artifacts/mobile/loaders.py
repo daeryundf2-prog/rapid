@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import codecs
 import csv
+import io
 import json
 from collections.abc import Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
+from ...core.doc_text import detect_and_decode_text
 from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
@@ -21,15 +23,19 @@ TELEGRAM_CHAT_TYPES = (
 )
 
 
-def csv_encoding(stream: BinaryIO) -> str:
+def csv_encoding(stream: BinaryIO, *, errors: list[str] | None = None) -> str:
     """The encoding of a CSV file, which is left at its start: what its mark says, else UTF-8 or, when that fails, CP949.
 
     WHY: format: Excel and Korean tools write a CSV in the code page of a Korean Windows."""
-    if stream.read(2) in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
-        stream.seek(0)
-        return "utf-16"
+    prefix = stream.read(3)
+    if prefix[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        encodings = ("utf-16",)
+    elif prefix == codecs.BOM_UTF8:
+        encodings = ("utf-8-sig",)
+    else:
+        encodings = ("utf-8-sig", "cp949")
     try:
-        for encoding in ("utf-8-sig", "cp949"):
+        for encoding in encodings:
             stream.seek(0)
             decoder = codecs.getincrementaldecoder(encoding)()
             try:
@@ -39,14 +45,14 @@ def csv_encoding(stream: BinaryIO) -> str:
             except UnicodeDecodeError:
                 continue
             return encoding
-        # WHY: evidence: one broken byte must not turn the headings, and with them every row, into signs that nobody can read.
+        if errors is not None:
+            errors.append("csv: undecodable bytes replaced")
+        if len(encodings) == 1:
+            return encodings[0]
+        # An ASCII header alone cannot distinguish CP949 from UTF-8.
         stream.seek(0)
-        headings = stream.readline(64 * 1024)
-        try:
-            headings.decode("utf-8")
-        except UnicodeDecodeError:
-            return "cp949"
-        return "utf-8-sig"
+        _, codec = detect_and_decode_text(stream.read(64 * 1024), final=False)
+        return "cp949" if codec == "cp949" else "utf-8-sig"
     finally:
         stream.seek(0)
 
@@ -57,10 +63,13 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
     suffix = path.suffix.lower()
     rows: list[Mapping[str, object]] = []
     try:
-        source = nullcontext(stream) if stream is not None else path.open(
-            "r", encoding="utf-8-sig", errors="replace", newline="" if suffix == ".csv" else None,
-        )
-        with source as handle:
+        with ExitStack() as stack:
+            handle = stream
+            if handle is None:
+                raw = stack.enter_context(path.open("rb"))
+                is_csv = suffix == ".csv"
+                encoding = csv_encoding(raw, errors=errors) if is_csv else "utf-8-sig"
+                handle = stack.enter_context(io.TextIOWrapper(raw, encoding=encoding, errors="replace", newline="" if is_csv else None))
             if suffix == ".csv":
                 for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY, strict=True):
                     extra = row.get(CSV_EXTRA_FIELDS_KEY)

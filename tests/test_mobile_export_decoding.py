@@ -352,6 +352,20 @@ class ExportLoadingTests(_Temp):
         path = self.write("sms.csv", "sender,text\na,hi\nb," + "x" * 140_000 + "\nc,yo\n")
         self.assertEqual([(r["sender"], len(r["text"])) for r in loaders.load_rows(path)], [("a", 2), ("b", 140_000), ("c", 2)])
 
+    def test_csv_byte_damage_is_reported_without_losing_other_cells(self) -> None:
+        text = "sender,text\n가,하나\n나,둘"
+        for encoding in ("utf-8-sig", "utf-16", "cp949"):
+            with self.subTest(encoding):
+                path = self.write("messages.csv", text.encode(encoding)[:-1])
+                records = list(collect_mobile_export(path))
+                self.assertEqual([r.details["sender"] for r in records if r.artifact_type == "mobile-message"], ["가", "나"])
+                source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+                self.assertEqual(source["coverage_status"], "partial")
+                self.assertIn("undecodable", source["source_read_errors"][0])
+        path = self.write("messages.csv", text + "�")
+        source = next(r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-export-source")
+        self.assertNotIn("source_read_errors", source)
+
     def test_unclosed_csv_quote_does_not_join_different_messages(self) -> None:
         path = self.write("messages.csv", 'sender,text\n가,"하나\n계속"\n나,"둘\n다,셋\n')
         records = list(collect_mobile_export(path))
