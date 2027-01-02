@@ -66,12 +66,13 @@ SAM_BUILTIN_GROUP_SIDS = {
 BUILTIN_SID_NAMES = {sid: name for name, sid in SAM_BUILTIN_GROUP_SIDS.items()}
 SYSTEM_ACCOUNT_KEY = re.compile(
     r"\\(?:currentcontrolset|controlset[0-9]{3})\\"
-    r"(?:control\\(?:computername|timezoneinformation|windows)|services|enum\\usbstor|mounteddevices)(?:\\|\])"
+    r"(?:control\\(?:computername|timezoneinformation|windows)|services|enum\\usbstor)(?:\\|\])"
 )
 ACCOUNT_HINT_KEYS = (
     "Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
     "Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
     "SYSTEM\\Select",
+    "\\MountedDevices]",
     "Policy\\Secrets",
     "Privilege Rights",
     "SAM\\Domains\\Builtin\\Aliases",

@@ -91,6 +91,20 @@ class TimestampTests(unittest.TestCase):
 class ExportEncodingTests(unittest.TestCase):
     """regedit writes UTF-16LE with a BOM (version 5.00) or ANSI text (REGEDIT4)."""
 
+    def test_mounted_devices_export_counts_the_value_and_not_its_key(self) -> None:
+        text = (
+            "Windows Registry Editor Version 5.00\r\n\r\n"
+            "[HKEY_LOCAL_MACHINE\\SYSTEM\\MountedDevices]\r\n"
+            '"\\\\DosDevices\\\\E:"=hex:01,02,03,04,00,00,10,00,00,00,00,00\r\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for extra in ("", '\r\n[HKEY_LOCAL_MACHINE\\SYSTEM\\Select]\r\n"Current"=dword:00000001\r\n'):
+                with self.subTest(extra=extra):
+                    Path(tmp, "mounted.reg").write_text(text + extra, encoding="utf-16")
+                    summary, device = collect_registry_export_hints(Path(tmp))
+                    self.assertEqual(summary.details["mounted_device_count"], 1)
+                    self.assertEqual(device.details["drive_letter"], r"\DosDevices\E:")
+
     def test_single_system_branch_is_collected_for_each_control_set(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for control_set in (r"SYSTEM\CurrentControlSet", r"SYSTEM\ControlSet001", r"SYSTEM\controlset002", r"Offline\ControlSet001"):

@@ -188,11 +188,11 @@ def add_structural_value_hint(hints: dict[str, object], key: str, name: str, val
     mounted = mounted_device_from_key(key)
     if mounted:
         device = hints["mounted_devices"].setdefault(mounted["key"], mounted)
-        if lowered_name in {"friendlyname", "deviceDesc".lower(), "mfg"}:
+        if lowered_name in {"friendlyname", "devicedesc", "mfg"}:
             device["friendly_name"] = value
-        if "\\mounteddevices" in key.lower() and name:
-            value_device = mounted_device_from_value_name(key, name)
-            hints["mounted_devices"].setdefault(value_device["key"], value_device)
+    elif key.lower().endswith("\\mounteddevices") and name:
+        value_device = mounted_device_from_value_name(key, name)
+        hints["mounted_devices"].setdefault(value_device["key"], value_device)
     secret_name = lsa_secret_name_from_key(key)
     if secret_name:
         secret = _secret_hint_for_key(hints, key, secret_name)
