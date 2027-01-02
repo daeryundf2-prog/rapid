@@ -13,7 +13,7 @@ from pathlib import Path
 from ...core.mail_decoding import parse_mail_date, part_text, unknown_charset
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
-from .._mbox import MboxReader
+from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .calendar import parse_ics_events, parse_vcards
 from .constants import EXPORT_ITEM_LIMIT, ICS_MAX_BYTES, MBOX_MAX_BYTES
 from .records import (
@@ -155,10 +155,14 @@ def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> t
                         if counts["messages"] >= EXPORT_ITEM_LIMIT:
                             counts["truncated"] = 1
                             break
-                        parsed = email.message_from_bytes(chunk, policy=HEADER_POLICY)
-                        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=chunk)  # type: ignore[arg-type]
-                        message["export_item"] = f"{item}#{index + 1}"
-                        rows = message_records(message, base=base)
+                        try:
+                            parsed = email.message_from_bytes(chunk, policy=HEADER_POLICY)
+                            message = mbox_message(parsed, folder=folder, deleted=deleted, raw=chunk)  # type: ignore[arg-type]
+                            message["export_item"] = f"{item}#{index + 1}"
+                            rows = message_records(message, base=base)
+                        except MESSAGE_PARSE_ERRORS:
+                            counts["errors"] += 1
+                            continue
                         counts["messages"] += 1
                         counts["attachments"] += len(rows) - 1
                         records.extend(rows)
