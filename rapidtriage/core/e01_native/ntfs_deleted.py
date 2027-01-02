@@ -143,6 +143,14 @@ class _ClusterUse:
             self._stream: NtfsStream | None = volume.open_stream(BITMAP_RECORD)
         except (NativeImageError, NtfsUnallocError, OSError):
             self._stream = None
+        self._gaps: list[tuple[int, int]] = []
+        if self._stream is not None:
+            bit = 0
+            for lcn, count in self._stream.runs:
+                end = bit + count * volume.cluster_size * 8
+                if lcn is None:
+                    self._gaps.append((bit, end))
+                bit = end
         self._chunk = lru_cache(maxsize=_BITMAP_CHUNKS)(self._read_chunk)
 
     def _read_chunk(self, index: int) -> bytes:
@@ -150,7 +158,7 @@ class _ClusterUse:
         if stream is None:
             return b""
         offset = index * _BITMAP_CHUNK_BYTES
-        size = min(_BITMAP_CHUNK_BYTES, stream.size - offset)
+        size = min(_BITMAP_CHUNK_BYTES, min(stream.size, stream.valid_size) - offset)
         if size <= 0:
             return b""
         if stream.content is not None:
@@ -162,6 +170,8 @@ class _ClusterUse:
         if first < 0:
             return None
         used, cluster, end = 0, first, first + count
+        if self._gaps and any(low < end and first < high for low, high in self._gaps):
+            return None
         while cluster < end:
             index, offset = divmod(cluster // 8, _BITMAP_CHUNK_BYTES)
             chunk = self._chunk(index)

@@ -194,7 +194,7 @@ def decode_runlist(blob: bytes) -> list[tuple[int | None, int]]:
 
 
 def bitmap_data_attribute(record: bytes) -> tuple[bytes | None, list[tuple[int | None, int]], int]:
-    """``(resident content or None, runlist, data size)`` of the unnamed ``$DATA`` of a FILE record."""
+    """``(resident content or None, runlist, initialized bytes)`` of the unnamed ``$DATA`` of a FILE record."""
     data = apply_fixups(record)
     if data is None:
         raise NtfsUnallocError("$Bitmap MFT 레코드(#6)가 FILE 레코드가 아닙니다")
@@ -217,7 +217,8 @@ def bitmap_data_attribute(record: bytes) -> tuple[bytes | None, list[tuple[int |
                 return content, [], len(content)
             runlist_offset = int.from_bytes(attr[0x20:0x22], "little")
             data_size = int.from_bytes(attr[0x30:0x38], "little")
-            return None, decode_runlist(attr[runlist_offset:]), data_size
+            valid = int.from_bytes(attr[0x38:0x40], "little")
+            return None, decode_runlist(attr[runlist_offset:]), min(data_size, valid)
         offset += length
     raise NtfsUnallocError("$Bitmap MFT 레코드(#6)에 $DATA 속성이 없습니다")
 
@@ -338,7 +339,7 @@ class UnallocatedImage:
         )
 
 
-def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, object], total_clusters: int) -> bytes:
+def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, object], total_clusters: int) -> tuple[bytes, bool]:
     cluster_size = int(vbr["cluster_size"])  # type: ignore[call-overload]
     record_size = vbr.get("mft_record_size")
     record_size = record_size if isinstance(record_size, int) and record_size in (1024, 2048, 4096) else 1024
@@ -347,24 +348,25 @@ def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, objec
     record = reader.read(record_size)
     content, runlist, data_size = bitmap_data_attribute(record)
     if content is not None:
-        return content
+        return content, False
     wanted = min(data_size, (total_clusters + 7) // 8)
     if wanted > MAX_BITMAP_BYTES:
         raise NtfsUnallocError(f"$Bitmap이 너무 큽니다({wanted:,}바이트 > {MAX_BITMAP_BYTES:,})")
     out = bytearray()
+    gaps = False
     for lcn, count in runlist:
+        if lcn is not None and (lcn < 0 or lcn + count > total_clusters):
+            raise NtfsUnallocError(
+                f"$Bitmap 데이터 런의 클러스터 번호({lcn:,}, {count:,}개)가 볼륨 범위(0~{total_clusters:,}) 밖입니다(손상된 MFT 레코드)"
+            )
         if len(out) >= wanted:
             break
         size = min(count * cluster_size, wanted - len(out))
         if lcn is None:
-            out += bytes(size)
+            # WHY: only a stored clear bit identifies free space. Skip holes without moving later bits.
+            out += b"\xff" * size
+            gaps = True
             continue
-        if lcn < 0 or lcn + count > total_clusters:
-            # R6 S2 review: a corrupt runlist (negative / past-the-volume LCN) is a Korean error,
-            # never a negative seek (ValueError) escaping the analysis.
-            raise NtfsUnallocError(
-                f"$Bitmap 데이터 런의 클러스터 번호({lcn:,}, {count:,}개)가 볼륨 범위(0~{total_clusters:,}) 밖입니다(손상된 MFT 레코드)"
-            )
         reader.seek(partition_offset + lcn * cluster_size)
         piece = reader.read(size)
         if len(piece) < size:
@@ -372,7 +374,7 @@ def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, objec
         out += piece
     if len(out) < wanted:
         raise NtfsUnallocError("$Bitmap 데이터 런이 볼륨 클러스터 수보다 짧습니다")
-    return bytes(out)
+    return bytes(out), gaps
 
 
 def _read_bitmap_icat(
@@ -444,6 +446,7 @@ def open_unallocated_image(
             if total_clusters <= 0:
                 raise NtfsUnallocError("NTFS 부트 섹터의 총 섹터 수가 0입니다")
             bitmap: bytes | None = None
+            gaps = False
             method = "native-mft-record-6"
             # WHY: icat looks for the files of a split image itself, and past a gap it reads evidence from the wrong place.
             if tool_resolver("icat") is not None and not parts_problem:
@@ -452,9 +455,10 @@ def open_unallocated_image(
                 bitmap = _read_bitmap_icat(Path(image), offset, work_dir, stream_runner)
                 method = "sleuthkit-icat"
             if bitmap is None:
-                bitmap = _read_bitmap_native(reader, int(partition["byte_offset"]), vbr, total_clusters)  # type: ignore[call-overload]
+                bitmap, gaps = _read_bitmap_native(reader, int(partition["byte_offset"]), vbr, total_clusters)  # type: ignore[call-overload]
                 method = "native-mft-record-6"
             runs = bitmap_unallocated_runs(bitmap, total_clusters, max_runs=max_runs, check_cancel=check_cancel)
+            runs.truncated = runs.truncated or gaps or len(bitmap) * 8 < total_clusters
             del bitmap
             yield UnallocatedImage(
                 image=Path(image),
