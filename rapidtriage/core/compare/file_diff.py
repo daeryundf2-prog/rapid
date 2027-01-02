@@ -53,7 +53,7 @@ def describe_path(path: Path, *, label: str, hash_files: bool) -> dict[str, obje
         return record
     stat_result = path.stat()
     record["size"] = stat_result.st_size
-    record.update(file_modified(path, stat_result).fields("modified_at"))
+    record.update(file_modified(path, stat_result, precise=True).fields("modified_at"))
     if path.is_dir():
         raise CompareError("general compare accepts files only; use vsc-compare for directory tree comparisons")
     if not path.is_file():

@@ -35,6 +35,7 @@ from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
     TIME_ORIGIN_LISTING,
     _epoch_to_iso,
+    _stat_time_iso,
     apply_listing_times,
     file_time_origin_for_input_kind,
 )
@@ -86,18 +87,18 @@ def from_image(path: Path) -> bool:
     return evidence_kind.get() in IMAGE_COPY_INPUT_KINDS or is_extracted_copy(path) or _record_root(path) is not None
 
 
-def file_modified(path: Path, status: os.stat_result | None = None) -> FileTime:
-    """When the file ``path`` of the evidence was last modified; ``status`` saves a second ``stat``."""
+def file_modified(path: Path, status: os.stat_result | None = None, *, precise: bool = False) -> FileTime:
+    """Keep 100 ns for comparisons; existing collection rows use the copy's microsecond text for matching times."""
     try:
         status = status or path.stat()
     except OSError:
         return FileTime("")
-    own = _epoch_to_iso(status.st_mtime) or ""
+    own = (_stat_time_iso(status, "st_mtime") if precise else _epoch_to_iso(status.st_mtime)) or ""
     tree = _record_root(path)
     if tree is not None:
         recorded = _recorded(*tree, path)
         if recorded is not None:
-            return recorded._replace(text=own) if _same_instant(recorded, own) else recorded
+            return recorded._replace(text=own) if not precise and _same_instant(recorded, own) else recorded
     kind = evidence_kind.get()
     if kind or from_image(path):
         return _own_time(own, path.parent, status.st_dev, file_time_origin_for_input_kind(kind))
