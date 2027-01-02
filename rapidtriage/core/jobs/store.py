@@ -1088,6 +1088,12 @@ class RunJobStore:
                 self._append_jsonl_locked(self.removed_runs_log_path, self._removed, legacy_removed)
         self._jobs = jobs
         for job in jobs.values():
+            if job.status in {"cancelled", "interrupted"} and job.summary is None and job.retry_of_run_id:
+                previous = jobs.get(job.retry_of_run_id)
+                cancelled = any(step.get("name") == "prepare" and step.get("status") == "cancelled" for step in job.steps)
+                if previous and previous.superseded_by == job.run_id and (not job.started_at or cancelled):
+                    self._release_unclaimed_locked(job)
+                    changed = True
             if job.status in ACTIVE_JOB_STATUSES:
                 if job.status == "queued" or job.resume_pending:
                     self._release_unclaimed_locked(job)

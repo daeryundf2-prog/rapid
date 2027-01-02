@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -145,6 +146,20 @@ def test_reimport_after_both_removals_has_a_new_stable_id(tmp_path, writer_first
     assert reopened.import_completed_run(tmp_path).run_id == again.run_id
     with pytest.raises(KeyError):
         reopened.get_for_outputs(original.run_id)
+
+
+@pytest.mark.parametrize("picked_up", [False, True])
+def test_loading_a_legacy_cancelled_reservation_releases_the_previous_run(tmp_path, picked_up):
+    state = tmp_path / "runs.json"
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path), resume=True)
+    old = RunJob("old", request, status="cancelled", superseded_by="retry", retried_by="retry")
+    retry = RunJob("retry", request, status="cancelled", retry_of_run_id="old", cancellation_requested=True)
+    if picked_up:
+        retry.started_at = retry.created_at
+        retry.steps[0]["status"] = "cancelled"
+    state.write_text(json.dumps({"runs": [old.to_record(), retry.to_record()]}), encoding="utf-8")
+    assert RunJobStore(state_path=state).get_for_outputs("old").superseded_by is None
+    assert RunJobStore(state_path=state).get("old").retried_by == "retry"
 
 
 def test_claim_matches_folder_aliases_and_leaves_other_folders_alone(tmp_path):
