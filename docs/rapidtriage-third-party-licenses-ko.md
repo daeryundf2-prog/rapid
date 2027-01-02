@@ -107,6 +107,7 @@ Windows 배포 묶음에 함께 들어가는 다른 사람의 프로그램, 글�
 | 무엇 | 라이선스 | 있는 곳 |
 |---|---|---|
 | CPython 3.12 `difflib`를 Rust로 옮긴 코드 | Python-2.0 | `engines/rust/crates/rapid-textdup/LICENSE.txt`, 고지문 |
+| TinyASR(한국어 받아쓰기 엔진, 외부 저장소의 고정된 커밋을 실행 파일로 빌드) | Apache-2.0 | `engines/tinyasr/LICENSE.txt`, 고지문 |
 | Adobe CID 문자표(PDF 글자 읽기) | BSD-3-Clause | `rapidtriage/core/pdf_cid_maps/LICENSE.txt`, 고지문 |
 | Pretendard 글꼴(PDF 보고서) | OFL-1.1 | `rapidtriage/core/report_fonts/LICENSE-Pretendard.txt`, 고지문 |
 
@@ -201,5 +202,7 @@ Rapid은 이 프로그램들을 담지 않고, 설치되어 있으면 실행하�
 | SQLCipher, YARA | BSD-3-Clause | 고지 |
 | ewfmount(libewf) | LGPL-3.0 | 소스 제공 |
 | FFmpeg, readpst, pffexport, openssl 명령 | 확인 못 함 | 확인 필요 |
+| TinyASR 한국어 모델(사용자가 단추를 누를 때 내려받음) | Apache-2.0 | 고지 |
+| Silero VAD 모델(위와 함께 내려받음) | MIT | 고지. 전문은 `rapidtriage/licenses/silero-vad.txt` |
 | `dissect.ntfs`(개발용 비교 엔진) | AGPL-3.0-or-later | **넣지 않는다** |
 | OpenCV, pytesseract, NumPy, Whisper(블랙박스 영상 도구용) | 확인 못 함 | 확인 필요 |

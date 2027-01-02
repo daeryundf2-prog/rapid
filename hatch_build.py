@@ -3,9 +3,10 @@
 ``python scripts/build-native-accel.py`` stages the PyO3 engines as
 ``rapidtriage/native/<module><EXT_SUFFIX>`` (gitignored). When any is staged, the wheel carries
 them and is tagged for this interpreter and platform (``cp312-cp312-win_amd64``, ...), so pip
-never installs it on a Python the engines were not built for; without staged engines the wheel
-stays pure Python (``py3-none-any``) as before. Editable installs load the engines from the
-checkout and skip this hook.
+never installs it on a Python the engines were not built for. ``scripts/build-tinyasr.py``
+stages a standalone helper, with no Python ABI requirement (``py3-none-<platform>`` if staged
+alone). Without staged engines the wheel stays pure Python (``py3-none-any``). Editable installs
+load the engines from the checkout and skip this hook.
 
 On macOS the platform tag names the engines' minimum OS (``MACOSX_DEPLOYMENT_TARGET``, which cargo
 also reads, else rustc's default for the architecture), not the build machine's OS version: a wheel
@@ -45,8 +46,10 @@ class NativeEnginesBuildHook(BuildHookInterface):
         if self.target_name != "wheel" or version == "editable":
             return
         native_dir = Path(self.root) / "rapidtriage" / "native"
-        staged = sorted(path for path in native_dir.glob("*") if path.suffix in NATIVE_SUFFIXES) if native_dir.is_dir() else []
-        if not staged:
+        staged = sorted(path for path in native_dir.glob("*") if path.suffix in NATIVE_SUFFIXES)
+        helper = native_dir / ("rapid-tinyasr.exe" if sys.platform == "win32" else "rapid-tinyasr")
+        has_helper = helper.is_file()
+        if not staged and not has_helper:
             return
         suffix = str(sysconfig.get_config_var("EXT_SUFFIX"))
         foreign = [path.name for path in staged if not path.name.endswith(suffix)]
@@ -56,14 +59,27 @@ class NativeEnginesBuildHook(BuildHookInterface):
                 f"rapidtriage/native holds engines built for another interpreter ({', '.join(foreign)}); this build "
                 f"expects *{suffix}. Rebuild them with this Python: python scripts/build-native-accel.py"
             )
+        has_extensions = bool(staged)
+        if has_helper:
+            license_file = native_dir / "tinyasr-LICENSE.txt"
+            if not license_file.is_file():
+                msg = "rapid-tinyasr has no staged license. Rebuild with python scripts/build-tinyasr.py --source <checkout>"
+                raise RuntimeError(msg)
+            staged.extend((helper, license_file))
         for path in staged:
             build_data["force_include"][str(path)] = f"rapidtriage/native/{path.name}"
         build_data["pure_python"] = False
         if sys.platform == "darwin":
-            from packaging.tags import sys_tags  # a hatchling dependency
-
-            best = next(iter(sys_tags()))
             platform_tag = macos_platform_tag(platform.machine(), os.environ.get("MACOSX_DEPLOYMENT_TARGET"))
-            build_data["tag"] = f"{best.interpreter}-{best.abi}-{platform_tag}"
-        else:
+            if has_extensions:
+                from packaging.tags import sys_tags  # a hatchling dependency
+
+                best = next(iter(sys_tags()))
+                build_data["tag"] = f"{best.interpreter}-{best.abi}-{platform_tag}"
+            else:
+                build_data["tag"] = f"py3-none-{platform_tag}"
+        elif has_extensions:
             build_data["infer_tag"] = True
+        else:
+            platform_tag = sysconfig.get_platform().replace("-", "_").replace(".", "_")
+            build_data["tag"] = f"py3-none-{platform_tag}"

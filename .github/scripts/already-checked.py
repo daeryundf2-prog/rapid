@@ -42,7 +42,7 @@ RUST_JOBS = frozenset({
         f"Rust engines / {name} ({system})"
         for name in (
             "Rust EVTX engine", "Rust indicator differential", "Rust registry engine", "Rust E01 extract engine", "Rust memory residue scan",
-            "Rust near-duplicate text",
+            "Rust near-duplicate text", "Rust speech helper",
         )
         for system in SYSTEMS
     ),

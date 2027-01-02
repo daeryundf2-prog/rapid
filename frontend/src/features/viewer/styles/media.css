@@ -263,3 +263,34 @@
   color: var(--text-muted);
   cursor: not-allowed;
 }
+
+.media-transcript {
+  margin-block-start: var(--space-2);
+}
+
+.media-transcript .viewer-warning {
+  margin-block: var(--space-2);
+}
+
+.media-transcript-actions,
+.media-transcript-actions label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.media-transcript-actions input {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.media-transcript .media-cue,
+.media-transcript-segment {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.media-transcript .media-cue {
+  min-block-size: 24px;
+}

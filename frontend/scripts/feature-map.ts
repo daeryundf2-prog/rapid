@@ -68,7 +68,7 @@ const modeApis = {
   image: get("source-image-gallery", "source-ocr-translation"),
   document: get("source-preview"),
   email: get("source-preview", "source-email-attachment"),
-  media: get("source-preview", "source-media-cue"),
+  media: get("source-preview", "source-media-cue", "source-transcript"),
   archive: get("source-archive-entries"),
   record: get("source-metadata"),
   meta: get("source-metadata"),

@@ -403,6 +403,19 @@
     "/api/runs/{run_id}/source-thumbnail": {
       "get": "source_thumbnail_api_runs__run_id__source_thumbnail_get"
     },
+    "/api/runs/{run_id}/source-transcript": {
+      "get": "source_transcript_api_runs__run_id__source_transcript_get",
+      "post": "transcribe_source_api_runs__run_id__source_transcript_post"
+    },
+    "/api/runs/{run_id}/source-transcript-cancel": {
+      "post": "cancel_transcript_api_runs__run_id__source_transcript_cancel_post"
+    },
+    "/api/runs/{run_id}/source-transcript-model": {
+      "post": "download_transcript_model_api_runs__run_id__source_transcript_model_post"
+    },
+    "/api/runs/{run_id}/source-transcript-report": {
+      "get": "download_transcript_report_api_runs__run_id__source_transcript_report_get"
+    },
     "/api/runs/{run_id}/submission-manifest": {
       "get": "get_submission_manifest_api_runs__run_id__submission_manifest_get"
     },

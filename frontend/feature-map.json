@@ -1972,6 +1972,30 @@
       "api": [],
       "context": "features/explorers/MediaExplorerPanel.tsx#MediaExplorerPanel"
     },
+    "MediaTranscript.button.받아쓰기": {
+      "label": "받아쓰기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "받아쓰기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
+    "MediaTranscript.button.상태 다시 확인": {
+      "label": "상태 다시 확인",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "상태 다시 확인"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
     "MediaView.button.파일 형식": {
       "label": "파일 형식",
       "kind": "action",
@@ -3345,6 +3369,42 @@
       "shortcut": null,
       "api": [],
       "context": "app/TokenGate.tsx#TokenGate"
+    },
+    "TranscriptResults.button.다음 구간": {
+      "label": "다음 구간",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다음 구간"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaTranscript.tsx#TranscriptResults"
+    },
+    "TranscriptResults.button.모델 및 해시": {
+      "label": "모델 및 해시",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "모델 및 해시"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaTranscript.tsx#TranscriptResults"
+    },
+    "TranscriptResults.button.이전 구간": {
+      "label": "이전 구간",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "이전 구간"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaTranscript.tsx#TranscriptResults"
     },
     "TreeDrawer.button.패널 닫기": {
       "label": "패널 닫기",
@@ -8481,6 +8541,72 @@
       "api": [],
       "context": "features/viewer/views/MediaControls.tsx#MediaControls"
     },
+    "media-transcript": {
+      "label": "media-transcript",
+      "kind": "panel",
+      "selector": {
+        "testId": "media-transcript"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/source-transcript"],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
+    "media-transcript-cancel": {
+      "label": "받아쓰기 멈추기",
+      "kind": "action",
+      "selector": {
+        "testId": "media-transcript-cancel"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["POST /api/runs/{runId}/source-transcript-cancel"],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
+    "media-transcript-download-model": {
+      "label": "한국어 모델 받기",
+      "kind": "action",
+      "selector": {
+        "testId": "media-transcript-download-model"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["POST /api/runs/{runId}/source-transcript-model"],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
+    "media-transcript-download-report": {
+      "label": "받아쓰기 보고서 받기",
+      "kind": "action",
+      "selector": {
+        "testId": "media-transcript-download-report"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/source-transcript-report"],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
+    "media-transcript-generate": {
+      "label": "media-transcript-generate",
+      "kind": "action",
+      "selector": {
+        "testId": "media-transcript-generate"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["POST /api/runs/{runId}/source-transcript"],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
+    "media-transcript.combobox.language": {
+      "label": "language",
+      "kind": "action",
+      "selector": {
+        "testId": "media-transcript.combobox.language"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
     "media-view.button.copy-cue": {
       "label": "{start} 구간 인용 복사",
       "kind": "action",
@@ -12354,6 +12480,28 @@
       "api": [],
       "context": "shell/TopBar.tsx#TopBar"
     },
+    "transcript-results.button.on-seek": {
+      "label": "onSeek",
+      "kind": "action",
+      "selector": {
+        "testId": "transcript-results.button.on-seek"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaTranscript.tsx#TranscriptResults"
+    },
+    "transcript-results.searchbox.query": {
+      "label": "query",
+      "kind": "action",
+      "selector": {
+        "testId": "transcript-results.searchbox.query"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaTranscript.tsx#TranscriptResults"
+    },
     "tree-collapse": {
       "label": "{panel} 접기",
       "kind": "action",
@@ -12957,7 +13105,11 @@
         "name": "미디어"
       },
       "shortcut": null,
-      "api": ["GET /api/runs/{runId}/source-preview", "GET /api/runs/{runId}/source-media-cue"]
+      "api": [
+        "GET /api/runs/{runId}/source-preview",
+        "GET /api/runs/{runId}/source-media-cue",
+        "GET /api/runs/{runId}/source-transcript"
+      ]
     },
     "viewer.tab.meta": {
       "label": "메타",

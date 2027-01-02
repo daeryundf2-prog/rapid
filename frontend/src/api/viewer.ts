@@ -3,7 +3,7 @@ hex.py, sqlite.py, image.py, email.py, media.py, previews.py), core/sqlite_wal.p
 `CaseDbReviewBatchRequest`, routes_reports.py `BookmarkCreateRequest`); only fields the viewer reads are typed. */
 
 import { pathArgument } from "../contracts/evidenceText";
-import { api, apiResponse, type DownloadedFile, downloadFileWithDigest } from "./client";
+import { api, apiResponse, type DownloadedFile, downloadFile, downloadFileWithDigest } from "./client";
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -187,6 +187,40 @@ export interface MediaCue {
   start?: string;
   end?: string;
   text?: string;
+}
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  /** WHY: format: empty where the engine heard a voice and wrote no word. */
+  text: string;
+  /** WHY: format: from Whisper's own scores; null from an engine that gives none. */
+  low_confidence: boolean | null;
+}
+
+export interface Transcript {
+  machine_generated: true;
+  note: string;
+  source_damaged: boolean;
+  source_sha256: string;
+  engine: "tinyasr" | "whisper";
+  engine_version: string;
+  language: string;
+  model: string;
+  model_sha256: string;
+  vad_sha256?: string | null;
+  generated_at: string;
+  segments: TranscriptSegment[];
+}
+
+export type TranscriptLanguage = "ko" | "auto";
+
+export interface TranscriptStatus {
+  tinyasr: "ready" | "model-missing" | "runtime-missing";
+  ffmpeg: boolean;
+  /** WHY: format: the one transcription the server does at a time; `here` when it is of this file, `seconds` how far it got. */
+  running: { here: boolean; seconds: number } | null;
+  transcript: Transcript | null;
 }
 
 export interface MediaSidecar {
@@ -714,6 +748,38 @@ export function fetchMediaCue(
   return api<MediaCuePackage>(
     `${runBase(runId)}/source-media-cue?${query({ path, sidecar_index: sidecarIndex, cue_index: cueIndex })}`,
   );
+}
+
+export function fetchTranscript(
+  runId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<TranscriptStatus> {
+  return api<TranscriptStatus>(`${runBase(runId)}/source-transcript?${query({ path })}`, { signal });
+}
+
+export function generateTranscript(
+  runId: string,
+  path: string,
+  language: TranscriptLanguage,
+): Promise<Transcript> {
+  return api<Transcript>(`${runBase(runId)}/source-transcript?${query({ path, language })}`, {
+    method: "POST",
+  });
+}
+
+export function cancelTranscript(runId: string, path: string): Promise<{ stopping: boolean }> {
+  return api<{ stopping: boolean }>(`${runBase(runId)}/source-transcript-cancel?${query({ path })}`, {
+    method: "POST",
+  });
+}
+
+export function downloadTranscriptModel(runId: string): Promise<{ tinyasr: "ready" }> {
+  return api<{ tinyasr: "ready" }>(`${runBase(runId)}/source-transcript-model`, { method: "POST" });
+}
+
+export function downloadTranscriptReport(runId: string, path: string, fallbackName: string): Promise<string> {
+  return downloadFile(`${runBase(runId)}/source-transcript-report?${query({ path })}`, fallbackName);
 }
 
 /** The original's bytes; an `archive.zip::entry` path streams that member, never the container. */

@@ -313,6 +313,7 @@ MD5, SHA-1, SHA-256과 기존 픽셀 처리 방식을 재현합니다. 오디오
 ### 미디어, OCR, 메모리, IR
 
 - 이미지 EXIF/GPS, media candidate review, OCR queue, transcript sidecar
+- [오프라인 한국어 받아쓰기](docs/offline-transcription.md): 녹음과 영상 소리를 시간 구간으로 검색하고 원본과 대조
 - hiberfil.sys, pagefile.sys, MEMORY.DMP, minidump, memory-carving workflow
 - IOC/TI enrichment, YARA 계열 workflow, super timeline
 - parser sandboxing, crash report, cancellation/retry, local-only enterprise control

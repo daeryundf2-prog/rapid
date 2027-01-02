@@ -403,3 +403,44 @@ jobs:
 
       - name: Benchmark smoke
         run: python scripts/textdup-benchmark.py --shapes 20x2048:5,10x2048:1 --threads 1,4 --json
+
+  rust-tinyasr:
+    # The standalone speech helper (engines/tinyasr) around the pinned commit of the TinyASR library, with its published models.
+    name: Rust speech helper (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check formatting
+        run: rustfmt --edition 2024 --check engines/tinyasr/src/main.rs
+
+      - name: Test, build and stage rapid-tinyasr
+        shell: bash
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr "$RUNNER_TEMP/tinyasr-source"
+          git -C "$RUNNER_TEMP/tinyasr-source" sparse-checkout set --no-cone Cargo.toml LICENSE src/
+          git -C "$RUNNER_TEMP/tinyasr-source" checkout --detach "$(cat engines/tinyasr/REVISION)"
+          python scripts/build-tinyasr.py --test --source "$RUNNER_TEMP/tinyasr-source"
+
+      - name: Download the published models and run them
+        env:
+          RAPIDTRIAGE_REQUIRE_TINYASR: "1"
+        run: |
+          python -m pip install -e .
+          python -m unittest -v tests.test_tinyasr_models

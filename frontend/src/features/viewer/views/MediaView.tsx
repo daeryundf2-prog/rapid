@@ -3,12 +3,14 @@ import {
   fetchMediaCue,
   fetchSourceBlob,
   fetchSourceThumbnailBlob,
+  isArchiveEntryPath,
   type SourcePreview,
 } from "../../../api/viewer";
 import { ErrorText } from "../../case/ErrorText";
 import { errorText, useBlobUrl } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
 import { MediaControls, mediaKey } from "./MediaControls";
+import { MediaTranscript } from "./MediaTranscript";
 import { Unavailable } from "./Unavailable";
 
 /** Media is loaded as a blob (auth header); larger files are opened externally. */
@@ -113,7 +115,10 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
     // biome-ignore lint/a11y/noStaticElementInteractions: keys reach here from the focused player or its controls
     <div
       className="media-view"
-      onKeyDown={(event) => mediaKey(event, playerRef.current, rate, applyRate, isVideo)}
+      onKeyDown={(event) => {
+        if (event.target instanceof HTMLInputElement) return;
+        mediaKey(event, playerRef.current, rate, applyRate, isVideo);
+      }}
     >
       {!inline ? (
         <Unavailable onOpenOriginal={onOpenOriginal}>
@@ -194,6 +199,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
             .join(" · ")}
         </details>
       ) : null}
+      {seekError ? <ErrorText key={seekError}>{seekError}</ErrorText> : null}
       <details className="viewer-details">
         <summary>전사·자막 확인{sidecars.length ? ` (${sidecars.length}개)` : ""}</summary>
         {sidecars.length ? (
@@ -202,7 +208,6 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
             미디어와 대조한 뒤 인용하세요.
           </p>
         ) : null}
-        {seekError ? <ErrorText key={seekError}>{seekError}</ErrorText> : null}
         {cueError ? <p className="error-text">구간 인용 실패: {cueError}</p> : null}
         {sidecars.length === 0 ? (
           <p className="viewer-note">이 미디어 옆에 전사(자막) 사이드카가 없습니다.</p>
@@ -255,6 +260,16 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           </div>
         ))}
       </details>
+      {!isArchiveEntryPath(preview.path) ? (
+        <MediaTranscript
+          key={JSON.stringify([runId, preview.path])}
+          runId={runId}
+          path={preview.path}
+          name={preview.name}
+          canSeek={Boolean(blob.url && playable && mediaReady)}
+          onSeek={seek}
+        />
+      ) : null}
     </div>
   );
 }

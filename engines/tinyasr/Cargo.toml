@@ -1,0 +1,13 @@
+[package]
+name = "rapid-tinyasr"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tinyasr = { path = "upstream" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

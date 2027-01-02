@@ -210,11 +210,19 @@ jobs:
           python -m pip install -U pip build
           python scripts/build-native-accel.py --json
 
+      - name: Build and stage the speech helper
+        shell: bash
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr "$RUNNER_TEMP/tinyasr-source"
+          git -C "$RUNNER_TEMP/tinyasr-source" sparse-checkout set --no-cone Cargo.toml LICENSE src/
+          git -C "$RUNNER_TEMP/tinyasr-source" checkout --detach "$(cat engines/tinyasr/REVISION)"
+          python scripts/build-tinyasr.py --source "$RUNNER_TEMP/tinyasr-source"
+
       - name: Build the platform wheel
         shell: bash
         run: |
           python -m build --wheel --outdir native-dist
-          python -c "import glob, sysconfig, zipfile; from rapidtriage.core.native_engines import ENGINES; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; expected = {'rapidtriage/native/' + spec.module + sysconfig.get_config_var('EXT_SUFFIX') for spec in ENGINES}; print(wheels[0], engines); assert sorted(engines) == sorted(expected), engines"
+          python -c "import glob, sysconfig, zipfile; from rapidtriage.core.native_engines import ENGINES; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; expected = {'rapidtriage/native/' + spec.module + sysconfig.get_config_var('EXT_SUFFIX') for spec in ENGINES} | {'rapidtriage/native/tinyasr-LICENSE.txt', 'rapidtriage/native/rapid-tinyasr' + ('.exe' if sysconfig.get_platform().startswith('win') else '')}; print(wheels[0], engines); assert sorted(engines) == sorted(expected), engines"
           # macOS: tagged for the deployment target, not the runner's OS version.
           if [ "$RUNNER_OS" = "macOS" ]; then ls native-dist/*-macosx_11_0_arm64.whl; fi
 
@@ -233,6 +241,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_viewer_sort_scan.py
           fi
+          RAPIDTRIAGE_REQUIRE_TINYASR=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_tinyasr_models.py" -v
           "$venv_python" -m rapidtriage doctor --no-write-probe
 
       - name: Upload the wheel
