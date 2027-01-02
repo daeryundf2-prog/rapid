@@ -68,6 +68,24 @@ class _RecordsCase(unittest.TestCase):
 
 
 class SortOrderTests(_RecordsCase):
+    def test_legacy_line_breaks_keep_the_search_hit_on_its_original_row(self) -> None:
+        from rapidtriage.api.app.pagination import paginate_artifact_output
+        from rapidtriage.core.artifact_profiles import read_payload_record
+        from rapidtriage.core.search_index.build import iter_jsonl_rows
+
+        payload, output = self.records("한글", [ROWS[1], b"{cut", ROWS[0]])
+        path = Path(str(payload["records_path"]))
+        first, broken, last = path.read_bytes().splitlines()
+        path.write_bytes(first + b"\r" + broken + b"\r\n" + last)
+        self.assertEqual(list(iter_jsonl_rows(path)), [(0, ROWS[1]), (1, None), (2, ROWS[0])])
+        page = paginate_artifact_output(payload, payload_path=output, offset=2, limit=1)
+        self.assertEqual(page["artifacts"], [{**ROWS[0], "record_index": 2}])
+        self.assertEqual(read_payload_record(payload, 2, payload_path=output), ROWS[0])
+        index = build_sort_index(path, "details.event_id", None)
+        self.assertEqual(list(read_rows_at(path, index, list(index.order("asc")), None)), [(2, ROWS[0]), (0, ROWS[1])])
+        found = kind_matches(("all",), path, None, lambda row: True, 10)
+        self.assertEqual(found.read(path, range(2)), [ROWS[1], ROWS[0]])
+
     def order(self, key: str, values: list[object]) -> tuple[list[int], list[int]]:
         name = key.removeprefix("details.")
         payload, _ = self.records("kind", [{"details": {} if value is None else {name: value}} for value in values])

@@ -30,7 +30,7 @@ from ..docs import (
     OFFICE_SEARCH_TEXT_VERSION,
 )
 from ..evidence_text import stored_path
-from ..json_stream import iter_array_items
+from ..json_stream import iter_array_items, iter_jsonl_bytes
 from ..textnorm import normalize_nfc
 from .row_values import DOCUMENT_TEXT_MAX_CHARS, MAX_TIMES_PER_ROW, DocTime, doc_time
 
@@ -53,7 +53,7 @@ def iter_jsonl_rows(path: Path, *, limit: int | None = None) -> Iterator[tuple[i
     """``(record_index, row)``: every ``{``-line takes one index (invalid JSON -> ``None``), like the API readers."""
     index = 0
     with open(path, "rb") as handle:
-        for line in handle:
+        for line in iter_jsonl_bytes(handle):
             stripped = line.strip()
             if not stripped.startswith(b"{"):
                 continue

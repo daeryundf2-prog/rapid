@@ -12,6 +12,7 @@ from ..eventlog_channels import EVENTLOG_KIND
 from ..json_stream import (
     JsonStreamError,
     iter_array_items,
+    iter_jsonl_bytes,
     iter_jsonl_items,
     open_json,
 )
@@ -152,7 +153,7 @@ def read_payload_records(
             yield index, shown(inline[index]) if index < len(inline) else None
         return
     with open(records_path, "rb") as handle:
-        records = (line for line in map(bytes.strip, handle) if line.startswith(b"{"))
+        records = (line for line in map(bytes.strip, iter_jsonl_bytes(handle)) if line.startswith(b"{"))
         read = 0
         for index in wanted:
             line = next(islice(records, index - read, None), b"null")

@@ -32,7 +32,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 __all__ = [
     "ARRAY_TYPES",
@@ -44,6 +44,7 @@ __all__ = [
     "StoredArray",
     "file_mentions",
     "iter_array_items",
+    "iter_jsonl_bytes",
     "iter_jsonl_items",
     "iter_jsonl_lines",
     "open_json",
@@ -464,6 +465,29 @@ def iter_jsonl_items(
         yielded += 1
         if limit is not None and yielded >= limit:
             return
+
+
+def iter_jsonl_bytes(handle: BinaryIO) -> Iterator[bytes]:
+    """Keep byte offsets and undecodable rows intact across LF, CRLF and CR."""
+    pending = bytearray()
+    while block := handle.readline(8192):
+        if not pending and block.endswith(b"\n") and block.find(b"\r", 0, -2) == -1:
+            yield block
+            continue
+        # WHY: a block ending in CR may still have the LF of the same line in the next block.
+        if pending.endswith(b"\r") and not block.startswith(b"\n"):
+            yield bytes(pending)
+            pending.clear()
+        lines = block.splitlines(keepends=True)
+        tail = lines.pop() if not block.endswith(b"\n") else b""
+        if pending and lines:
+            pending.extend(lines[0])
+            lines[0] = bytes(pending)
+            pending.clear()
+        yield from lines
+        pending.extend(tail)
+    if pending:
+        yield bytes(pending)
 
 
 def iter_jsonl_lines(path: Path, *, start: int = 0, first_line_number: int = 1) -> Iterator[tuple[int, str]]:
