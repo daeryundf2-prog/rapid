@@ -29,11 +29,12 @@ from .stream_digest import update_digests
 from .virtual_disk import is_virtual_disk_path
 from .virtual_disk_references import disk_references
 
+FILES_METHOD = {"files_method": "darwin-v2"} if sys.platform == "darwin" else {}
 FILES_MAX = 200_000
 HASHED_BYTES_MAX = 32 << 30
 """Read once more when a volume keeps no change time: about five minutes from a USB disk."""
 # WHY: timestamp: these file systems set the change time of a file at every write, and no program sets it back by the usual means.
-_CHANGE_TIME_SYSTEMS = frozenset({"NTFS", "REFS", "EXT2", "EXT3", "EXT4", "XFS", "BTRFS", "ZFS", "F2FS", "TMPFS", "OVERLAY"})
+_CHANGE_TIME_SYSTEMS = frozenset({"APFS", "NTFS", "REFS", "EXT2", "EXT3", "EXT4", "XFS", "BTRFS", "ZFS", "F2FS", "TMPFS", "OVERLAY"})
 LIVE = "켜져 있는 시스템은 처리하는 동안에도 바뀝니다"
 OUTPUT_INSIDE = "출력 폴더가 증거 폴더 안에 있어 증거가 처리할 때마다 달라집니다"
 CHANGED_DURING_RUN = "처리하는 동안 증거 파일이 바뀌어 결과에 바뀌기 전과 뒤의 내용이 섞였을 수 있습니다"
@@ -84,15 +85,20 @@ class _Unknown(Exception):
 def changed_since(summary: Mapping[str, object]) -> bool:
     """Whether the evidence of a run was written to after it; ``False`` too when it is not there or keeps no change times."""
     recorded, source = summary.get("evidence_state"), summary.get("source")
-    before = recorded.get("files") if isinstance(recorded, Mapping) else ""
-    path = Path(str(source.get("source_path") or "")) if isinstance(source, Mapping) else Path()
+    if not isinstance(recorded, Mapping) or not isinstance(source, Mapping) or not source.get("source_path"):
+        return False
+    before = recorded.get("files")
+    path = Path(str(source["source_path"]))
     if not before or not path.exists():
         return False
     now = evidence_state(path, hashed_bytes_max=0)
+    if sys.platform == "darwin" and now.digest and now.digest != before and not recorded.get("files_method"):
+        # Earlier macOS runs used content hashes even on APFS. Compare like with like.
+        now = evidence_state(path, content_only=True)
     return bool(now.digest) and now.digest != before
 
 
-def evidence_state(source: Path, *, hashed_bytes_max: int | None = None) -> EvidenceState:
+def evidence_state(source: Path, *, hashed_bytes_max: int | None = None, content_only: bool = False) -> EvidenceState:
     """The state of the evidence ``source``, a folder or an image, now."""
     limit = HASHED_BYTES_MAX if hashed_bytes_max is None else hashed_bytes_max
     root = source.resolve()
@@ -104,7 +110,7 @@ def evidence_state(source: Path, *, hashed_bytes_max: int | None = None) -> Evid
                 raise _Unknown(_TOO_MANY)
             stage_tick("증거 파일의 상태 확인 중 · 파일", count)
             raise_if_stage_cancelled()
-            size, change = _file_change(path)
+            size, change = (path.stat().st_size, ()) if content_only else _file_change(path)
             if not change:
                 hashed += size
                 if hashed > limit:
@@ -191,7 +197,7 @@ def _file_change(path: Path) -> tuple[int, tuple[object, ...]]:
         trusted = _windows_file_system(Path(os.path.realpath(path)).anchor) in _CHANGE_TIME_SYSTEMS
         return size, (serial, index, changed) if trusted and changed else ()
     info = os.stat(path)
-    return info.st_size, (info.st_ino, info.st_ctime_ns) if _posix_file_system(info.st_dev) in _CHANGE_TIME_SYSTEMS else ()
+    return info.st_size, (info.st_ino, info.st_ctime_ns) if _volume_type(path, info.st_dev) in _CHANGE_TIME_SYSTEMS else ()
 
 
 if sys.platform == "win32":
@@ -236,12 +242,32 @@ def drive_file_system(path: Path) -> str:
     """The type of the file system that ``path`` lies on (``NTFS``, ``FAT32``); empty where it is not known."""
     if os.name == "nt":
         return _windows_file_system(Path(os.path.realpath(path)).anchor)
-    return _posix_file_system(os.stat(path).st_dev)
+    return _volume_type(path, os.stat(path).st_dev)
+
+
+if sys.platform == "darwin":
+    import ctypes
+
+    _getattrlist = ctypes.CDLL(None).getattrlist
+    _getattrlist.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong)
+    # sys/attr.h: ATTR_BIT_MAP_COUNT, ATTR_VOL_INFO | ATTR_VOL_FSTYPENAME.
+    _VOLUME_TYPE = struct.pack("=HH5I", 5, 0, 0, 0x80100000, 0, 0, 0)
+
+
+def _volume_type(path: Path, device: int) -> str:
+    if sys.platform != "darwin":
+        return _posix_file_system(device)
+    data = ctypes.create_string_buffer(64)
+    if _getattrlist(os.fsencode(path), _VOLUME_TYPE, data, len(data), 0):
+        return ""
+    # The offset in an attrreference is relative to the reference itself, after the length word.
+    _, offset, size = struct.unpack_from("=IiI", data)
+    return data.raw[4 + offset : 4 + offset + size].rstrip(b"\0").decode("ascii", "replace").upper()
 
 
 @lru_cache(maxsize=64)
 def _posix_file_system(device: int) -> str:
-    """The type of the mounted file system with this device number; empty where the system does not say (macOS)."""
+    """The type of the mounted file system with this device number; empty where the system does not say."""
     with suppress(OSError), open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as handle:
         wanted = f"{os.major(device)}:{os.minor(device)}"  # type: ignore[attr-defined]
         for line in handle:

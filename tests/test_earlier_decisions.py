@@ -256,6 +256,20 @@ class EvidenceStateTests(unittest.TestCase):
                 self.assertEqual((a.read_bytes(), a.stat().st_mtime_ns), (b"two", IMAGE_TIME))
                 self.assertEqual(stable_state(before, folder), EvidenceState("", states.CHANGED_DURING_RUN))
 
+    def test_legacy_mac_report_uses_the_recorded_content_digest(self) -> None:
+        image = self.base / "disk.dd"
+        image.write_bytes(b"abc")
+        with mock.patch.object(states, "_CHANGE_TIME_SYSTEMS", frozenset()):
+            recorded = {"files": evidence_state(image).digest}
+        summary = {"source": {"source_path": str(image)}, "evidence_state": recorded}
+        with mock.patch.object(states.sys, "platform", "darwin"), mock.patch.object(states, "_volume_type", return_value="APFS"):
+            self.assertFalse(states.changed_since(summary))
+            image.write_bytes(b"ABC")
+            self.assertTrue(states.changed_since(summary))
+        with mock.patch.object(states, "evidence_state") as read:
+            self.assertFalse(states.changed_since({"evidence_state": recorded}))
+            read.assert_not_called()
+
     def test_a_volume_without_change_times_has_no_state_above_the_limit(self) -> None:
         path = self.base / "disk.dd"
         path.write_bytes(b"12345")
