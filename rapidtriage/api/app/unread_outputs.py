@@ -54,15 +54,16 @@ def _records_reference(path: Path, revision: Revision) -> dict[str, object]:
             raise ValueError(CUT_OFF)
         return {key: head[key] for key in keys if key in head}
 
-    # Skip the JSON pass for large inline arrays. An escaped key may also name a row file.
+    # Both keys are ASCII. Only \u00xx can escape their letters, not a Windows path
+    # such as C:\\users or escaped Korean text. Check chunk boundaries without copying the full chunk.
     prefix = b'"records_'
     tail = b""
     with path.open("rb") as stream:
         while chunk := stream.read(1 << 22):
-            data = tail + chunk
-            if prefix in data or br'\u' in data:
+            boundary = tail + chunk[:len(prefix) - 1]
+            if prefix in chunk or br'\u00' in chunk or prefix in boundary or br'\u00' in boundary:
                 break
-            tail = data[1 - len(prefix):]
+            tail = chunk[1 - len(prefix):]
         else:
             return {}
     with open_json(path) as root:

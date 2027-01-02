@@ -129,6 +129,14 @@ class JoinedViewTests(unittest.TestCase):
         self.records.unlink()
         self.assertEqual(self.get("/installed-programs")["unreadable_outputs"][0]["kind"], KIND)
 
+    def test_large_inline_windows_paths_and_korean_text_do_not_require_another_json_pass(self) -> None:
+        from rapidtriage.api.app import unread_outputs
+
+        row = {"path": r"C:\users\문서", "text": "x" * unread_outputs.PARSED_MAX_BYTES}
+        self.output.write_text(json.dumps({"artifacts": [*ROWS, row]}), encoding="utf-8")
+        with patch.object(unread_outputs, "open_json", side_effect=AssertionError("extra JSON pass")):
+            self.assertEqual(self.get("/installed-programs")["total"], 2)
+
     def test_the_registry_explorer_does_not_call_an_unread_output_empty(self) -> None:
         self.assertIn("없습니다", self.get("/registry-tree")["reason"])
         self.output.write_bytes(self.output.read_bytes()[:40])
