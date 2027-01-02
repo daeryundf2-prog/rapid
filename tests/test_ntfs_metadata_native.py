@@ -95,6 +95,28 @@ class NativeNtfsMetadataTests(unittest.TestCase):
         content = Path(manifest["outputs"]["usn_journal"]["path"]).read_bytes()
         self.assertEqual(content, bytes(HOLE_CLUSTERS * gen.CLUSTER) + JOURNAL[:-100])
 
+    def test_a_reused_extension_record_is_not_part_of_the_journal(self) -> None:
+        builder = _JournalBuilder()
+        base = builder.next_record + 40
+        whole = builder.build_volume()
+        extension = whole.rindex(struct.pack("<Q", gen.file_ref(base))) - 0x20
+        self.assertEqual(whole[extension : extension + 4], b"FILE")
+        for field, data in (
+            (0x10, struct.pack("<H", 2)),
+            (0x16, bytes(2)),
+            (0x20, struct.pack("<Q", gen.file_ref(base + 9))),
+            (0x20, struct.pack("<Q", gen.file_ref(base, 2))),
+        ):
+            with self.subTest(field=field, data=data):
+                image = self.base / "disk.raw"
+                at = extension + field
+                image.write_bytes(whole[:at] + data + whole[at + len(data):])
+                manifest = extract_ntfs_metadata_native(image, self.base / "meta")
+                self.assertEqual(manifest["extraction_status"], "partial")
+                self.assertEqual(set(manifest["outputs"]), {"mft", "logfile", "boot"})
+                self.assertIn("확장 레코드", manifest["skipped"][0]["reason"])
+                self.assertFalse((self.base / "meta" / "UsnJrnl_J.bin").exists())
+
     def test_missing_journal_part_is_said_and_the_rest_is_kept(self) -> None:
         builder = _JournalBuilder(3)
         builder.second_vcn_shift = 1
