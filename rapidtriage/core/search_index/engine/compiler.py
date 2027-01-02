@@ -111,6 +111,7 @@ class RegexJob:
     matcher: GuardedRegex
     positive: bool
     position: int
+    checked_through: int = 0
 
 
 @dataclass
@@ -174,7 +175,7 @@ class Compiler:
     def __init__(self, ctx: CompileContext, *, mode: str = "set") -> None:
         self.ctx = ctx
         self.mode = mode
-        self._regex_tables: dict[int, str] = {}
+        self._regex_jobs: dict[int, RegexJob] = {}
 
     def compile(self, node: Node, *, negated: bool = False, top: bool = True) -> tuple[str, list[object]]:
         if isinstance(node, Term):
@@ -230,20 +231,21 @@ class Compiler:
 
     def regex_term(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         key = id(term)
-        table = self._regex_tables.get(key)
-        if table is None:
+        job = self._regex_jobs.get(key)
+        if job is None:
             flags = value.flags if value.kind == "regex" else ""
             info = validate_regex(value.text, value.pos or term.pos, flags)
             self.ctx.temp_tables += 1
             table = f"rx_{self.ctx.temp_tables}"
-            self._regex_tables[key] = table
             literal = info.literal if len(info.literal) >= 3 else ""
             if not literal:
                 self.ctx.warn("정규식에 3자 이상 고정 문자열이 없어 전체 본문을 훑습니다(느릴 수 있음)")
-            self.ctx.regex_jobs.append(
-                RegexJob(table, value.text, flags, literal, GuardedRegex(info.compiled), not negated, value.pos or term.pos)
-            )
-        return f"d.group_id IN (SELECT doc_id FROM temp.{table})", []
+            job = RegexJob(table, value.text, flags, literal, GuardedRegex(info.compiled), not negated, value.pos or term.pos)
+            self._regex_jobs[key] = job
+            self.ctx.regex_jobs.append(job)
+        hits = f"d.group_id IN (SELECT doc_id FROM temp.{job.table})"
+        # A negative term can only admit rows the pre-pass has ruled out.
+        return (f"({hits} OR d.group_id > ?)", [job]) if negated else (hits, [])
 
     def warn_letter_case(self, literal: str) -> None:
         if not self.ctx.options.case_sensitive and any(not char.isascii() and char.lower() != char.upper() for char in literal):

@@ -320,6 +320,17 @@ class HardeningEngineTests(unittest.TestCase):
         self.assertTrue(any("앞 1자만" in warning for warning in regex["warnings"]))
         self.assertTrue(plain["count_exact"])
 
+    def test_negated_regex_requires_a_checked_nonmatch(self) -> None:
+        from rapidtriage.core.search_index.engine.budget import Interrupted
+
+        term = "AnyDesk.exe AND NOT re:/AnyDesk/"
+        for error in (RowTruncated(1), RowTimeout(), Interrupted("시간 한도")):
+            with self.subTest(error=error), mock.patch.object(GuardedRegex, "search", side_effect=error):
+                result = self.run_q(term)
+                self.assertEqual(result["page"]["total"], 0)
+                self.assertFalse(result["page"]["total_exact"])
+                self.assertEqual(self.total(f"({term}) OR eventid:4624"), self.total("eventid:4624"))
+
     # -- H2 ----------------------------------------------------------------
 
     def test_histogram_buckets_are_capped(self) -> None:

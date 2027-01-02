@@ -24,6 +24,7 @@ from .compiler import (
     CompileContext,
     Compiler,
     HashsetResolver,
+    RegexJob,
     ReviewProvider,
     SearchOptions,
 )
@@ -46,7 +47,7 @@ class Prepared:
     """A compiled query: set-mode predicate, optional row-mode predicate, regex jobs done."""
 
     where: str
-    params: list[object]
+    bindings: list[object]
     ctx: CompileContext
     row_where: str | None = None
     row_params: list[object] = field(default_factory=list)
@@ -54,6 +55,10 @@ class Prepared:
     regex_unchecked: int = 0
     regex_long_rows: int = 0
     regex_row_cap: int = 0
+
+    @property
+    def params(self) -> list[object]:
+        return [item.checked_through if isinstance(item, RegexJob) else item for item in self.bindings]
 
 
 def long_row_warning(prepared: Prepared) -> str:
@@ -221,7 +226,7 @@ class SearchIndex:
         hidden = compiler.hidden_clause(hide)
         if hidden is not None:
             where = f"({where}) AND NOT ({hidden})"
-        prepared = Prepared(where=where, params=params, ctx=ctx)
+        prepared = Prepared(where=where, bindings=params, ctx=ctx)
         if row_mode and not ctx.regex_jobs:
             row_compiler = Compiler(ctx, mode="row")
             row_where, row_params = row_compiler.compile(parsed.root)
@@ -233,7 +238,7 @@ class SearchIndex:
     def run_regex_jobs(self, prepared: Prepared) -> None:
         """Match every ``re:`` term's candidates in Python (cooperative; raises :class:`Interrupted`)."""
         for job in prepared.ctx.regex_jobs:
-            self.connection.execute(f"CREATE TEMP TABLE IF NOT EXISTS {job.table} (doc_id INTEGER PRIMARY KEY, s INTEGER, e INTEGER)")
+            self.connection.execute(f"CREATE TEMP TABLE IF NOT EXISTS {job.table} (doc_id INTEGER PRIMARY KEY)")
         for job in prepared.ctx.regex_jobs:
             spans = prepared.regex_spans.setdefault(job.table, {})
             if job.literal and self.tokenizer == TOKENIZER_TRIGRAM and "%" not in job.literal and "_" not in job.literal:
@@ -246,12 +251,13 @@ class SearchIndex:
                 sql = "SELECT doc_id, text FROM search_doc WHERE text IS NOT NULL ORDER BY doc_id"
                 params = []
             cursor = self.connection.execute(sql, params)
-            found: list[tuple[int, int, int]] = []
+            found: list[tuple[int]] = []
             checked = 0
             try:
                 while True:
                     chunk = cursor.fetchmany(REGEX_FETCH)
                     if not chunk:
+                        job.checked_through = 2**63 - 1
                         break
                     for doc_id, text in chunk:
                         checked += 1
@@ -259,19 +265,23 @@ class SearchIndex:
                             self.budget.check()
                         try:
                             span = job.matcher.search(str(text or ""))
-                        except RowTimeout:
-                            prepared.regex_unchecked += 1
-                            continue
-                        except RowTruncated as exc:
-                            prepared.regex_long_rows += 1
-                            prepared.regex_row_cap = exc.limit
+                        except (RowTimeout, RowTruncated) as exc:
+                            if isinstance(exc, RowTruncated):
+                                prepared.regex_long_rows += 1
+                                prepared.regex_row_cap = exc.limit
+                            else:
+                                prepared.regex_unchecked += 1
+                            if not job.positive:
+                                found.append((doc_id,))
                             continue
                         if span is not None:
-                            found.append((int(doc_id), span[0], span[1]))
-                            spans[int(doc_id)] = span
+                            found.append((doc_id,))
+                            if job.positive:
+                                spans[doc_id] = span
                     if found:
-                        self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?, ?, ?)", found)
+                        self.connection.executemany(f"INSERT INTO temp.{job.table} VALUES (?)", found)
                         found.clear()
+                    job.checked_through = chunk[-1][0]
                     self.budget.check()
             except sqlite3.OperationalError as exc:
                 if self.budget.expired():
@@ -279,8 +289,8 @@ class SearchIndex:
                 raise
             finally:
                 cursor.close()
-                if found:
-                    self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?, ?, ?)", found)
+                if found and job.positive:
+                    self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?)", found)
 
     def materialize(self, where: str, params: list[object], *, table: str = "m") -> tuple[int, bool]:
         """One pass of the predicate -> ``temp.<table>`` (at most ``TOTAL_CAP + 1`` rows); ``(rows, capped)``."""
