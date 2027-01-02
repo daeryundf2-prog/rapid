@@ -187,6 +187,16 @@ class MobileRowAttributionTests(unittest.TestCase):
                 self.assertEqual(summary["mobile_actor_citation_manifest"]["actor_entries_truncated"], actors[2])
                 self.assertEqual((summary["media_message_link_count"], summary["media_message_links_truncated"]), links)
 
+    def test_call_citations_use_the_same_identifier_as_call_counts(self) -> None:
+        summary = build_mobile_correlation_summary([
+            {"artifact_type": "mobile-contact", "contact_name": "A", "phone_number": "555"},
+            {"artifact_type": "mobile-call", "contact_name": "A", "phone_number": "555"},
+            {"artifact_type": "mobile-call", "contact_name": "A", "phone_number": "666"},
+            {"artifact_type": "mobile-call", "contact_name": "A"},
+        ])
+        entries = summary["mobile_actor_citation_manifest"]["actor_entries"]
+        self.assertEqual([(item["call_count"], item["linked_call_count"]) for item in entries], [(1, 1)] * 3)
+
     def test_actors_and_timeline_follow_the_clock_and_not_the_spelling(self) -> None:
         """RFC 3339 section 5.1: times sort as text only when they share one offset. A name is no phone number and a JID
         (XMPP address, RFC 7622) no mail address."""
