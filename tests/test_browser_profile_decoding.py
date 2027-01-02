@@ -343,6 +343,29 @@ class BookmarkAndExtensionTests(_Temp):
                 self.assertEqual((row.details["version"], Path(row.details["manifest_path"]).parent.name), (newest, newest))
 
 
+class CookieStoreTests(_Temp):
+    def test_legacy_store_survives_a_separate_or_damaged_network_store(self) -> None:
+        legacy, current = self.root / "Cookies", self.root / "Network" / "Cookies"
+        current.parent.mkdir()
+        for path, name in ((legacy, "old"), (current, "new")):
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE cookies(name, host_key)")
+                db.execute("INSERT INTO cookies VALUES (?, 'example.test')", (name,))
+                db.commit()
+
+        def rows():
+            return chromium_profile.collect_chromium_profile_rows(
+                provider="browser", user="sample", browser="chrome", profile="Default", profile_dir=self.root
+            )
+
+        self.assertEqual([(r.details["name"], Path(r.path)) for r in rows()], [("new", current.resolve()), ("old", legacy.resolve())])
+        current.write_bytes(b"damaged")
+        self.assertCountEqual([r.artifact_type for r in rows()], ["browser-cookie", "browser-parse-error"])
+        current.unlink()
+        current.hardlink_to(legacy)
+        self.assertEqual([r.details["name"] for r in rows()], ["old"])
+
+
 class WebDataTests(unittest.TestCase):
     def rows(self, script: str, reader) -> list[dict]:
         with closing(sqlite3.connect(":memory:")) as db:

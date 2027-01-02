@@ -28,7 +28,6 @@ from .row_records import (
 from .values import (
     browser_int,
     chromium_transition_profile,
-    first_existing,
     webkit_micros_to_iso,
 )
 
@@ -510,9 +509,12 @@ def collect_chromium_profile_rows(
     history = profile_dir / "History"
     if history.is_file():
         records.extend(browser_sqlite_rows(context, history, errors, chromium_history_row_reader(context)))
-    cookies = first_existing([profile_dir / "Network" / "Cookies", profile_dir / "Cookies"])
-    if cookies is not None:
+    cookies = profile_dir / "Network" / "Cookies"
+    legacy = profile_dir / "Cookies"
+    if cookies.is_file():
         records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
+    if legacy.is_file() and (not cookies.is_file() or not legacy.samefile(cookies)):
+        records.extend(browser_sqlite_rows(context, legacy, errors, chromium_cookie_reader(context)))
     for name, reader in (
         ("Login Data", chromium_login_reader),
         ("Login Data For Account", chromium_login_reader),
