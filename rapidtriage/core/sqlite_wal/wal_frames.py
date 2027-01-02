@@ -45,6 +45,9 @@ def parse_sqlite_wal_file(
     ``None`` when the preview stops before the end of the WAL, where a later commit frame may still come.
     """
     database_header = header_profile or {}
+    schema_cookie = database_header.get("schema_cookie")
+    transaction_start = 0
+    schema_changed = False
     size = wal_path.stat().st_size
     with wal_path.open("rb") as handle:
         header = handle.read(SQLITE_WAL_HEADER_SIZE)
@@ -77,11 +80,18 @@ def parse_sqlite_wal_file(
             page_one_header = sqlite_header_fields(page[:SQLITE_DATABASE_HEADER_SIZE]) if page_number == 1 else {}
             if page_one_header.get("status") == "parsed":
                 database_header = page_one_header
+            if page_number == 1 and schema_cookie is not None and page_one_header.get("schema_cookie") != schema_cookie:
+                # A transaction can write other pages before page one, reusing a former table's root.
+                if not schema_changed:
+                    for earlier in frames[transaction_start:]:
+                        earlier["schema_changed"] = True
+                schema_changed = True
             frames.append(
                 {
                     "frame_index": frame_index,
                     "page_number": page_number,
                     "commit_db_size_pages": commit_db_size,
+                    **({"schema_changed": True} if schema_changed else {}),
                     "is_commit_frame": commit_db_size > 0,
                     "salt_matches_header": salt_matches,
                     "checksum_valid": checksum_valid,
@@ -97,6 +107,8 @@ def parse_sqlite_wal_file(
                     ),
                 }
             )
+            if commit_db_size:
+                transaction_start = len(frames)
     frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size
     estimated_frame_count = max(0, (size - SQLITE_WAL_HEADER_SIZE) // frame_size) if valid_page_size else 0
     last_commit = max((frame["frame_index"] for frame in frames if frame["is_commit_frame"] and frame["checksum_valid"]), default=0)
@@ -179,6 +191,9 @@ def annotate_wal_records_with_schema(wal_info: dict[str, object], schema_profile
         return wal_info
     for frame in frames:
         if not isinstance(frame, dict):
+            continue
+        if frame.get("schema_changed"):
+            frame["page_profile"]["schema_mapping"] = {"status": "database-schema-changed"}
             continue
         table = rootpage_map.get(int(frame.get("page_number") or 0))
         if not table:
