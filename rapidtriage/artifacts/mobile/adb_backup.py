@@ -59,7 +59,7 @@ from ...core.models import ArtifactRecord
 
 ADB_MAGIC = b"ANDROID BACKUP\n"
 PARSER = "android-adb-backup"
-PARSER_VERSION = "android-adb-backup-v2"
+PARSER_VERSION = "android-adb-backup-v3"
 MAX_HEADER_BYTES = 4096
 MAX_MEMBERS = 50_000
 MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024
@@ -478,14 +478,19 @@ def _read_member(
         sinks: list[Callable[[bytes], object]] = [hasher.update] if hasher is not None else []
         handle = None
         try:
-            if inventory_path is not None:
-                handle = extractor.open(inventory_path) if target is not None and extractor is not None else inventory_path.open("xb")
+            if target is not None and extractor is not None:
+                try:
+                    handle = extractor.open(target)
+                except FileExistsError:
+                    extractor.skipped += 1
+                    inner_fields = {"inner_extract_skipped": "name-collision", "inner_extract_skipped_reason": "name-collision"}
+                    target = inventory_path = None
+            elif inventory_path is not None:
+                handle = inventory_path.open("xb")
+            if handle is not None:
                 sinks.append(handle.write)
             if sinks:
                 _stream_member(extracted, head, member.size, sinks)
-        except FileExistsError:
-            inner_fields = {"inner_extract_skipped": "name-collision", "inner_extract_skipped_reason": "name-collision"}
-            target = inventory_path = None
         except BaseException:
             # R6 S2 review: a stream that ends mid-member leaves no partial copy behind.
             if handle is not None:
