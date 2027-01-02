@@ -202,6 +202,8 @@ class RunJob:
     # WHY: evidence: the SHA-256 of the case file that a run came in from another PC with; such a run reads only its own folder.
     received_sha256: str | None = None
     resume_pending: bool = False
+    # A deferred write (the case snapshot) must survive cancellation until a worker makes it.
+    preparation_pending: bool = False
 
     def __post_init__(self) -> None:
         if not self.steps:
@@ -292,6 +294,8 @@ class RunJob:
         record["failure"] = self.failure
         if self.resume_pending:
             record["resume_pending"] = True
+        if self.preparation_pending:
+            record["preparation_pending"] = True
         return record
 
     def output_dir(self) -> Path | None:
@@ -353,6 +357,7 @@ class RunJob:
             retried_by=str(payload["retried_by"]) if payload.get("retried_by") else None,
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
             resume_pending=payload.get("resume_pending") is True,
+            preparation_pending=payload.get("preparation_pending") is True,
             owner=str(payload["owner"]) if payload.get("owner") else None,
             received_sha256=str(payload["received_sha256"]) if payload.get("received_sha256") else None,
         )

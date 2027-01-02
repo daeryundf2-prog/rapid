@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,16 @@ def _save_snapshot(folder: Path, snapshot: dict[str, object]) -> Path:
     return target
 
 
+def snapshot_writer(snapshot: dict[str, object]) -> Callable[[Path], None]:
+    """Publish the case only after the worker takes over the output folder."""
+    content = {key: value for key, value in snapshot.items() if key != "file"}
+
+    def publish(folder: Path) -> None:
+        _save_snapshot(folder, content)
+
+    return publish
+
+
 def _write_snapshot_file(output_dir: Path | None, snapshot: dict[str, object]) -> tuple[str | None, str | None]:
     if output_dir is None:
         return None, "출력 폴더를 알 수 없습니다"
@@ -115,9 +126,6 @@ def queue_case_run(store: RunJobStore, workspace: CaseWorkspace, submit_lock: th
         raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
     snapshot = build_processing_snapshot(run_request=run_request, case=case, evidence=evidence, origin="case-run")
 
-    def publish_snapshot(folder: Path) -> None:
-        _save_snapshot(folder, snapshot)
-
     with submit_lock:
         reuse = False
         if explicit_output and output_dir:
@@ -132,7 +140,7 @@ def queue_case_run(store: RunJobStore, workspace: CaseWorkspace, submit_lock: th
             folder = Path(output_dir)
             reuse = holds_run_results(folder) or (folder / SNAPSHOT_FILE_NAME).exists()
         try:
-            job = store.submit(run_request, owner=server_actor(), prepare_output=publish_snapshot if reuse else None)
+            job = store.submit(run_request, owner=server_actor(), prepare_output=snapshot_writer(snapshot) if reuse else None)
         except RunOutputDirBusy as exc:
             raise HTTPException(status_code=409, detail=str(exc))
     telemetry.link_run_case(job.run_id, case_id)

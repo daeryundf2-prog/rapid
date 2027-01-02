@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from rapidtriage.api.app.case_moves import CaseMoves
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run_summary_file import RUN_SUMMARY_NAME
@@ -37,7 +39,8 @@ def test_a_case_does_not_send_a_later_runs_folder_under_an_earlier_id(tmp_path: 
     assert not plan().runs
 
 
-def test_a_queued_case_run_does_not_relabel_the_previous_report(tmp_path: Path) -> None:
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_queued_case_run_does_not_relabel_the_previous_report(tmp_path: Path, resume: bool) -> None:
     from threading import Event
     from unittest.mock import patch
 
@@ -51,7 +54,7 @@ def test_a_queued_case_run_does_not_relabel_the_previous_report(tmp_path: Path) 
     original = out / "processing-snapshot.json"
     original.write_text('{"case":{"case_number":"A"},"evidence":{}}', encoding="utf-8")
     before = original.read_bytes()
-    client, store = client_for(tmp_path, RunJobStore(max_workers=1))
+    client, store = client_for(tmp_path, RunJobStore(max_workers=1, state_path=tmp_path / "runs.json"))
     release = Event()
     blocked = store._executor.submit(release.wait, 30)
     try:
@@ -66,6 +69,18 @@ def test_a_queued_case_run_does_not_relabel_the_previous_report(tmp_path: Path) 
         assert original.read_bytes() == before
         assert recorded_case(out).details["case_number"] == "A"
         assert recorded_case(Path(queued["snapshot_file"]).parent).details["case_number"] == "B"
+        if resume:
+            first = queued["run"]["run_id"]
+            assert RunJobStore(state_path=tmp_path / "runs.json").get(first).preparation_pending
+            retry = client.post(f"/api/runs/{first}/retry", json={"resume": True}).json()["run_id"]
+            assert original.read_bytes() == before
+            release.set()
+            store.completion_future(retry).result(timeout=60)
+            assert recorded_case(out).details["case_number"] == "B"
+            assert recorded_case(out).evidence["citation_id"] == evidence["citation_id"]
+            assert not store.get(retry).preparation_pending
+            return
+
         release.set()
         assert blocked.result(timeout=5)
 
@@ -80,3 +95,27 @@ def test_a_queued_case_run_does_not_relabel_the_previous_report(tmp_path: Path) 
         release.set()
         store._executor.shutdown()
         client.close()
+
+
+def test_locked_snapshot_keeps_the_previous_run_readable(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    state = tmp_path / "runs.json"
+    out = tmp_path / "결과"
+    out.mkdir()
+    store = RunJobStore(state_path=state)
+    request = RunRequest(str(tmp_path / "입력"), "fraud", str(out))
+    store._jobs["old"] = RunJob("old", request, status="completed")
+
+    def claim(request, *, on_output_claimed, **kwargs):
+        on_output_claimed(out)
+
+    def locked(folder):
+        raise PermissionError("locked")
+
+    with patch("rapidtriage.core.jobs.store.execute_run_request", claim):
+        job = store.submit(request, prepare_output=locked)
+        with pytest.raises(PermissionError, match="locked"):
+            store.completion_future(job.run_id).result(timeout=10)
+    assert store.get_for_outputs("old").status == "completed"
+    assert RunJobStore(state_path=state).get_for_outputs("old").status == "completed"

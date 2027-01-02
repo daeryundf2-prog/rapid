@@ -222,6 +222,7 @@ class RunJobStore:
             retry_of_run_id=retry_of_run_id,
             retry_attempt=max(0, int(retry_attempt)),
             owner=owner,
+            preparation_pending=prepare_output is not None,
         )
         append_job_transition(
             job,
@@ -824,7 +825,8 @@ class RunJobStore:
         return dict(plan) if isinstance(plan, Mapping) else None
 
     def retry(
-        self, run_id: str, *, resume: bool = False, owner: str | None = None, checked_request: RunRequest | None = None
+        self, run_id: str, *, resume: bool = False, owner: str | None = None, checked_request: RunRequest | None = None,
+        prepare_output: Callable[[Path], None] | None = None,
     ) -> RunJob:
         """Run a failed/cancelled/interrupted run again.
 
@@ -844,7 +846,9 @@ class RunJobStore:
             request = replace(request, resume=True, output_dir=str(output_dir) if output_dir is not None else request.output_dir)
         else:
             request = replace(request, resume=False, output_dir=fresh_retry_output_dir(previous))
-        return self.submit(request, retry_of_run_id=run_id, retry_attempt=previous.retry_attempt + 1, owner=owner)
+        return self.submit(
+            request, retry_of_run_id=run_id, retry_attempt=previous.retry_attempt + 1, owner=owner, prepare_output=prepare_output,
+        )
 
     def check_output_replacement(self, folder: Path) -> None:
         """A list we could not load may still serve these files under an earlier run ID on restart."""
@@ -916,9 +920,11 @@ class RunJobStore:
         def claim_outputs(folder: Path) -> None:
             nonlocal claimed
             self._claim_outputs(run_id, folder)
-            claimed = True
             if prepare_output is not None:
                 prepare_output(folder)
+                with self._lock:
+                    job.preparation_pending = False
+            claimed = True
 
         try:
             self._mark_step(run_id, "prepare", "completed", message="Run request accepted")
@@ -931,6 +937,11 @@ class RunJobStore:
         except Exception as exc:
             with self._lock:
                 if not claimed:
+                    # An atomic snapshot replacement that failed left the earlier files intact.
+                    if job.preparation_pending:
+                        for earlier in self._jobs.values():
+                            if earlier.superseded_by == run_id:
+                                earlier.superseded_by = None
                     self._release_unclaimed_locked(job)
                 self._fail_locked(job, exc, step="triage")
             raise

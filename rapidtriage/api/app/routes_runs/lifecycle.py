@@ -37,7 +37,7 @@ from ..models import (
     RunOutputCheckRequest,
     RunRetryRequest,
 )
-from ..routes_cases.case_runs import case_link_of, link_retry_to_case
+from ..routes_cases.case_runs import case_link_of, link_retry_to_case, snapshot_writer
 from ..run_inputs import check_retry_paths, run_output_check, run_request_from_body
 from ..run_problems import problem_level_counts
 from ..run_wait import RunWaits
@@ -237,14 +237,21 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
         409 (Korean) while another queued/running run writes into the target folder. The retry of a
         run linked to a case is linked to the same case and evidence item."""
         resume = bool(body.resume) if body is not None else False
+        previous = get_job(store, run_id, allow_superseded=True)
         checked_request = check_retry_paths(
-            get_job(store, run_id, allow_superseded=True),
+            previous,
             resume=resume,
             lookup=lambda previous_id: next((item for item in store.list() if item.run_id == previous_id), None),
         )
         linked = case_link_of(store, workspace, run_id)
+        prepare_output = None
+        if resume and previous.preparation_pending:
+            snapshot = linked.get("snapshot") if linked else None
+            if not isinstance(snapshot, dict) or not snapshot.get("case") or not snapshot.get("evidence"):
+                raise HTTPException(status_code=409, detail="이어서 실행할 사건의 처리 기록을 확인할 수 없습니다")
+            prepare_output = snapshot_writer(snapshot)
         try:
-            job = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request)
+            job = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request, prepare_output=prepare_output)
         except KeyError:
             raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except ValueError as exc:
