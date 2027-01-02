@@ -407,7 +407,9 @@ def leading_word(pattern: str, *, ignorecase: bool) -> str | None:
         if op is not _sre.LITERAL:
             break
         char = chr(arg)
-        if not char.isalnum() or not _usable_char(char, ignorecase):
+        # unicode61 folds long s and the Kelvin sign. The caller must also
+        # look up dotless i, which Python matches but unicode61 keeps distinct.
+        if not char.isalnum() or (ignorecase and not char.isascii() and char.lower() != char.upper()):
             break
         word += char
     return word.lower() if len(word) >= 2 else None

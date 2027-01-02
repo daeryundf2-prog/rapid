@@ -127,7 +127,17 @@ def keyword_needles(entry: Mapping[str, object]) -> list[str] | None:
     mode = str(entry.get("mode") or "exact")
     if mode == "regex":
         literal = regex_leading_literal(keyword, ignorecase=True)
-        return [literal] if literal else None
+        if not literal:
+            return None
+        # Bound the alternatives even for a run of i's. Both spellings of
+        # the first i are required by Python's Unicode IGNORECASE.
+        first = literal.find("i")
+        if first < 0:
+            return [literal]
+        second = literal.find("i", first + 1)
+        if second >= 0:
+            literal = literal[:second]
+        return [literal, literal.replace("i", "ı")]
     stems = entry.get("stems")
     if not isinstance(stems, (set, frozenset)) or not stems:
         return [normalize_search_text(keyword)]
