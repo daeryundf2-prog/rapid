@@ -83,7 +83,9 @@ def time_to_first_tag(events: Sequence[Event]) -> dict[str, object]:
         key = run_key(event)
         if key is None:
             continue
-        if event.get("event") == "run_finished":
+        if event.get("event") in ("run_started", "run_failed"):
+            finished.pop(key, None)
+        elif event.get("event") == "run_finished":
             finished[key] = event
         elif event.get("event") == "review_tag_applied" and prop(event, "is_first_in_run") is True and key in finished:
             spans.append(_ms_between(event, finished[key]))
@@ -323,7 +325,7 @@ def report_taken(events: Sequence[Event], cases: Mapping) -> dict[str, object]:
     taken = sum(
         1
         for key, reported_at in reported.items()
-        if any(reported_at <= moment <= reported_at + window for moment in downloads.get(key, ()))
+        if any(reported_at <= moment and moment - reported_at <= window for moment in downloads.get(key, ()))
     )
     return {"n": len(reported), "taken": taken, "share": ratio(taken, len(reported))}
 

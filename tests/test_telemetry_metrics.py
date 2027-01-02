@@ -93,6 +93,19 @@ class MetricsTests(unittest.TestCase):
         unmatched = [events[3], *events[4:], ev("run_finished", 125, run_hid="r")]
         self.assertEqual(build_report(unmatched)["metrics"]["ttr"]["n"], 1)
 
+    def test_an_unfinished_resume_cannot_borrow_the_previous_finish(self) -> None:
+        events = [ev("run_finished", 1, run_hid="r"), ev("run_started", 120, {"resume": True}, run_hid="r"),
+                  ev("review_tag_applied", 122, {"is_first_in_run": True}, run_hid="r")]
+        self.assertEqual(build_report(events)["metrics"]["ttft"]["n"], 0)
+
+    def test_windows_at_the_end_of_the_calendar(self) -> None:
+        events = [item | {"ts": "9999-12-31T23:59:59Z"} for item in LOG]
+        events.append(ev("output_downloaded", 0, {"source": "report"}, case_hid="c1", ts=events[0]["ts"]))
+        report = build_report(events)
+        self.assertEqual(report["metrics"]["report_taken"]["taken"], 1)
+        self.assertEqual(report["funnels"]["F1"]["steps"][-1]["cases"], 1)
+        self.assertEqual(report["funnels"]["F2"]["search_to_tag"], 1)
+
     def test_completeness_and_guard_metrics(self) -> None:
         self.assertEqual(self.metrics["full_scope_share"]["sort_server_share"], 0.5)
         self.assertEqual(self.metrics["truncation_rate"]["search"], 0.5)
