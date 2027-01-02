@@ -205,7 +205,7 @@ def run_query(
         raise QueryError(f"검색 색인을 읽을 수 없습니다(손상): {exc}. 색인을 다시 만드세요", status=409) from exc
 
 
-def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str]) -> str | None:
+def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str], *, collapse: bool) -> str | None:
     """Run the regex jobs; warn about rows left unchecked and return why the result is partial (``None``: it is not)."""
     truncated_reason: str | None = None
     try:
@@ -213,6 +213,7 @@ def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str])
     except Interrupted as exc:
         truncated_reason = exc.reason
         warnings.append("시간 예산이 끝나 정규식 후보를 모두 확인하지 못했습니다(일부 결과)")
+        index.warn_unchecked_exclusions(prepared, collapse=collapse)
         index.grace()
     if prepared.regex_unchecked:
         warnings.append(f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다")
@@ -252,7 +253,7 @@ def _run_query(
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     warnings.extend(stale_index_warnings(stale_reasons))
     warnings.extend(_shared_value_warnings(meta, ctx.text_terms))
-    truncated_reason = _regex_pre_pass(index, prepared, warnings)
+    truncated_reason = _regex_pre_pass(index, prepared, warnings, collapse=request.collapse)
     connection = index.connection
     total: int | None = None
     complete = False

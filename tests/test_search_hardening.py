@@ -359,6 +359,26 @@ class HardeningEngineTests(unittest.TestCase):
             self.assertFalse(result["page"]["total_exact"])
             self.assertEqual(self.total(f"({term}) OR eventid:4624"), self.total("eventid:4624"))
 
+    def test_a_search_out_of_time_says_how_many_rows_an_unchecked_exclusion_left_out(self) -> None:
+        from rapidtriage.core.search_index.engine import session
+        from rapidtriage.core.search_index.engine.budget import Interrupted
+
+        def notes(q: str) -> list[str]:
+            return [note for note in self.run_q(q)["query"]["parsed"]["warnings"] if "결과에서 뺐습니다" in note]
+
+        rows = self.total("AnyDesk.exe")
+        self.assertGreater(rows, 1)
+        with mock.patch.object(GuardedRegex, "search", side_effect=Interrupted("시간 한도")):
+            [note] = notes("AnyDesk.exe AND NOT re:/AnyDesk/")
+            self.assertIn(f"기록 {rows:,}건은", note)
+            self.assertEqual(notes("re:/AnyDesk/"), [])
+            self.assertEqual(notes("AnyDesk.exe AND (AnyDesk.exe OR NOT re:/AnyDesk/)"), [])
+            with mock.patch.object(session, "UNDECIDED_COUNT_MAX", 1):
+                self.assertIn("기록 1건 이상은", notes("AnyDesk.exe AND NOT re:/AnyDesk/")[0])
+            with mock.patch.object(session, "UNDECIDED_COUNT_SECONDS", 0), mock.patch.object(session, "PROGRESS_OPCODES", 1):
+                self.assertIn("세지 못함", notes("AnyDesk.exe AND NOT re:/AnyDesk/")[0])
+        self.assertEqual(notes("AnyDesk.exe AND NOT re:/AnyDesk/"), [])
+
     # -- H2 ----------------------------------------------------------------
 
     def test_histogram_buckets_are_capped(self) -> None:
