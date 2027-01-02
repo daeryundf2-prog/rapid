@@ -176,3 +176,20 @@ def test_a_damaged_worksheet_preserves_other_sheets_regardless_of_part_name(tmp_
     assert row["matched_keywords"] == ["첫째", "둘째"]
     assert "읽지 못한" in row["text_reason"]
     assert "A1: 둘째" in extract_redacted_text(path, "xlsx", include_layout=True)[0]
+
+
+def test_duplicate_sheet_names_do_not_replace_the_earlier_sheet(tmp_path: Path) -> None:
+    path = tmp_path / "내역.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/workbook.xml", '<workbook xmlns:r="urn:r"><sheets><sheet name="합계" r:id="r1"/></sheets></workbook>')
+        archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="r1" Type="r/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+        archive.writestr("xl/worksheets/sheet1.xml", _worksheet("선행"))
+        with pytest.warns(UserWarning, match="Duplicate"):
+            archive.writestr("xl/worksheets/sheet1.xml", _worksheet("후행"))
+    result = extract_document_text(path, "xlsx")
+    assert result.text.split() == ["선행", "후행"]
+    assert "중복" in result.reason
+    for number, text in enumerate(("선행", "후행")):
+        pane = document_pane(path, sheet=number, rows=2, columns=2)
+        assert "중복" in pane["sheet"]
+        assert pane["rows"][0]["cells"][0] == text

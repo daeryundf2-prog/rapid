@@ -6,7 +6,7 @@ import posixpath
 import re
 import zipfile
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 from xml.etree import ElementTree as ET
@@ -29,7 +29,7 @@ from .redaction import redact_document_text
 
 def _check_zip_member_limits(
     archive: zipfile.ZipFile,
-    names: list[str],
+    names: Sequence[str | zipfile.ZipInfo],
     *,
     max_member_bytes: int,
     max_total_bytes: int,
@@ -39,9 +39,9 @@ def _check_zip_member_limits(
         raise TextExtractionTooLarge("archive contains too many text extraction members")
     total = 0
     for name in names:
-        info = archive.getinfo(name)
+        info = archive.getinfo(name) if isinstance(name, str) else name
         if max_member_bytes > 0 and info.file_size > max_member_bytes:
-            raise TextExtractionTooLarge(f"archive member exceeds text extraction size limit: {name}")
+            raise TextExtractionTooLarge(f"archive member exceeds text extraction size limit: {info.filename}")
         total += info.file_size
         if max_total_bytes > 0 and total > max_total_bytes:
             raise TextExtractionTooLarge("archive expands beyond text extraction size limit")
@@ -90,7 +90,7 @@ def _extract_office_open_xml_text(
         flat = _office_flat_text(archive, kind, unreadable, **limits)
         try:
             office = _office_layout(
-                archive, kind, unreadable, flat=flat, include_layout=include_layout, preserve_cells=preserve_cells, **limits,
+                archive, kind, unreadable, flat=flat, warnings=warnings, include_layout=include_layout, preserve_cells=preserve_cells, **limits,
             )
         except TextExtractionTooLarge:
             # An optional part can exceed the limit on its own. Enforce the original limits on the main parts.
@@ -228,12 +228,12 @@ def _office_flat_text(
     max_member_bytes: int, max_total_bytes: int, max_member_count: int,
 ) -> str:
     """Every non-blank XML text node of readable document parts in archive order."""
-    names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
+    names = [info for info in archive.infolist() if info.filename.endswith(".xml") and info.filename.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
     _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
     return " ".join(
-        text for name in names if (root := _office_xml(archive, archive.getinfo(name), unreadable)) is not None
+        text for info in names if (root := _office_xml(archive, info, unreadable)) is not None
         for text in _xml_text(root)
     )
 
@@ -274,6 +274,15 @@ def pptx_slide_parts(
     return list(listed), other
 
 
+def worksheet_entries(archive: zipfile.ZipFile, names: Iterable[str]) -> dict[str, list[zipfile.ZipInfo]]:
+    """Opening a ZIP by name alone silently chooses the last of any duplicate entries."""
+    parts: dict[str, list[zipfile.ZipInfo]] = {name: [] for name in names}
+    for info in archive.infolist():
+        if info.filename in parts:
+            parts[info.filename].append(info)
+    return parts
+
+
 def _office_layout(
     archive: zipfile.ZipFile,
     kind: str,
@@ -284,6 +293,7 @@ def _office_layout(
     max_total_bytes: int,
     max_member_count: int,
     flat: str = "",
+    warnings: list[str] | None = None,
     main_parts_only: bool = False,
     preserve_cells: bool = False,
 ) -> _OfficeText:
@@ -307,10 +317,17 @@ def _office_layout(
         part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
     # WHY: like main's extraction, the count and total limits cover the ZIP text parts; the workbook index is checked alone.
-    names = [part for _, part in sheets]
+    if kind == "xlsx" and not main_parts_only:
+        entries = worksheet_entries(archive, (name for _, name in sheets))
+        parts = [(label, info) for label, name in sheets for info in entries[name]]
+        if len(parts) > len(sheets) and warnings is not None:
+            warnings.append("시트 파일 이름 중복: 어느 내용이 최신인지 알 수 없음")
+    else:
+        parts = [(label, archive.getinfo(name)) for label, name in sheets]
+    names = [info for _, info in parts]
     has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
     if has_shared:
-        names.append(XLSX_SHARED_STRINGS)
+        names.append(archive.getinfo(XLSX_SHARED_STRINGS))
     part_bytes = _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
@@ -334,8 +351,9 @@ def _office_layout(
     # space for later values before expanding shared strings, even when the ZIP limit is higher.
     repeat_room = min(remaining, DOCUMENT_TEXT_MAX_CHARS) - part_bytes
     extra_read = False
-    for label, name in sheets:
-        root = _office_xml(archive, archive.getinfo(name), unreadable)
+    for label, info in parts:
+        name = info.filename
+        root = _office_xml(archive, info, unreadable)
         if root is None:
             continue
         extra_read |= not name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])
@@ -349,6 +367,8 @@ def _office_layout(
             nodes.extend(run for runs in paragraphs for run in runs)
             continue
         heading = name if label == name else f"{label} ({name})"
+        if not main_parts_only and len(entries[name]) > 1:
+            heading += " (시트 파일 이름 중복)"
         # WHY: search text carries no headings, so charging them would make the guard depend on the ZIP part order.
         charge = len(heading) + 2 if include_layout else 0
         rows, sheet_budget = _xlsx_rows(
