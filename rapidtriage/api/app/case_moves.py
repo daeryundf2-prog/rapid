@@ -47,6 +47,7 @@ from ...core.evidence.raw_and_iso import discover_raw_parts_for_guidance
 from ...core.evidence_state import drive_file_system
 from ...core.jobs import ACTIVE_JOB_STATUSES, RunControlConflict, RunJob, RunJobStore
 from ...core.jobs.output_dirs import default_output_parent
+from ...core.jobs.statuses import SUPERSEDED_GONE_MESSAGE
 from ...core.jobs.steps import now_iso
 from ...core.local_paths import path_within
 from .case_workspace import (
@@ -239,8 +240,12 @@ class CaseMoves:
                     continue
                 current.append((job, citation))
             if not current:
+                listed = {run.run_id for run in self._store.list()}
                 missing += [
-                    left_out(f"처리 작업 {job.run_id}", f"다른 처리 작업 {job.superseded_by}이 결과 폴더를 이어받아 담지 않음")
+                    left_out(
+                        f"처리 작업 {job.run_id}",
+                        f"다른 처리 작업 {job.superseded_by}이 결과 폴더를 이어받아 담지 않음" if job.superseded_by in listed else SUPERSEDED_GONE_MESSAGE,
+                    )
                     for job, _ in jobs
                 ]
                 continue

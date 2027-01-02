@@ -150,7 +150,7 @@ def test_removing_the_writer_does_not_make_an_older_run_resumable(tmp_path):
     store._claim_outputs("new", tmp_path)
     store.remove("new")
     reopened = RunJobStore(state_path=state)
-    with patch("rapidtriage.core.jobs.store.execute_run_request", return_value={}), pytest.raises(ValueError, match="new"):
+    with patch("rapidtriage.core.jobs.store.execute_run_request", return_value={}), pytest.raises(ValueError, match="새 폴더에 처리하세요"):
         reopened.retry("old", resume=True)
     with pytest.raises(RunControlConflict):
         reopened.get_for_outputs("old")

@@ -91,6 +91,7 @@ from .statuses import (
     RETRY_NOT_ALLOWED_MESSAGE,
     RETRYABLE_RUN_STATUSES,
     SHUTDOWN_INTERRUPTED_MESSAGE,
+    SUPERSEDED_GONE_MESSAGE,
     SUPERSEDED_MESSAGE,
     TARGETS_REQUIRED_MESSAGE,
 )
@@ -244,7 +245,7 @@ class RunJobStore:
                 if previous.status not in RETRYABLE_RUN_STATUSES:
                     raise ValueError(RETRY_NOT_ALLOWED_MESSAGE)
                 if request.resume and (replacement := self._successor_locked(previous)):
-                    raise ValueError(SUPERSEDED_MESSAGE.format(replacement))
+                    raise ValueError(self.superseded_message(replacement))
             worker = functools.partial(self._execute, prepare_output=prepare_output) if prepare_output else self._execute
             future = self._executor.submit(worker, run_id)
             if previous is not None:
@@ -320,8 +321,12 @@ class RunJobStore:
         with self._lock:
             job = self._jobs[run_id]
             if replacement := self._successor_locked(job):
-                raise RunControlConflict(SUPERSEDED_MESSAGE.format(replacement))
+                raise RunControlConflict(self.superseded_message(replacement))
             return job
+
+    def superseded_message(self, successor: str) -> str:
+        """Why a run whose folder ``successor`` took over shows no results; names that run only while it is in the list."""
+        return SUPERSEDED_MESSAGE.format(successor) if successor in self._jobs else SUPERSEDED_GONE_MESSAGE
 
     def _successor_locked(self, job: RunJob) -> str | None:
         successor = job.superseded_by
@@ -377,7 +382,7 @@ class RunJobStore:
 
     def progress_view(self, run_id: str) -> dict[str, object] | None:
         """Served run progress (``load_run_progress_view``) of ``run_id``."""
-        return job_progress_view(self.get(run_id))
+        return job_progress_view(self.get(run_id), self.superseded_message)
 
     def provisional_outputs(self, run_id: str) -> dict[str, Path]:
         """``artifacts_<kind>`` -> path of every provider task finished (completed/partial) so far.

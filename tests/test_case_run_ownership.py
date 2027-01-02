@@ -69,17 +69,18 @@ def test_a_case_does_not_send_a_later_runs_folder_under_an_earlier_id(tmp_path: 
         return moves.plan("case", extracted=False, images=False)
 
     assert [run.run_id for run in plan().runs] == ["old"]
+    store._jobs["new"] = RunJob("new", request, status="completed", summary=summary)
     store._claim_outputs("new", tmp_path)
     (tmp_path / "다른 자료.txt").write_text("new", encoding="utf-8")
     replaced = plan()
     assert not replaced.runs and not replaced.members
     assert "old" in replaced.left_out[0]["name"] and "new" in replaced.left_out[0]["reason"]
 
-    store._jobs["new"] = RunJob("new", request, status="completed", summary=summary)
     rows["runs"].append({"run_id": "new", "evidence_citation_id": "E"})
     assert [run.run_id for run in plan().runs] == ["new"]
     store.remove("new")
-    assert not plan().runs
+    removed = plan()
+    assert not removed.runs and any("결과 폴더를 불러오거나" in row["reason"] for row in removed.left_out)
 
 
 @pytest.mark.parametrize("resume", [False, True])

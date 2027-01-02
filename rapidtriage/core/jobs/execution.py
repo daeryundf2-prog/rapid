@@ -30,7 +30,7 @@ def progress_belongs_to_job(progress: Mapping[str, object] | None, job: RunJob) 
     return started is None or created is None or started >= created
 
 
-def job_progress_view(job: RunJob) -> dict[str, object] | None:
+def job_progress_view(job: RunJob, superseded_message: Callable[[str], str] = SUPERSEDED_MESSAGE.format) -> dict[str, object] | None:
     """Run progress of ``job`` as served (``load_run_progress_view``).
 
     A run whose output directory was taken over by a resumed retry
@@ -43,7 +43,7 @@ def job_progress_view(job: RunJob) -> dict[str, object] | None:
             "command": "run-progress",
             "status": job.status,
             "superseded_by": job.superseded_by,
-            "message": SUPERSEDED_MESSAGE.format(job.superseded_by),
+            "message": superseded_message(job.superseded_by),
             "live": False,
             "stale": False,
             "plan": None,
