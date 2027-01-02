@@ -9,6 +9,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from rapidtriage.artifacts.windows import eventlog
 from rapidtriage.artifacts.windows.eventlog.detections import (
@@ -199,6 +200,18 @@ class EventFieldMeaningTests(unittest.TestCase):
             record = eventlog.event_record(Path("Security.json"), "eventlog-event", details)
             inputs.append(logon_session_input_record(record))
         return [row.details for row in build_logon_session_records(Path("."), inputs)]
+
+    def test_all_sessions_cite_one_resolution_of_the_evidence_root(self):
+        root = Mock(spec=Path)
+        root.resolve.return_value = Path("evidence").resolve()
+        inputs = []
+        for user in ("alice", "bob"):
+            details = exported(EventID=4624, Channel="Security", ProviderName=SECURITY, TargetUserName=user)
+            inputs.append(eventlog.event_record(Path("Security.json"), "eventlog-event", details))
+        sessions = build_logon_session_records(root, inputs)
+        root.resolve.assert_called_once_with()
+        expected = str(root.resolve.return_value)
+        self.assertEqual([(r.path, r.details["source_path"]) for r in sessions], [(expected, expected)] * 2)
 
     def test_same_logon_id_does_not_merge_accounts_or_transfer_privileges(self):
         target = {"TargetUserName": "가상", "TargetLogonId": "0x41", "TargetUserSid": ALICE}

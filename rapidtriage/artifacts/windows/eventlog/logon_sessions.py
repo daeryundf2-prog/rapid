@@ -111,6 +111,9 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
             if any(parts):
                 groups.setdefault(parts, []).append(record)
 
+    if not groups:
+        return []
+    source_path = str(root.resolve())
     session_records: list[ArtifactRecord] = []
     occurrences: Counter[str] = Counter()
     for records_for_key in groups.values():
@@ -124,8 +127,8 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
             by_segment = assign_logon_recovery_candidates(segments, candidates) if segments else [candidates]
             for segment, recovered in zip(segments or [[]], by_segment, strict=True):
                 session_records.append(
-                    build_logon_session_record(
-                        root, key, key_basis, occurrences[key], segment, len(session_records), recovery_candidates=recovered
+                    _build_logon_session_record(
+                        source_path, key, key_basis, occurrences[key], segment, len(session_records), recovery_candidates=recovered
                     )
                 )
                 occurrences[key] += 1
@@ -253,8 +256,8 @@ def split_logon_session_segments(entries: Sequence[tuple[dict[str, object], str,
     return segments
 
 
-def build_logon_session_record(
-    root: Path,
+def _build_logon_session_record(
+    source_path: str,
     key: str,
     key_basis: str,
     occurrence: int,
@@ -305,14 +308,14 @@ def build_logon_session_record(
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="eventlog-logon-session",
-        path=str(root.resolve()),
+        path=source_path,
         supported=True,
         details={
             "parser": "windows-eventlog-logon-session-builder",
             "parser_version": PARSER_VERSION,
             "coverage_status": "logon-events-correlated-by-logon-id-or-pivots",
             "reportability": "triage",
-            "source_path": str(root.resolve()),
+            "source_path": source_path,
             "source_format": "eventlog-session-correlation",
             "source_index": index,
             "source_files": source_files,
