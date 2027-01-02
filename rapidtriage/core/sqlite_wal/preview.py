@@ -53,6 +53,12 @@ def build_sqlite_wal_preview(
         raise SqliteWalPreviewError("max_frames must be greater than zero")
     if output_dir is not None:
         output_dir = output_dir.expanduser().resolve()
+        json_path = output_dir / "sqlite-wal-preview.json"
+        markdown_path = output_dir / "sqlite-wal-preview.md"
+        sources = (*sqlite_sidecar_paths(database_path), database_path.with_name(database_path.name + "-journal"))
+        for report in (json_path, markdown_path):
+            if report.is_symlink() or (report.exists() and any(s.exists() and report.samefile(s) for s in sources)):
+                raise SqliteWalPreviewError(f"SQLite WAL report would overwrite a source or linked file: {report}")
         output_dir.mkdir(parents=True, exist_ok=True)
     safe_copy = build_sqlite_safe_copy(database_path, output_dir=output_dir) if output_dir is not None else missing_safe_copy(database_path)
     analysis_database_path = Path(safe_copy["analysis_database_path"]) if safe_copy.get("analysis_database_path") else database_path
@@ -125,8 +131,6 @@ def build_sqlite_wal_preview(
     }
     payload = {**payload_core, "manifest_sha256": json_sha256(payload_core)}
     if output_dir is not None:
-        json_path = output_dir / "sqlite-wal-preview.json"
-        markdown_path = output_dir / "sqlite-wal-preview.md"
         write_result(payload, json_path)
         markdown_path.write_text(render_sqlite_wal_preview_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
         payload["outputs"] = {"json": str(json_path), "markdown": str(markdown_path)}

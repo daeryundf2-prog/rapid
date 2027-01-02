@@ -19,6 +19,23 @@ from rapidtriage.core.sqlite_wal import (
 
 
 class RapidTriageSqliteWalPreviewTests(unittest.TestCase):
+    def test_reports_cannot_overwrite_the_database_or_its_sidecars(self) -> None:
+        for suffix, source in (("json", ""), ("md", "-wal"), ("json", "-shm"), ("md", "-journal")):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                report = root / f"sqlite-wal-preview.{suffix}"
+                db = root / "History" if source else report
+                with contextlib.closing(sqlite3.connect(db)) as connection:
+                    connection.execute("CREATE TABLE urls(url TEXT)")
+                if source:
+                    sidecar = root / (db.name + source)
+                    sidecar.write_bytes(b"partial copy")
+                    report.hardlink_to(sidecar)
+                before = {p.name: p.read_bytes() for p in root.iterdir()}
+                with self.assertRaises(SqliteWalPreviewError):
+                    build_sqlite_wal_preview(database_path=db, output_dir=root, tool_resolver=lambda _: None)
+                self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, before)
+
     def test_sqlite_wal_preview_parses_frame_headers_and_hashes_pages(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
