@@ -560,7 +560,7 @@ def prefetch_volume_candidates_from_table(
         prefix = upper + "\\"
         samples = [
             path for path in referenced_paths
-            if upper and ((name := path.upper()) == upper or name.startswith(prefix))
+            if upper and ((name := path.upper()).startswith(prefix) or name == upper)
         ]
         candidates.append(
             {

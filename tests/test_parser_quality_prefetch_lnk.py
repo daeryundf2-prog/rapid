@@ -173,6 +173,16 @@ class PrefetchParserQualityTests(unittest.TestCase):
         self.assertEqual(candidate["referenced_path_count"], 1)
         self.assertEqual([item["path"] for item in details["referenced_files"]], [own, other])
 
+    def test_volume_with_trailing_separator_keeps_root_and_children(self) -> None:
+        volume = r"\Device\HarddiskVolume1"
+        paths = [volume, volume + r"\CMD.EXE", volume + r"0\CMD.EXE"]
+        blob = build_scca(paths=paths, volume_device=volume + "\\", run_times=RUN_TIMES)
+        rows = self.collect({"CMD.EXE-6D6290C5.pf": blob})
+        details = next(row.details for row in rows if row.artifact_type == "prefetch-file")
+        (candidate,) = details["volume_candidates"]
+        self.assertEqual(candidate["sample_referenced_paths"], paths[:2])
+        self.assertEqual(candidate["referenced_path_count"], 2)
+
     def test_v31_metrics_offset_0x128_reads_run_count_at_0xc8(self) -> None:
         blob = build_scca(
             paths=KOREAN_PATHS,
