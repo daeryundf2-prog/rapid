@@ -13,7 +13,7 @@ from ...core.doc_text import detect_and_decode_text
 from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, normalize_key
-from .constants import CONTACT_IDENTIFIERS
+from .constants import CONTACT_FIELDS, MESSAGE_KEYS
 from .detect import detect_artifact_type
 from .helpers import TelegramMessage, normalize_keys
 
@@ -97,7 +97,9 @@ def csv_rows(lines: Iterable[str], *, errors: list[str] | None = None, strict: b
         yield row
 
 
-def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+def load_rows(
+    path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None, hint: Path | None = None
+) -> list[Mapping[str, object]]:
     """Rows of an export; one that breaks keeps the whole records before the break, and the reason goes to ``errors``."""
     errors = [] if errors is None else errors
     suffix = path.suffix.lower()
@@ -118,7 +120,7 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
                         rows.append(row)
                 return rows
             if suffix not in {".jsonl", ".ndjson"}:
-                return list(extract_mapping_rows(json_until_break(handle.read(), errors)))
+                return list(extract_mapping_rows(json_until_break(handle.read(), errors), hint=hint or Path(path.name)))
             damaged: list[int] = []
             for number, line in enumerate(handle, 1):
                 line = line.strip()
@@ -146,9 +148,14 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
         return []
 
 
-def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
+def extract_mapping_rows(value: object, *, hint: Path = Path("")) -> Iterable[Mapping[str, object]]:
+    """Classify a single record with the collector's relative hint. Nested metadata has no file name of its own."""
     if isinstance(value, Mapping):
-        if CUT_MARK not in value and looks_like_row(value):
+        normalized = normalize_keys(value)
+        # The export date alone in calls.json is not a call. Use the name only for a possible party or message.
+        use_hint = not MESSAGE_KEYS.isdisjoint(normalized) or any(key in normalized for key in CONTACT_FIELDS)
+        is_record = detect_artifact_type(normalized, hint if use_hint else Path(""))
+        if CUT_MARK not in value and is_record:
             yield flatten_mapping(value)
         one_chat = value.get("type") in TELEGRAM_CHAT_TYPES
         for key, child in value.items():
@@ -157,7 +164,7 @@ def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
             elif isinstance(child, (list, tuple)):
                 yield from _listed_rows(child)
             elif isinstance(child, Mapping):
-                yield from extract_mapping_rows(child)
+                yield from extract_mapping_rows(child, hint=Path("") if is_record else hint)
     elif isinstance(value, list):
         yield from _listed_rows(value)
 
@@ -210,9 +217,3 @@ def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[st
         else:
             flattened[joined] = item
     return flattened
-
-
-def looks_like_row(value: Mapping[str, object]) -> bool:
-    normalized = normalize_keys(value)
-    # Keep a possible record until the collector can use the file name, e.g. SMS with a blank Phone field.
-    return any(normalized.get(key) is not None for key in CONTACT_IDENTIFIERS) or bool(detect_artifact_type(normalized, Path("")))

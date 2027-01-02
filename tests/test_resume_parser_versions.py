@@ -124,6 +124,7 @@ class ParserVersionReuseTests(unittest.TestCase):
             ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v8", "mobile-export"),
             ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v9", "mobile-export"),
             ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v10", "mobile-export"),
+            ("artifacts.mobile.constants.PARSER_VERSION", "mobile-export-v11", "mobile-export"),
             ("core.egg_archive.PARSER_VERSION", "egg-alz-listing-v1", "generic-documents"),
             ("core.iso9660.PARSER_VERSION", "iso9660-listing-v1", "generic-documents"),
         ):

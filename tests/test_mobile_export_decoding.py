@@ -385,6 +385,10 @@ class ExportLoadingTests(_Temp):
 
     def test_single_json_records_keep_the_same_kind_as_list_entries(self) -> None:
         for name, row, kind, field, value in (
+            ("messages.json", {"text": "hello", "address": "5550001"}, "message", "message_text", "hello"),
+            ("messages.json", {"body": "hi", "phone": None, "address": "555"}, "message", "message_text", "hi"),
+            ("contacts.json", {"name": "Lee", "number": "555"}, "contact", "phone_number", "555"),
+            ("calls.json", {"number": "555", "type": "missed"}, "call", "call_type", "missed"),
             ("contacts.json", {"name": "Kim", "phone": "", "email": ""}, "contact", "contact_name", "Kim"),
             ("contacts.json", {"name": "Kim", "mobile": ""}, "contact", "contact_name", "Kim"),
             ("contacts.json", {"phone": "", "mobile": "555"}, "contact", "phone_number", "555"),
@@ -397,10 +401,24 @@ class ExportLoadingTests(_Temp):
             ("export.json", {"phone": "555", "duration": None, "type": "missed"}, "call", "call_type", "missed"),
             ("export.json", {"phone": "555", "duration": "", "date": 1700000000}, "call", "phone_number", "555"),
         ):
-            for payload in (row, [row]):
+            for payload in (row, [row], {"export": row}):
                 with self.subTest(name=name, payload=payload):
                     records = collect_mobile_export(self.write(name, json.dumps(payload)))
                     self.assertEqual([r.details[field] for r in records if r.artifact_type == "mobile-" + kind], [value])
+
+    def test_an_export_date_is_not_an_extra_call(self) -> None:
+        for metadata in ({"date": "2024-01-02"}, {"metadata": {"date": "2024-01-02"}}):
+            with self.subTest(metadata=metadata):
+                payload = {**metadata, "calls": [{"number": "555", "type": "missed", "duration": 50}]}
+                records = collect_mobile_export(self.write("calls.json", json.dumps(payload)))
+                self.assertEqual([r.details["phone_number"] for r in records if r.artifact_type == "mobile-call"], ["555"])
+
+    def test_a_single_sms_uses_the_export_hint_and_the_written_offset(self) -> None:
+        row = {"text": "hello", "address": "5550001", "date": "Wed, 1 May 2024 01:30 +09:00(KST)"}
+        path = self.write("part.json", json.dumps(row))
+        records = collect_mobile_export(path, hint=Path("SMS/part.json"))
+        self.assertEqual([r.details["timestamp"] for r in records if r.artifact_type == "mobile-message"], ["2024-04-30T16:30:00+00:00"])
+        self.assertEqual(list(collect_mobile_export(path)), [])
 
     def test_csv_byte_damage_is_reported_without_losing_other_cells(self) -> None:
         text = "sender,text\n가,하나\n나,둘"
