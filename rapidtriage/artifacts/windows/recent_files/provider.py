@@ -15,8 +15,8 @@ from ..common import collect_user_homes
 from .appid_index import build_appid_index
 from .constants import (
     PARSER_VERSION,
-    RECENT_PATTERNS,
     RECENT_ROOT,
+    RECENT_SUFFIXES,
     SHORTCUT_PATTERN,
     TEMPLATE_PROFILE_NAMES,
 )
@@ -69,11 +69,12 @@ class WindowsRecentFilesProvider:
     def _collect_recent_folder(self, user_root: Path, recent_root: Path) -> Iterable[ArtifactRecord]:
         if not recent_root.is_dir():
             return
-        for artifact_type, pattern, extra_parts in RECENT_PATTERNS:
+        for artifact_type, suffix, extra_parts in RECENT_SUFFIXES:
             scan_root = recent_root.joinpath(*extra_parts)
             if not scan_root.is_dir():
                 continue
-            for candidate in sorted(scan_root.glob(pattern), key=lambda item: item.name.lower()):
+            matches = (item for item in scan_root.iterdir() if item.name.lower().endswith(suffix))
+            for candidate in sorted(matches, key=lambda item: item.name.lower()):
                 if candidate.is_file():
                     yield from self._records_for(candidate, artifact_type, user_root, "recent")
 

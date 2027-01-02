@@ -22,7 +22,10 @@ from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.case_export import export_case_uco_jsonld
 from tests.test_r3_prefetch_decoding import build_pf
 from tests.test_rapidtriage_case_export import _build_case_db
-from tests.windows_artifact_fixtures import _minimal_ese_database_with_catalog
+from tests.windows_artifact_fixtures import (
+    _minimal_ese_database_with_catalog,
+    build_minimal_ole_jumplist_streams,
+)
 from tests.xpress_huffman_encoder import mam
 
 LNK_CLSID = uuid.UUID("00021401-0000-0000-c000-000000000046").bytes_le
@@ -56,6 +59,22 @@ def custom_destinations(links: list[bytes]) -> bytes:
 
 class CustomDestinationLinkBoundsTests(unittest.TestCase):
     """D19-1: each link's target comes from its own bytes, never the next link's."""
+
+    def test_jump_list_extension_case_does_not_hide_entries(self) -> None:
+        link = relative_path_link(OTHER_TARGET)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder, data in (
+                ("AutomaticDestinations", build_minimal_ole_jumplist_streams([("1", link)])),
+                ("CustomDestinations", custom_destinations([link])),
+            ):
+                directory = root / "Users" / "Sample" / Path(*RECENT_ROOT) / folder
+                directory.mkdir(parents=True)
+                for index, suffix in enumerate((folder.lower(), folder.upper(), folder)):
+                    (directory / f"{index:016x}.{suffix}-MS").write_bytes(data)
+            entries = [r.details for r in WindowsRecentFilesProvider().collect(root) if r.artifact_type == "jumplist-entry"]
+        self.assertCountEqual([row["jumplist_kind"] for row in entries], ["custom", "automatic"] * 3)
+        self.assertEqual([row["target_path"] for row in entries], [OTHER_TARGET] * 6)
 
     def entries(self, links: list[bytes]) -> list[dict[str, object]]:
         with tempfile.TemporaryDirectory() as tmp:
