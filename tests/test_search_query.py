@@ -612,6 +612,20 @@ class FileQueryBoundaryTests(unittest.TestCase):
                 fast = run_query(self.index, self.meta, QueryRequest(q, aggregates=False), budget=Budget(15))
                 self.assertEqual(fast["truncated"], not exact)
 
+    def test_exact_count_does_not_recheck_clocks_far_outside_the_window(self) -> None:
+        self.index_files(
+            dict(path="old.txt", fs_created_at="2022-05-28"),
+            dict(path="edge.txt", fs_created_at="2025-05-28"),
+            dict(path="new.txt", fs_created_at="2025-05-28T03:00Z"),
+        )
+        request = QueryRequest("time:2025-05-28 path:new.txt")
+        with mock.patch.object(engine.sql_functions, "sx_wall", wraps=engine.sql_functions.sx_wall) as checked:
+            result = run_query(self.index, self.meta, request, budget=Budget(15))
+        self.assertEqual((result["page"]["total"], result["page"]["total_exact"]), (1, True))
+        clocks = {call.args[0] for call in checked.call_args_list}
+        self.assertIn("2025-05-28", clocks)
+        self.assertNotIn("2022-05-28", clocks)
+
     def test_count_lookahead_does_not_enter_facets_or_hide_times_on_later_pages(self) -> None:
         self.index_files(*[
             dict(path=f"log{i}.txt", fs_created_at="2025-05-20T10:00Z", fs_modified_at="2025-05-21T10:00Z")

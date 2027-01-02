@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -30,7 +31,7 @@ from .compiler import (
 )
 from .sql_functions import register_functions
 from .values import ascii_lower, resolve_time
-from .wall_clocks import undecided_count_sql
+from .wall_clocks import boundary_sql
 
 # The aggregate pass materialises at most this many matching rows (memory guard).
 TOTAL_CAP = 1_000_000
@@ -111,9 +112,11 @@ class SearchIndex:
             return False
         search, self.budget = self.budget, Budget(UNDECIDED_COUNT_SECONDS, self.budget.cancel_event)
         try:
+            candidates, params = "d.ts_wall > ''", []
             if ctx.undecided_windows:
-                sql, params = undecided_count_sql(ctx.undecided_windows, UNDECIDED_COUNT_MAX + 1)
-                count = int(self.connection.execute(sql, params).fetchone()[0])
+                bounds, values = boundary_sql(ctx.undecided_windows)
+                sql = f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {bounds} AND sx_wall(ts_wall, ?) IS NULL LIMIT ?)"
+                count = int(self.connection.execute(sql, [*values, json.dumps(ctx.undecided_windows), UNDECIDED_COUNT_MAX + 1]).fetchone()[0])
                 if count:
                     number = f"{count:,}건은" if count <= UNDECIDED_COUNT_MAX else f"{UNDECIDED_COUNT_MAX:,}건 이상은"
                     ctx.warn(
@@ -122,9 +125,12 @@ class SearchIndex:
                     )
                 elif not ctx.needs_instant and len(ctx.undecided_windows) == 1:
                     return False
+                # Hour and gap filters can depend on any clock. Ranges alone only need their edges.
+                if not ctx.needs_instant:
+                    candidates, params = bounds, values
             scope, bindings = ctx.clock_scope
             return self.connection.execute(
-                f"SELECT 1 FROM search_doc d WHERE d.ts_wall > '' AND ({scope}) LIMIT 1", _bound_params(bindings)
+                f"SELECT 1 FROM search_doc d WHERE {candidates} AND ({scope}) LIMIT 1", [*params, *_bound_params(bindings)]
             ).fetchone() is not None
         except sqlite3.OperationalError:
             if not self.budget.expired():
