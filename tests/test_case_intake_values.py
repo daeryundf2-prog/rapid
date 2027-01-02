@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_db import CaseDatabase, CaseDatabaseError
 from rapidtriage.core.case_db.intake import CaseIntake
 
 
@@ -54,3 +54,26 @@ def test_note_history_tells_how_many_records_it_left_out(intake: CaseIntake, tmp
     notes = intake.list_notes("C-1")
 
     assert (len(notes["history"]), notes["history_count"]) == (500, 501)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"notes": {"id": 7, "text": "첫째"}},
+        {"note_history": {"note_id": 7, "text": "첫째"}},
+        {"notes": [{"id": 7, "text": "첫째"}, {"id": 7, "text": "둘째"}]},
+        {"notes": [{"id": 8, "text": "둘째"}]},
+        {"notes": [{"id": 7, "text": None}]},
+        {"notes": [{"id": 7, "text": "첫째", "deleted_at": ["2026-12-31"]}]},
+    ],
+)
+def test_broken_note_links_do_not_import_a_partial_case(intake: CaseIntake, damage: dict) -> None:
+    rows = {
+        **intake.case_rows("C-1"),
+        "notes": [{"id": 7, "text": "첫째"}],
+        "note_history": [{"note_id": 7, "action": "created", "text": "첫째"}],
+        **damage,
+    }
+    with pytest.raises(CaseDatabaseError):
+        intake.receive_case(case_id="C-2", rows=rows, case_root="", actor="", received={}, places={}, runs=[], snapshot=lambda *_: {})
+    assert [case["case_id"] for case in intake.list_cases()] == ["C-1"]
