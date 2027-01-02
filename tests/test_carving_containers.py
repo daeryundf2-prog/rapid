@@ -4,8 +4,14 @@ import io
 import unittest
 import zipfile
 
+from rapidtriage.core.carving_formats import ZIP_CONTAINER_PROBE
 from tests.carving_r3_fixtures import ooxml
 from tests.test_carving_boundaries import carve
+
+
+class Stream(io.BytesIO):
+    def seek(self, *args):
+        raise io.UnsupportedOperation
 
 
 class OfficeTests(unittest.TestCase):
@@ -23,10 +29,6 @@ class OfficeTests(unittest.TestCase):
             self.assertEqual(carve(data, kind), [(0, len(data), "footer-validated")])
 
     def test_large_directory_and_streamed_stored_members(self):
-        class Stream(io.BytesIO):
-            def seek(self, *args):
-                raise io.UnsupportedOperation
-
         for out in (io.BytesIO(), Stream()):
             with zipfile.ZipFile(io.BytesIO(ooxml("xlsx"))) as source, zipfile.ZipFile(out, "w") as archive:
                 if not isinstance(out, Stream):
@@ -34,6 +36,20 @@ class OfficeTests(unittest.TestCase):
                         archive.writestr(f"xl/worksheets/sheet{i}.xml", b"<sheet/>")
                 for name in source.namelist():
                     archive.writestr(name, source.read(name))
+            data = out.getvalue()
+            self.assertEqual(carve(data, "xlsx"), [(0, len(data), "footer-validated")])
+
+    def test_required_parts_after_a_large_member(self):
+        for streamed, gap in ((True, 1000), (False, 1000), (False, 0), (False, -12), (False, -37)):
+            out = Stream() if streamed else io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(ooxml("xlsx"))) as source, zipfile.ZipFile(out, "w") as archive:
+                if not streamed:
+                    archive.writestr("[Content_Types].xml", source.read("[Content_Types].xml"))
+                name = "docProps/thumbnail.jpeg"
+                archive.writestr(name, bytes(ZIP_CONTAINER_PROBE + gap - out.tell() - 30 - len(name)))
+                for name in source.namelist():
+                    if name not in archive.namelist():
+                        archive.writestr(name, source.read(name))
             data = out.getvalue()
             self.assertEqual(carve(data, "xlsx"), [(0, len(data), "footer-validated")])
 

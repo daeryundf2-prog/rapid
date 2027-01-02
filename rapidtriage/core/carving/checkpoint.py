@@ -33,9 +33,9 @@ from .sources import (
 )
 
 CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v3"
-CARVE_RESULT_REVISION = 2
+CARVE_RESULT_REVISION = 3
 """What carving finds in the same bytes: raised when a format is read differently (2: EML header names in any letter case, MIME
-boundaries). A checkpoint of another revision, or without one (1), is not continued."""
+boundaries, 3: Office parts beyond the ZIP probe). A checkpoint of another revision, or without one (1), is not continued."""
 CARVE_CHECKPOINT_NAME = "rapidtriage-carve.checkpoint.json"
 CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
 _UNREAD_REASONS = ("read-error:", "stat-error:", "scan-io-error:")
