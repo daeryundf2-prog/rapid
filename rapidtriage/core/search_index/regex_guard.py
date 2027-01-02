@@ -386,6 +386,33 @@ def _usable_char(char: str, ignorecase: bool) -> bool:
     return char.lower() == char == char.upper()
 
 
+def leading_word(pattern: str, *, ignorecase: bool) -> str | None:
+    """A required word prefix, accounting for flags, optional groups and quantifiers."""
+    try:
+        items, _ = _parse(pattern.lstrip("^"), re.IGNORECASE if ignorecase else 0)
+    except (re.error, OverflowError):
+        return None
+    while items:
+        op, arg = items[0]
+        if op is _sre.AT:
+            items = items[1:]
+        elif op is _sre.SUBPATTERN:
+            items = arg[3]
+        elif op in _REPEATS and arg[0]:
+            items = arg[2]
+        else:
+            break
+    word = ""
+    for op, arg in items:
+        if op is not _sre.LITERAL:
+            break
+        char = chr(arg)
+        if not char.isalnum() or not _usable_char(char, ignorecase):
+            break
+        word += char
+    return word.lower() if len(word) >= 2 else None
+
+
 def _literal_from_tree(data: list[tuple[object, object]], flags: int) -> str:
     if flags & getattr(re, "LOCALE", 0):
         return ""
