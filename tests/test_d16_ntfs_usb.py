@@ -87,6 +87,16 @@ class RecycleBinTests(unittest.TestCase):
         self.assertEqual(row["paired_payload_path"], "")
         self.assertEqual(row["paired_payload_hashes"], {})
 
+    def test_bin_compares_utf16_units_even_for_supplementary_letters(self) -> None:
+        # The two Deseret letters differ in their low surrogate, which has no case mapping.
+        (self.base / "$IABC123.𐐀").write_bytes(recycle_v2(r"C:\file.𐐀"))
+        (self.base / "$RABC123.𐐨").write_bytes(b"12345678")
+        (self.base / "$IABC124.TxT").write_bytes(recycle_v2(r"C:\file.TxT"))
+        (self.base / "$RABC124.txt").write_bytes(b"12345678")
+        rows = self.rows()
+        self.assertEqual(rows["$IABC123.𐐀"]["paired_payload_hashes"], {})
+        self.assertEqual(rows["$IABC124.TxT"]["recycle_body_status"], "present")
+
     def test_empty_and_truncated_metadata_withhold_recycled_state(self) -> None:
         path = "C:\\docs\\unit.txt"
         (self.base / "$IA.txt").write_bytes(recycle_v1(path))

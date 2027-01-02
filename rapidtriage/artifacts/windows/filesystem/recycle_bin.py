@@ -59,8 +59,10 @@ _File = TypeVar("_File", Path, RecycledFile)
 
 
 def _bin_name_key(name: str) -> str:
-    # A Windows file name comparison cannot expand one character into several.
-    return "".join(upper if len(upper := char.upper()) == 1 else char for char in name)
+    # NTFS compares individual UTF-16 units. Neither expansions nor surrogate pairs change.
+    if name.isascii():
+        return name.upper()
+    return "".join(upper if ord(char) <= 0xFFFF and len(upper := char.upper()) == 1 else char for char in name)
 
 
 class _Index(NamedTuple):
