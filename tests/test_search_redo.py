@@ -172,6 +172,27 @@ class OutputTests(unittest.TestCase):
             self.assertEqual([hit["pointer"] for hit in result["matches"]], ["/artifacts/0", "/artifacts/2"])
             self.assertFalse(result["scanned"]["artifacts"]["complete"])
 
+    def test_search_keeps_legacy_line_endings_and_reports_unnumbered_damage(self):
+        records = self.run / "rows.jsonl"
+        self.save("artifacts_browser", records_file=records.name, record_count=2)
+        line = b'{"artifact_type":"browser-visit","path":"History"}'
+        for separator, complete in ((b"\r", True), (b"\r\n", True), (b"\ninvalid\n", False)):
+            with self.subTest(separator=separator):
+                records.write_bytes(line + separator + line)
+                result = self.search("web", "History")
+                self.assertEqual([hit["pointer"] for hit in result["matches"]], ["/artifacts/0", "/artifacts/1"])
+                self.assertEqual(result["scanned"]["artifacts"]["complete"], complete)
+
+    def test_bad_utf8_keeps_the_record_number_and_shared_fields(self):
+        records = self.run / "rows.jsonl"
+        self.save("artifacts_browser", records_file=records.name, record_count=3,
+                  artifact_type_profiles={"visit": {"details": {"title": "방문기록"}}})
+        line = b'{"profile_ref":"visit","artifact_type":"browser-visit","details":{}}\r\n'
+        records.write_bytes(line + b'{"title":"\xff"}\r\n' + line)
+        result = self.search("web", "방문기록")
+        self.assertEqual([hit["pointer"] for hit in result["matches"]], ["/artifacts/0", "/artifacts/2"])
+        self.assertFalse(result["scanned"]["artifacts"]["complete"])
+
     def test_large_decimal_message_id_gap(self):
         rows = [dict(artifact_type="mobile-message", details=dict(message_id=str(10**17 + i), conversation_id="room"))
                 for i in (0, 1, 2, 4, 5)]

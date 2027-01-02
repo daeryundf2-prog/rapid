@@ -94,23 +94,17 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
     shared by all five USB rows is still searchable).
     """
     head = read_artifact_output_head(path)
-    try:
-        records = resolve_records_path(head, path)
-    except PermissionError:
-        return
-    if records is not None and not records.is_file():
-        return
-    yield from iter_kind_records(path, head, records)
-
-
-def iter_kind_records(
-    path: Path, head: Mapping[str, object], records: Path | None,
-) -> Iterator[tuple[int, dict[str, object] | None, Mapping[str, object] | None]]:
     profiles = head.get(PROFILES_PAYLOAD_KEY)
     profiles = profiles if isinstance(profiles, Mapping) else None
     native = payload_row_kernels(head) if profiles else None
     large = large_types(head)
-    if records is not None:
+    if head.get("records_path") or head.get("records_file"):
+        try:
+            records = resolve_records_path(head, path)
+        except PermissionError:
+            return
+        if records is None or not records.is_file():
+            return
         rows: Iterable[tuple[int, dict[str, object] | None]] = iter_jsonl_rows(records)
     else:
         rows = ((index, row if isinstance(row, dict) else None) for index, row in enumerate(iter_array_items(path, "artifacts")))
