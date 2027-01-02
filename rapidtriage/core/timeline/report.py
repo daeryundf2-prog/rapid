@@ -109,6 +109,8 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
         ]
 
     lines += ["## 입력 자료", ""]
+    if isinstance(missing := summary.get("missing_artifact_row_count"), int) and missing > 0:
+        lines.append(f"- 기록된 아티팩트 중 {missing:,}행을 읽지 못해 읽은 행만 타임라인에 반영했습니다.")
     if isinstance(inputs, dict):
         for key, title in (("files", "파일 목록"), ("docs", "문서 검색 결과"), ("artifacts", "아티팩트")):
             rows = [str(row) for row in inputs.get(key) or []]

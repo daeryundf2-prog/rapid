@@ -25,7 +25,6 @@ from .field_map import (
     TIMELINE_FILE_AGGREGATE_TYPES,
 )
 from .file_events import ListedMftRecords
-from .inputs import TimelineError
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
 from .times import DATE_ONLY_NOTE, _instant_key, normalize_event_time
@@ -253,8 +252,8 @@ def _event_rows(
                 stats.aggregate_types_skipped[artifact_type] += 1
         else:
             yield row
-    if read < row_count:
-        raise TimelineError(f"{input_path}: read {read} of {row_count} recorded artifact rows")
+    if stats is not None and read < row_count:
+        stats.missing_artifact_rows[kind] += row_count - read
     for rows in waiting.values():
         yield from rows
 

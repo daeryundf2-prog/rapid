@@ -4,7 +4,6 @@ import pytest
 
 from rapidtriage.core.timeline import (
     TimelineBuilder,
-    TimelineError,
     TimelineStats,
     extract_artifact_events,
 )
@@ -47,12 +46,15 @@ def test_row_zero_in_two_exports_can_name_different_messages(has_table: bool) ->
 
 
 @pytest.mark.parametrize("prefix", ["", "null\n"])
-def test_timeline_refuses_incomplete_record_stream(tmp_path: Path, prefix: str) -> None:
+def test_timeline_keeps_readable_records_and_counts_missing_rows(tmp_path: Path, prefix: str) -> None:
     records = tmp_path / "자료.jsonl"
     records.write_text(prefix + '{"artifact_type":"usn-record","details":{"timestamp":"2024-05-01T01:02:03Z"}}\n', encoding="utf-8")
     payload = {"kind": "windows-filesystem", "record_count": 2, "records_file": records.name}
-    with pytest.raises(TimelineError, match="1 of 2"):
-        extract_artifact_events(payload, tmp_path / "artifacts.json")
+    stats = TimelineStats()
+    event, = extract_artifact_events(payload, tmp_path / "artifacts.json", stats=stats)
+    assert event["timestamp_kind"] == "change"
+    assert stats.as_dict()["missing_artifact_row_count"] == 1
+    assert stats.row_truncation_disclosure()["windows-filesystem"]["missing_rows"] == 1
 
 
 @pytest.mark.parametrize("order", ["EAB", "AEB", "ABE"])

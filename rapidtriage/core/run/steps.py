@@ -269,6 +269,9 @@ def apply_row_truncation_warnings(
     by_name = {str(row.get("name") or ""): row for row in rows}
     timeline_summary = timeline_payload.get("summary") if isinstance(timeline_payload.get("summary"), Mapping) else {}
     truncation = timeline_summary.get("input_row_truncation") if isinstance(timeline_summary, Mapping) else None
+    missing = timeline_summary.get("missing_artifact_row_count")
+    if isinstance(missing, int) and missing > 0 and "timeline" in by_name:
+        _add_step_warning(by_name["timeline"], f"아티팩트 {missing:,}행을 읽지 못해 읽은 행만 타임라인에 반영했습니다.", cap="missing-artifact-rows")
     for kind, disclosure in (truncation.items() if isinstance(truncation, Mapping) else ()):
         row = by_name.get(f"artifacts-{kind}")
         if row is None or not isinstance(disclosure, Mapping):

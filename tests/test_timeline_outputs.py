@@ -71,7 +71,27 @@ def test_repeat_export_from_json_inputs_without_scanning_the_working_directory(t
     assert json.loads(Path("docs.json").read_text(encoding="utf-8")) == {"command": "docs"}
 
 
-@pytest.mark.parametrize("rows", [None, b'{"artifact_type":', b"\xff", b"{}\n"])
+def test_short_stream_survives_in_the_timeline_and_is_disclosed(tmp_path: Path) -> None:
+    from rapidtriage.core.run.steps import apply_row_truncation_warnings
+
+    root = tmp_path / "evidence"
+    root.mkdir()
+    artifacts = tmp_path / "artifacts.json"
+    artifacts.write_text('{"command":"artifacts","record_count":3,"records_file":"rows.jsonl"}', encoding="utf-8")
+    (tmp_path / "rows.jsonl").write_text('{"artifact_type":"usn-record","details":{"timestamp":"2024-01-01T01:00:00Z"}}\n', encoding="utf-8")
+    output = tmp_path / "out.json"
+    assert main(["timeline", str(root), "--artifacts", str(artifacts), "--output", str(output)]) == 0
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert len(payload["events"]) == 1
+    assert payload["summary"]["missing_artifact_row_count"] == 2
+    assert "2행을 읽지 못해" in (tmp_path / "out-report.md").read_text(encoding="utf-8")
+    step = {"name": "timeline"}
+    apply_row_truncation_warnings([step], timeline_payload=payload, docs_payload={})
+    assert step["warning_level"] == "warning"
+    assert "2행" in step["warning_messages"][0]
+
+
+@pytest.mark.parametrize("rows", [None, b'{"artifact_type":', b"\xff"])
 def test_unreadable_record_stream_leaves_previous_timeline_intact(tmp_path: Path, rows: bytes | None) -> None:
     root = tmp_path / "evidence"
     root.mkdir()
