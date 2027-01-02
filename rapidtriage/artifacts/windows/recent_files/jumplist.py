@@ -276,6 +276,13 @@ JUMPLIST_ENTRY_LNK_FIELDS = (
 )
 
 
+def _shortcut_fields(destination: Mapping[str, object]) -> dict[str, object]:
+    fields = {target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS}
+    if destination.get("target_is_directory"):
+        fields["target_is_directory"] = True
+    return fields
+
+
 def jumplist_entry_payloads(
     artifact_type: str,
     destlist_entries: Sequence[Mapping[str, object]],
@@ -302,7 +309,7 @@ def jumplist_entry_payloads(
                 payload["destlist_path_conflict"] = True
             else:
                 joined.add(index)
-                payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
+                payload.update(_shortcut_fields(destination))
         payload["timestamp"] = str(entry.get("last_modified_at") or "")
         # The DestList FILETIME to the tick (row time sort, timeline order).
         payload["timestamp_100ns"] = str(entry.get("last_modified_at_100ns") or "")
@@ -314,7 +321,7 @@ def jumplist_entry_payloads(
         if index in joined:
             continue
         payload = {"destlist_entry_present": False}
-        payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
+        payload.update(_shortcut_fields(destination))
         payload["timestamp"] = ""
         payload["timestamp_source"] = "none-lnk-target-times-are-target-file-metadata"
         payload["timestamp_kind"] = ""
@@ -395,6 +402,8 @@ def append_lnk_destinations(
             "net_name": metadata.get("net_name", ""),
             "tracker_machine_id": metadata.get("tracker_machine_id", ""),
         }
+        if "DIRECTORY" in metadata["file_attribute_names"]:
+            destination["target_is_directory"] = True
         if stream:
             destination.update(
                 {
