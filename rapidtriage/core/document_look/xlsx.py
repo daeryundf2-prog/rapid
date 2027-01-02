@@ -12,6 +12,7 @@ from .. import collection_index
 from ..client_waiting import raise_if_client_gone
 from ..docs.cell_formats import read_cell_formats
 from ..docs.formats import TextExtractionTooLarge
+from ..docs.office_text import part_of
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .sheet import (
     MAX_COLUMNS,
@@ -23,7 +24,6 @@ from .sheet import (
     column_place,
     general,
     in_time,
-    part_of,
 )
 
 _CHUNK = 65_536

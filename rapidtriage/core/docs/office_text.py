@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 from ...artifacts.windows.system_extras import is_secret_store_path
 from .. import collection_index
+from ..doc_text.inflate import ZIP_MEMBER_ERRORS
 from ..safe_xml import safe_xml_fromstring
 from .cell_formats import CellFormats, read_cell_formats
 from .formats import (
@@ -214,6 +215,42 @@ def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: 
     return " ".join(text for name in names for text in _extract_xml_text(archive.read(name)))
 
 
+def part_of(folder: str, target: str) -> str:
+    """The part of an Office file that a relationship of a part in ``folder`` names."""
+    return posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))
+
+
+def pptx_slide_parts(
+    archive: zipfile.ZipFile, members: set[str], *, max_member_bytes: int, max_total_bytes: int = 0, max_member_count: int = 0,
+) -> tuple[list[str], list[str]]:
+    """Slides in presentation order, then other surviving slide parts in file number order."""
+    index, relations = "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels"
+    listed: dict[str, None] = {}
+    if {index, relations} <= members:
+        try:
+            _check_zip_member_limits(
+                archive, [index, relations], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
+            )
+            targets = {
+                rel.get("Id"): part_of("ppt", target)
+                for rel in safe_xml_fromstring(archive.read(relations)).iterfind("{*}Relationship")
+                if rel.get("TargetMode") != "External" and (target := rel.get("Target"))
+                and (not rel.get("Type") or rel.get("Type", "").endswith("/slide"))
+            }
+            for slide in safe_xml_fromstring(archive.read(index)).iterfind("./{*}sldIdLst/{*}sldId"):
+                ref = next((value for key, value in slide.attrib.items() if key.endswith("}id")), "")
+                if (part := targets.get(ref)) and part in members:
+                    listed[part] = None
+        except collection_index.ChangedDuringCollectionError:
+            raise
+        except (*ZIP_MEMBER_ERRORS, ET.ParseError, LookupError):
+            pass
+    other = sorted(
+        (name for name in members if name not in listed and re.fullmatch(r"ppt/slides/slide[^/]*\.xml", name)), key=_part_order,
+    )
+    return list(listed), other
+
+
 def _office_layout(
     archive: zipfile.ZipFile,
     kind: str,
@@ -234,6 +271,12 @@ def _office_layout(
         sheets = _xlsx_sheet_parts(
             archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
         )
+    elif kind == "pptx" and not main_parts_only:
+        listed, extra = pptx_slide_parts(
+            archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
+        )
+        sheets = [(name, name) for name in listed]
+        sheets.extend(("목록에 없는 슬라이드" if listed else name, name) for name in extra)
     else:
         part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
@@ -268,7 +311,8 @@ def _office_layout(
             body = "\n".join(text for runs in paragraphs if (text := "".join(runs)).strip())
             if body:
                 sections.append(body)
-                layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
+                title = name.rsplit("/", 1)[-1]
+                layouts.append(f"{title}\n{body}" if label == name else f"{title} ({label})\n{body}")
             nodes.extend(run for runs in paragraphs for run in runs)
             continue
         heading = name if label == name else f"{label} ({name})"
@@ -576,8 +620,7 @@ def _xlsx_listed_sheets(archive: zipfile.ZipFile, members: set[str]) -> list[tup
         if rel.get("TargetMode") == "External" or not (rel.get("Type") or "").endswith("/worksheet") or not target:
             continue
         # WHY: The workbook format resolves relative worksheet targets from xl/ and absolute ones from the ZIP root.
-        part = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
-        targets[rel.get("Id") or ""] = part
+        targets[rel.get("Id") or ""] = part_of("xl", target)
     sheets: list[tuple[str, str]] = []
     listed: set[str] = set()
     for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):
