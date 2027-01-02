@@ -177,7 +177,7 @@ def test_loading_a_removed_resume_restores_only_the_matching_folder(tmp_path):
     reopened = RunJobStore(state_path=state)
     assert reopened.get_for_outputs("old").superseded_by is None
     reopened._claim_outputs("different", tmp_path)
-    with pytest.raises(RunControlConflict, match="different"):
+    with pytest.raises(RunControlConflict, match="목록에 없습니다"):
         RunJobStore(state_path=state).get_for_outputs("old")
 
 
@@ -188,6 +188,66 @@ def test_a_fresh_retry_elsewhere_does_not_hide_the_removed_resume_parent(tmp_pat
     store._jobs["retry"] = RunJob("retry", request, status="completed", retry_of_run_id="old")
     store.remove("retry")
     assert store.get_for_outputs("old").retried_by == "fresh"
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize("broken", ["", "link", "evidence", "writer", "stopped"])
+def test_two_removed_resumes_open_the_first_run_only_over_an_unbroken_line(tmp_path, newest_first, broken):
+    from rapidtriage.core.jobs import RunControlConflict
+
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+    fresh = RunRequest(str(tmp_path), "fraud", str(tmp_path), overwrite=True)
+    resumed = RunRequest(str(tmp_path), "fraud", str(tmp_path), resume=True)
+    summary = {"root": str(tmp_path), "evidence_state": {"digest": "same"}}
+    store._jobs = {
+        "a": RunJob("a", fresh, status="cancelled", superseded_by="b", retried_by="b", summary=summary),
+        "b": RunJob("b", resumed, status="cancelled", superseded_by="c", retried_by="c", retry_of_run_id="a", summary=summary),
+        "c": RunJob("c", fresh if broken == "link" else resumed, status="completed", retry_of_run_id="b", summary=summary),
+    }
+    progress = {"run_id": "another" if broken == "writer" else "c", "status": "running" if broken == "stopped" else "completed"}
+    (tmp_path / RUN_PROGRESS_FILE_NAME).write_text(json.dumps(progress), encoding="utf-8")
+    now = {**summary, "evidence_state": {"digest": "changed" if broken == "evidence" else "same"}}
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(now), encoding="utf-8")
+    for run in ("c", "b") if newest_first else ("b", "c"):
+        store.remove(run)
+    for opened in (store, RunJobStore(state_path=state)):
+        if not broken:
+            assert opened.get_for_outputs("a").superseded_by is None
+            continue
+        with pytest.raises(RunControlConflict, match="결과 폴더를 불러오거나 새 폴더에 처리하세요"):
+            opened.get_for_outputs("a")
+
+
+def test_a_run_whose_killed_resume_left_the_list_says_what_to_do(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from rapidtriage.api.app import create_app
+    from tests import crash_log_sandbox  # noqa: F401
+
+    root, out = tmp_path / "증거", tmp_path / "결과"
+    root.mkdir()
+    out.mkdir()
+    store = RunJobStore(state_path=tmp_path / "runs.json")
+    request = RunRequest(str(root), "fraud", str(out), resume=True)
+    store._jobs["old"] = RunJob("old", request, status="cancelled", superseded_by="killed", retried_by="killed")
+    store._jobs["killed"] = RunJob("killed", request, status="interrupted", retry_of_run_id="old")
+    (out / RUN_PROGRESS_FILE_NAME).write_text(json.dumps({"run_id": "killed", "status": "running"}), encoding="utf-8")
+    client = TestClient(create_app(store, require_auth=False))
+
+    def messages():
+        run = client.get("/api/runs/old").json()
+        answers = [client.get("/api/runs/old/docs"), client.post("/api/runs/old/retry", json={"resume": True})]
+        assert [answer.status_code for answer in answers] == [409, 409]
+        return [
+            *(answer.json()["detail"] for answer in answers), run["progress"]["message"], run["cross_case_ineligible_reason"],
+            client.get("/api/runs/old/plan").json()["message"],
+        ]
+
+    assert all("killed" in message for message in messages())
+    assert client.delete("/api/runs/killed").status_code == 204
+    for message in messages():
+        assert "killed" not in message and "결과 폴더를 불러오거나 새 폴더에 처리하세요" in message
 
 
 def test_failed_removal_keeps_the_resume_in_charge(tmp_path, monkeypatch):
@@ -305,8 +365,8 @@ def test_failed_preparation_does_not_transfer_the_previous_run(tmp_path):
     assert "files" in reopened.provisional_outputs("old")
     assert not reopened.provisional_outputs(job.run_id)
     assert reopened.progress_view(job.run_id) is None
-    assert _folder_fields(reopened.get("old"))["direct_read"]["files_read"] == 1
-    assert "direct_read" not in _folder_fields(reopened.get(job.run_id))
+    assert _folder_fields(reopened.get("old"), reopened)["direct_read"]["files_read"] == 1
+    assert "direct_read" not in _folder_fields(reopened.get(job.run_id), reopened)
 
 
 @pytest.mark.parametrize("stop", ["cancel", "shutdown", "restart"])

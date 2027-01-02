@@ -17,7 +17,6 @@ from ....core.jobs import (
     RunJobStore,
     RunOutputDirBusy,
 )
-from ....core.jobs.statuses import SUPERSEDED_MESSAGE
 from ....core.run.plan import plan_counts_brief
 from ..analysis_kinds import cross_case_eligibility
 from ..case_access import refuse_folder_of_another_case, request_case_access
@@ -94,13 +93,13 @@ def compact_run_progress(progress: Mapping[str, object] | None) -> dict[str, obj
     }
 
 
-def _folder_fields(job: RunJob) -> dict[str, object]:
+def _folder_fields(job: RunJob, store: RunJobStore) -> dict[str, object]:
     """List and detail must not advertise another run's files."""
     if job.superseded_by:
         return {
             "case_db_available": False,
             "cross_case_eligible": False,
-            "cross_case_ineligible_reason": SUPERSEDED_MESSAGE.format(job.superseded_by),
+            "cross_case_ineligible_reason": store.superseded_message(job.superseded_by),
             "search_index_available": False,
         }
     fields = cross_case_eligibility(job)
@@ -181,7 +180,7 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
             if access is not None and job.run_id not in access.listed_runs:
                 continue
             row = job.to_dict()
-            row.update(_folder_fields(job))
+            row.update(_folder_fields(job, store))
             if job.summary is not None:
                 row["problem_counts"] = problem_counts(job)
             if job.status in PROGRESS_RUN_STATUSES:
@@ -198,8 +197,8 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
         # Live per-provider progress (rapidtriage-run-progress.json); null
         # until the run has written it.
         job = get_job(store, run_id, allow_unconfined_import=True)
-        payload["progress"] = run_progress_payload(job)
-        payload.update(_folder_fields(job))
+        payload["progress"] = run_progress_payload(job, store)
+        payload.update(_folder_fields(job, store))
         return payload
 
 

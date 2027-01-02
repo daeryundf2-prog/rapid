@@ -91,6 +91,7 @@ from .statuses import (
     RETRY_NOT_ALLOWED_MESSAGE,
     RETRYABLE_RUN_STATUSES,
     SHUTDOWN_INTERRUPTED_MESSAGE,
+    SUPERSEDED_GONE_MESSAGE,
     SUPERSEDED_MESSAGE,
     TARGETS_REQUIRED_MESSAGE,
 )
@@ -163,7 +164,7 @@ class RunJobStore:
         # ``runs-removed.jsonl`` beside ``runs.json`` (``runs.json`` stays bounded); an in-memory
         # store keeps them here.
         self._removed: list[dict[str, object]] = []
-        self._removed_successors: dict[str, str | None] | None = None
+        self._removed_by_id: dict[str, Mapping[str, object]] | None = None
         # Summaries a changed re-import replaced (``runs-import-revisions.jsonl`` when persisted).
         self._import_revisions: list[dict[str, object]] = []
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rapidtriage-run")
@@ -244,7 +245,7 @@ class RunJobStore:
                 if previous.status not in RETRYABLE_RUN_STATUSES:
                     raise ValueError(RETRY_NOT_ALLOWED_MESSAGE)
                 if request.resume and (replacement := self._successor_locked(previous)):
-                    raise ValueError(SUPERSEDED_MESSAGE.format(replacement))
+                    raise ValueError(self.superseded_message(replacement))
             worker = functools.partial(self._execute, prepare_output=prepare_output) if prepare_output else self._execute
             future = self._executor.submit(worker, run_id)
             if previous is not None:
@@ -320,18 +321,47 @@ class RunJobStore:
         with self._lock:
             job = self._jobs[run_id]
             if replacement := self._successor_locked(job):
-                raise RunControlConflict(SUPERSEDED_MESSAGE.format(replacement))
+                raise RunControlConflict(self.superseded_message(replacement))
             return job
+
+    def superseded_message(self, successor: str) -> str:
+        """Why a run whose folder ``successor`` took over shows no results; names that run only while it is in the list."""
+        return SUPERSEDED_MESSAGE.format(successor) if successor in self._jobs else SUPERSEDED_GONE_MESSAGE
 
     def _successor_locked(self, job: RunJob) -> str | None:
         successor = job.superseded_by
-        if not successor or successor in self._jobs or job.retried_by != successor:
+        if not successor or successor in self._jobs or not self._resumes_locked(successor, job):
             return successor
-        return None if self._same_resume_outputs(job, successor) else successor
+        return None if self._same_resume_outputs_locked(job) else successor
 
-    @staticmethod
-    def _same_resume_outputs(job: RunJob, successor: str) -> bool:
-        """Check a recorded resume against the folder's writer and evidence identity."""
+    def _removed_by_id_locked(self) -> dict[str, Mapping[str, object]]:
+        if self._removed_by_id is None:
+            path = self.removed_runs_log_path
+            records = read_jsonl(path) if path is not None else self._removed
+            self._removed_by_id = {str(row["run_id"]): row for row in records if row.get("run_id")}
+        return self._removed_by_id
+
+    def _resumes_locked(self, run_id: str, job: RunJob) -> bool:
+        """Whether an unbroken line of resumes leads from ``job`` to ``run_id``, over removed runs too."""
+        seen: set[str] = set()
+        current: object = run_id
+        while isinstance(current, str) and current and current not in seen:
+            seen.add(current)
+            listed = self._jobs.get(current)
+            if listed is not None:
+                current = listed.retry_of_run_id if listed.request.resume else None
+            else:
+                record = self._removed_by_id_locked().get(current, {})
+                if "resumed_run_id" not in record:
+                    # WHY: provenance: older versions recorded no link at removal, so only the run's own link to its direct resume is left.
+                    return job.retried_by == current
+                current = record["resumed_run_id"]
+            if current == job.run_id:
+                return True
+        return False
+
+    def _same_resume_outputs_locked(self, job: RunJob) -> bool:
+        """Check the folder of a resumed run: a resume of it wrote it last, and from the same evidence."""
         folder = job.output_dir()
         if folder is None:
             return False
@@ -340,7 +370,7 @@ class RunJobStore:
             return False
         writer = (progress or {}).get("run_id")
         if progress and writer and writer != job.run_id:
-            if writer != successor or progress.get("status") not in ("completed", "cancelled"):
+            if not self._resumes_locked(str(writer), job) or progress.get("status") not in ("completed", "cancelled"):
                 return False
         try:
             current = json.loads(read_run_summary_bytes(folder / RUN_SUMMARY_NAME))
@@ -377,7 +407,7 @@ class RunJobStore:
 
     def progress_view(self, run_id: str) -> dict[str, object] | None:
         """Served run progress (``load_run_progress_view``) of ``run_id``."""
-        return job_progress_view(self.get(run_id))
+        return job_progress_view(self.get(run_id), self.superseded_message)
 
     def provisional_outputs(self, run_id: str) -> dict[str, Path]:
         """``artifacts_<kind>`` -> path of every provider task finished (completed/partial) so far.
@@ -478,19 +508,14 @@ class RunJobStore:
         return self._state_path.with_name(IMPORT_REVISIONS_LOG_NAME) if self._state_path is not None else None
 
     def _import_id_locked(self, summary_path: str) -> str:
-        if self._removed_successors is None:
-            path = self.removed_runs_log_path
-            records = read_jsonl(path) if path is not None else self._removed
-            self._removed_successors = {
-                str(row["run_id"]): str(row["superseded_by"]) if row.get("superseded_by") else None for row in records if row.get("run_id")
-            }
+        removed = self._removed_by_id_locked()
         run_id = imported_run_id(summary_path)
         while True:
             existing = self._jobs.get(run_id)
-            replacement = existing.superseded_by if existing else self._removed_successors.get(run_id)
+            replacement = existing.superseded_by if existing else str(removed.get(run_id, {}).get("superseded_by") or "")
             if not replacement:
                 return run_id
-            if replacement in self._jobs or replacement not in self._removed_successors:
+            if replacement in self._jobs or replacement not in removed:
                 raise RunControlConflict(SUPERSEDED_MESSAGE.format(replacement))
             # WHY: Old case links still name the retired import. Give the replacement evidence its own stable ID.
             run_id = imported_run_id(f"{run_id}\0{replacement}")
@@ -675,8 +700,9 @@ class RunJobStore:
                 raise RunControlConflict(REMOVE_ACTIVE_MESSAGE)
             job = self._jobs[run_id]
             output_dir = job.output_dir()
-            record = {
+            record: dict[str, object] = {
                 "run_id": run_id,
+                "resumed_run_id": job.retry_of_run_id if job.request.resume else None,
                 "status": job.status,
                 "owner": job.owner,
                 "root": job.request.root,
@@ -688,22 +714,20 @@ class RunJobStore:
                 record["superseded_by"] = job.superseded_by
             # The record is on disk before the run leaves runs.json.
             self._append_jsonl_locked(self.removed_runs_log_path, self._removed, [record])
-            if self._removed_successors is not None:
-                self._removed_successors[run_id] = job.superseded_by if job.origin == "imported" else None
-            previous = self._jobs.get(job.retry_of_run_id) if job.request.resume and job.retry_of_run_id else None
-            if previous is not None and previous.superseded_by != run_id:
-                previous = None
+            if self._removed_by_id is not None:
+                self._removed_by_id[run_id] = record
+            resumed = [other for other in self._jobs.values() if other.superseded_by == run_id and self._resumes_locked(run_id, other)]
             del self._jobs[run_id]
             try:
-                if previous is not None:
+                for previous in resumed:
                     if job.superseded_by:
                         previous.superseded_by = job.superseded_by
-                    elif self._same_resume_outputs(previous, run_id):
+                    elif self._same_resume_outputs_locked(previous):
                         previous.superseded_by = None
                 self._write_state_locked()
             except BaseException:
                 self._jobs[run_id] = job
-                if previous is not None:
+                for previous in resumed:
                     previous.superseded_by = run_id
                 raise
             self._futures.pop(run_id, None)

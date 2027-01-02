@@ -461,7 +461,7 @@ class CaseMemoryApiTests(unittest.TestCase):
                 replaced = client.get(f"/api/cases/{case_id}/memory").json()
                 self.assertEqual([entry["run_id"] for entry in replaced["entries"]], [runs[0]])
                 retired = next(row for row in replaced["runs"] if row["run_id"] == runs[1])
-                self.assertIn("replacement", retired["error"])
+                self.assertIn("새 폴더에 처리하세요", retired["error"])
                 self.assertNotIn("run_case_id", retired)
                 store.get(runs[1]).superseded_by = None
                 path, _ = canonical_run_case(store.get(runs[1]).summary, runs[1])
