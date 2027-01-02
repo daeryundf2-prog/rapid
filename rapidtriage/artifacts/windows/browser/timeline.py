@@ -142,6 +142,7 @@ def build_browser_timeline_depth_manifest(
     citation_manifest: Mapping[str, object],
 ) -> dict[str, object]:
     timeline_type_counts = count_field(unified_timeline, "timeline_type")
+    timestamp_count = int(timeline_integrity_profile["timestamped_count"])
     transition_count = sum(1 for row in unified_timeline if row.get("transition"))
     source_table_counts = count_field(unified_timeline, "source_table")
     manifest: dict[str, object] = {
@@ -165,14 +166,14 @@ def build_browser_timeline_depth_manifest(
             "timeline_type_counts": timeline_type_counts,
             "source_table_counts": source_table_counts,
             "transition_metadata_count": transition_count,
-            "timestamp_source_count": sum(1 for row in unified_timeline if row.get("timestamp")),
+            "timestamp_source_count": timestamp_count,
             "bounded_to_max_rows": False,
             "unified_timeline_truncated": False,
         },
         "integrity": {
             "sorted_descending": bool(timeline_integrity_profile.get("sorted_descending")),
             "source_index_complete": bool(timeline_integrity_profile.get("source_index_complete")),
-            "timestamp_count": int(timeline_integrity_profile.get("timestamp_count") or 0),
+            "timestamp_count": timestamp_count,
             "missing_timestamp_count": int(timeline_integrity_profile.get("missing_timestamp_count") or 0),
             "integrity_profile_version": str(timeline_integrity_profile.get("profile_version") or ""),
         },

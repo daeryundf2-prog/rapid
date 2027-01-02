@@ -23,6 +23,7 @@ from rapidtriage.artifacts.windows.browser import (
     cloud_sync,
     cookies,
     firefox,
+    timeline,
     values,
 )
 from rapidtriage.artifacts.windows.browser.chromium_history import (
@@ -49,6 +50,20 @@ class _Temp(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
         return path
+
+
+class BrowserTimelineTests(unittest.TestCase):
+    def test_depth_counts_dated_and_undated_entries_like_the_integrity_profile(self) -> None:
+        rows = [{"timestamp": INSTANT, "timeline_type": "visit"}, {"timestamp": None, "timeline_type": "download"}]
+        integrity = timeline.browser_timeline_integrity_profile(rows)
+        depth = timeline.build_browser_timeline_depth_manifest(
+            browser="chrome", profile="Default", user="sample", source_path=Path("History"), source_hashes={},
+            history_rows=rows[:1], download_rows=rows[1:], unified_timeline=rows, timeline_integrity_profile=integrity, citation_manifest={},
+        )
+        self.assertEqual(integrity["timestamped_count"], 1)
+        self.assertEqual(depth["timeline_scope"]["timestamp_source_count"], 1)
+        self.assertEqual(depth["integrity"]["timestamp_count"], 1)
+        self.assertEqual(depth["integrity"]["missing_timestamp_count"], 1)
 
 
 class EpochTests(unittest.TestCase):
