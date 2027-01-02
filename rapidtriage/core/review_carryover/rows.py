@@ -14,6 +14,7 @@ from ..case import (
     resolve_pointer_tokens,
     source_row_sha256,
 )
+from ..emptied_results import row_sha256_before
 from ..json_stream import iter_jsonl_lines
 from ..submission import iter_reference_rows
 from .comparison import (
@@ -70,7 +71,7 @@ class _Rows:
             index: dict[bytes, int | None] = {}
             command = str(payload.get("command") or "")
             for location, row in iter_reference_rows(payload, command=command, pointer=f"/{collection}/0"):
-                digest = bytes.fromhex(source_row_sha256(row))
+                digest = bytes.fromhex(row_sha256_before(path, source_row_sha256(row)))
                 index[digest] = None if digest in index else int(location.rsplit("/", 1)[1])
             self.digest_indexes[key] = index
         return self.digest_indexes[key]

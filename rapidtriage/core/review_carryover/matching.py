@@ -25,6 +25,7 @@ from ..case_db import CaseDatabaseError
 from ..case_db.helpers import SHARED_DETAILS_KEY
 from ..case_db.run_locator import ARTIFACT_LOCATOR_KEY
 from ..case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from ..emptied_results import is_row
 from .comparison import _SHA256, _legacy_evtx_comparison
 from .rows import RUN_SUMMARY_FILE_NAME, _Rows
 
@@ -154,7 +155,7 @@ def _find_bookmark_row(
         return None, "original-row-stale"
     try:
         try:
-            unmoved = source_row_sha256(original.row(original_path, pointer)) == expected
+            unmoved = is_row(original_path, source_row_sha256(original.row(original_path, pointer)), expected)
         except CaseBookmarkError:
             unmoved = False  # WHY: the original output lost the saved index; the row digest decides.
         matched: str | None = pointer
@@ -170,7 +171,7 @@ def _find_bookmark_row(
             if position is None:
                 return None, "original-row-ambiguous"
             matched = f"/{parts[1]}/{position}"
-            if source_row_sha256(original.row(original_path, matched)) != expected:
+            if not is_row(original_path, source_row_sha256(original.row(original_path, matched)), expected):
                 return None, "original-row-stale"
     except (OSError, ValueError) as exc:
         return None, f"original-row-unreadable: {exc}"
@@ -208,7 +209,7 @@ def _matches_indexed_artifact(
             # WHY: The stored digest binds the omitted profile fields to the artifact at import time.
             varying = expand_profile(raw, profiles, include_type_templates=False)
             full = expand_profile(raw, profiles)
-            if stored.pop("indexed_row_sha256", None) != source_row_sha256(full):
+            if not is_row(path, source_row_sha256(full), stored.pop("indexed_row_sha256", None)):
                 return False
         else:
             varying = raw

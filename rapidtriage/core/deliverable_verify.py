@@ -16,7 +16,7 @@ import zlib
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import BinaryIO
 
@@ -41,6 +41,7 @@ from .e01_lazy import (
     STATS_FILE_NAME,
     TREE_NAMES,
 )
+from .emptied_results import EMPTIED_NAME
 from .report_run_record import RUN_AUDIT_NAME, mapping, rows
 from .run.persist import CASE_DB_FILE_NAME
 from .run.progress import RUN_PROGRESS_FILE_NAME
@@ -412,7 +413,8 @@ def _read_received(check: _Verification) -> None:
     """A run from the case file of another PC: what the program wrote or left out on the way is no damage.
 
     WHY: evidence: the list of the case file stands in for the audit of the sender only where that has no hash, for the files of an image
-    that is read on demand there, and where the export rewrote the file, for the databases. Any other difference stays one."""
+    that is read on demand there, and where the export rewrote the file: for the databases, and for the results without small pictures when
+    the audit has the SHA-256 that they had before. Any other difference stays one."""
     if check.files.size(RECEIVED_NAME) is None:
         return
     check.records.update({RECEIVED_NAME: "", RECEIVED_FILES_NAME: ""})
@@ -425,9 +427,13 @@ def _read_received(check: _Verification) -> None:
     if on_demand and not any(name.startswith(on_demand) for name in files):
         check.add(on_demand[0], "unverified", "이미지에서 꺼낸 파일을 빼고 내보낸 사건이라 그 파일은 확인할 수 없습니다")
     for name, digest in files.items():
-        if name not in check.expected and name.startswith(on_demand) or name in check.expected and program_database(name):
+        if name not in check.expected and name.startswith(on_demand) or (
+            name in check.expected and program_database(name) and not name.endswith((".json", ".jsonl"))
+        ):
             # WHY: provenance: the clocks of the two PCs may differ; the case file is newer than the audit in it all the same.
             check.expect(name, {"sha256": digest}, None, record=RECEIVED_FILES_NAME, recorded_at="9999")
+    if EMPTIED_NAME in files and (emptied := check.load(EMPTIED_NAME)) is not None:
+        _read_emptied(check, files, {str(now): str(before) for now, before in mapping(emptied.get("files")).items()})
     stayed = []
     for name in absent:
         del check.expected[name]
@@ -437,6 +443,21 @@ def _read_received(check: _Verification) -> None:
             stayed.append(name)
     if stayed:
         check.add(stayed[0], "unverified", f"보낸 사건 파일에 담기지 않은 파일입니다(모두 {len(stayed):,}개). 꺼낸 파일을 빼고 내보낸 사건이면 정상입니다")
+
+
+def _read_emptied(check: _Verification, files: Mapping[str, str], before: Mapping[str, str]) -> None:
+    check.expect(EMPTIED_NAME, {"sha256": files[EMPTIED_NAME]}, None, record=RECEIVED_FILES_NAME, recorded_at="9999")
+    count = 0
+    for name, records in check.expected.items():
+        was = before.get(files.get(name, ""))
+        if was is None or all(record.hashes["sha256"] != was for record in records):
+            continue
+        count += 1
+        check.expected[name] = [
+            replace(record, hashes={"sha256": files[name]}, size=None) if record.hashes["sha256"] == was else record for record in records
+        ]
+    if count:
+        check.notes.append(f"{EMPTIED_NAME}: 내보낼 때 작은 그림과 첨부의 첫 부분을 뺀 결과 {count:,}개는 사건 파일에 적힌 해시로 확인했습니다")
 
 
 def _read_bundle(check: _Verification, prefix: str) -> None:

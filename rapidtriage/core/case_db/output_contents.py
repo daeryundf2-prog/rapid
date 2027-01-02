@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ..audit import compute_sha256
+from ..emptied_results import mark_before, sha256_before
 from ..report_run_record import RUN_AUDIT_NAME
 from ..run_summary_file import RUN_SUMMARY_NAME, has_rows, read_run_summary_bytes
 
@@ -47,7 +48,7 @@ def row_files(outputs: Mapping[str, object]) -> dict[str, tuple[Path, ...]]:
 
 def output_contents(outputs: Mapping[str, object]) -> dict[str, str]:
     """``{output name: mark of its content}``: the sizes and a SHA-256 over all bytes of the files."""
-    return {name: _content(paths) for name, paths in row_files(outputs).items()}
+    return {name: mark_before(paths[0], content_mark(paths)) for name, paths in row_files(outputs).items()}
 
 
 def output_mark(path: str) -> str:
@@ -71,7 +72,8 @@ def marks_whole_files(contents: Mapping[str, str]) -> bool:
     return all(mark.split("-")[1] == _WHOLE or all(size == "missing" or int(size) <= WHOLE_BYTES for size in mark.split("-")[0].split("+")) for mark in contents.values())
 
 
-def _content(paths: tuple[Path, ...]) -> str:
+def content_mark(paths: tuple[Path, ...]) -> str:
+    """The mark of what these files hold on the disk now."""
     digest = hashlib.sha256()
     sizes = []
     large = False
@@ -146,7 +148,7 @@ def built_from_present_outputs(summary: Mapping[str, object], case_id: str, rece
         audit = json.loads((Path(str(summary.get("output_dir") or "")) / RUN_AUDIT_NAME).read_bytes())
         listed = {Path(str(row["path"]).replace("\\", "/")).name: row["sha256"] for row in audit["integrity"]["generated_outputs"]}
         files = [path for paths in row_files(outputs).values() for path in paths]
-        return bool(files) and all(listed.get(path.name) == compute_sha256(path) for path in files)
+        return bool(files) and all(listed.get(path.name) == sha256_before(path, compute_sha256(path)) for path in files)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 

@@ -12,6 +12,7 @@ from ..case import CaseBookmarkError, source_row_sha256
 from ..case_db.case_memory import UNRESOLVED_TARGET, MemorySource
 from ..case_db.run_attribution import RUN_IMPORTED_ACTION
 from ..case_db.run_locator import RunLocatorIndex, location_source
+from ..emptied_results import is_row
 from ..run.persist import legacy_run_case_ids, run_case_id
 from ..run_summary_file import imported_run_id
 from .matching import _find_row
@@ -39,7 +40,7 @@ def _relink_source(
     original_path, replay_path = Path(translated[output_name]), Path(str(replay_outputs[output_name]))
     # WHY: the note's own digest names the row it was written on: a rewritten original row is not followed.
     try:
-        if source_row_sha256(original.row(original_path, pointer)) != source.get("row_sha256"):
+        if not is_row(original_path, source_row_sha256(original.row(original_path, pointer)), source.get("row_sha256")):
             return None, "original-row-stale"
     except (OSError, CaseBookmarkError) as exc:
         return None, f"original-row-unreadable: {exc}"

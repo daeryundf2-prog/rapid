@@ -31,6 +31,7 @@ from ...core.case_db.review_undo import TARGET_CARRIED_KEYS, verdict_undo
 from ...core.case_db.review_verdict import verdict_select_sql
 from ...core.case_db.run_locator import RunLocatorIndex
 from ...core.case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from ...core.emptied_results import EMPTIED_NAME, is_row
 from ...core.report_evidence import file_name
 from ...core.report_items import record_heading
 from .case_workspace import checked_output_path
@@ -216,7 +217,7 @@ def review_map_entries(
                         name = "artifacts_" + str(entry["kind"])
                         if data.get("profile_ref") and name not in templates:
                             templates[name] = _report_templates(output_dir, outputs.get(name))
-                        entry["report"] = _tag_report(data, templates.get(name, {}))
+                        entry["report"] = _tag_report(data, templates.get(name, {}), output_dir)
         entries.append(entry)
     if analysis_entries:
         labels = analysis_row_entries(output_dir, [str(entry["target_id"]) for entry in analysis_entries])
@@ -289,7 +290,7 @@ def _report_templates(output_dir: Path | None, path: object) -> Mapping:
     return {}
 
 
-def _tag_report(data: Mapping[str, object], profiles: Mapping) -> dict[str, object]:
+def _tag_report(data: Mapping[str, object], profiles: Mapping, output_dir: Path | None) -> dict[str, object]:
     def scalars(obj: object, keys: str) -> dict[str, object]:
         if not isinstance(obj, Mapping):
             return {}
@@ -304,7 +305,8 @@ def _tag_report(data: Mapping[str, object], profiles: Mapping) -> dict[str, obje
         compact.pop(SHARED_DETAILS_KEY, None)
         try:
             expanded = expand_profile(compact, profiles, copy_templates=False)
-            if stable_payload_sha256(expanded) == digest:
+            now = stable_payload_sha256(expanded)
+            if now == digest or output_dir is not None and is_row(output_dir / EMPTIED_NAME, now, digest):
                 data = expanded
         except (IndexError, TypeError, ValueError):
             pass

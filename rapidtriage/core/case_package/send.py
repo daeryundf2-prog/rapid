@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -58,7 +59,9 @@ from .contents import (
     remove_folder,
     stop_if,
 )
+from .copies import is_evidence_copy, is_export_of_rows, unknown_place
 from .databases import database_problem, is_database
+from .emptied import empty_database, empty_results
 from .images import image_notes, stale_hash
 
 _PACKED_ALREADY = frozenset(
@@ -69,6 +72,7 @@ _TEMPORARY = re.compile(
     r"\.?rapidtriage[-.].*\.(?:tmp|part|lock)|\..+\.[0-9a-f]{32}\.(?:tmp|part)|\.[0-9a-f]{12}\.part"
     r"|rapidtriage-(?:.+\.tmp\.sqlite3|search\.db\.building)(?:-wal|-shm|-journal)?", re.DOTALL
 )
+_EMPTYING = "결과에서 작은 그림 빼기"
 FAT32_LIMIT = 4 * 1024**3 - 1
 _ZERO = "0" * 64
 _OPENED_AHEAD, _OPENERS = 64, 8
@@ -108,6 +112,7 @@ class ExportPlan:
     databases: list[Member] = field(default_factory=list)
     left_out: list[dict[str, str]] = field(default_factory=list)
     extracted_bytes: int = 0
+    extracted_count: int = 0
 
     @property
     def size(self) -> int:
@@ -179,14 +184,24 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
         if extracted and taken_out and (problem := trees_unreadable(run.folder)):
             # WHY: evidence: the files of such a run are in its image alone; without it the other PC would get a case whose files are missing.
             raise PackageError(f"증거에서 꺼낸 파일을 담을 수 없습니다. {problem} 그 항목을 빼고 내보낼 수도 있습니다")
+        unknown: set[str] = set()
         for name, entry in _files(run.folder, f"runs/{number}", plan.left_out):
             inside = name.split("/", 2)[2]
             found = entry.stat(follow_symlinks=False)
             size = found.st_size
-            if taken_out and (inside + "/").startswith(taken_out + "/"):
+            in_image = bool(taken_out) and (inside + "/").startswith(taken_out + "/")
+            if in_image or is_evidence_copy(inside):
                 plan.extracted_bytes += size
-                if extracted:
-                    add(plan.members, name, entry.path, found)
+                plan.extracted_count += 1
+                if not extracted:
+                    if not in_image and (place := unknown_place(inside)):
+                        unknown.add(f"runs/{number}/{place}")
+                    continue
+            if in_image:
+                add(plan.members, name, entry.path, found)
+                continue
+            if not extracted and is_export_of_rows(inside):
+                plan.left_out.append(left_out(name, "내보낸 목록에 작은 그림이나 첨부의 내용이 있을 수 있어 담지 않음. 받는 PC에서 다시 내보낼 수 있음"))
                 continue
             # WHY: evidence: the list that the plan was made from holds the first 4 KB of every file, also when the files are to stay here.
             if only_for_one_pc(inside) or entry.name == E01_CATALOG_FILE_NAME and os.path.exists(os.path.join(os.path.dirname(entry.path), PLAN_FILE_NAME)):
@@ -211,6 +226,7 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
             except OSError as exc:
                 raise _unreadable(name, exc) from exc
             add(plan.databases if size and own_database else plan.members, name, entry.path, found)
+        plan.left_out += [left_out(name, "증거의 사본일 수 있어 담지 않음") for name in sorted(unknown)]
     for number, image in enumerate(images, start=1):
         for part in image.parts:
             add(plan.members, f"images/{number}/{part.name}", part, part.stat())
@@ -322,18 +338,48 @@ def write_package(
     package: _Package | None = None
     try:
         members = list(plan.members)
-        copied = sum(member.size for member in plan.databases)
-        total, done = copied + plan.size + plan.size // 3, 0
+        pictures = attachments = 0
+        # WHY: each byte is counted once for every time that it is read: to take the pictures out, to copy, to pack and to hash.
+        copied, again = sum(member.size for member in plan.databases), 0 if plan.extracted else 1
+        texts = again * sum(member.size for member in members if member.name.endswith((".json", ".jsonl")) and member.name.startswith("runs/"))
+        total, done = texts + (1 + again) * copied + plan.size + plan.size // 3, 0
+
+        def advance(size: int) -> None:
+            nonlocal done
+            stop_if(cancelled)
+            done += size
+            progress(_EMPTYING, done, total)
+
+        for number, run in enumerate(plan.runs, start=1) if not plan.extracted else ():
+            advance(0)
+            place, folder = f"runs/{number}/", work / f"emptied-{number}"
+            folder.mkdir()
+            results = {member.name.removeprefix(place): member for member in members if member.name.startswith(place)}
+            try:
+                made = empty_results(run.folder, results, folder, advance)
+            except (OSError, ValueError) as exc:
+                raise PackageError(f"결과에서 작은 그림을 뺄 수 없습니다({os_problem(exc)}): 처리 작업 {run.run_id}") from exc
+            pictures, attachments = pictures + made.pictures, attachments + made.attachments
+            members = [member for member in members if member.name.removeprefix(place) not in made.files or not member.name.startswith(place)]
+            members += [
+                Member(place + name, copy, (found := copy.stat()).st_size, results[name].mtime_ns if name in results else found.st_mtime_ns)
+                for name, copy in made.files.items()
+            ]
+        done = texts
         for number, (name, source, size, mtime_ns) in enumerate(plan.databases):
             stop_if(cancelled)
             progress("데이터베이스 복사", done, total)
             copy = work / f"{number}.db"
             try:
                 copy_database(source, copy)
+                if not plan.extracted:
+                    done += size
+                    empty_database(copy, functools.partial(_part_done, progress, done, size, total), cancelled)
                 problem = database_problem(copy, cancelled)
             except OSError as exc:
                 raise _unreadable(name, exc) from exc
-            except sqlite3.Error:
+            except (sqlite3.Error, zlib.error, ValueError):
+                stop_if(cancelled)
                 problem = "데이터베이스를 읽을 수 없음"
             if problem:
                 # WHY: evidence: the other PC refuses such a database, and there the examiner can do nothing about it.
@@ -351,6 +397,7 @@ def write_package(
         packed = {member.name for member in members}
         head = {
             "kind": KIND, "format": FORMAT, "version": __version__, "created_at": created_at, "actor": actor, "extracted_files": plan.extracted,
+            "copies_left_out": {"files": 0 if plan.extracted else plan.extracted_count, "size": 0 if plan.extracted else plan.extracted_bytes, "pictures": pictures, "attachments": attachments},
             "case_number": str(plan.case["case"]["case_number"]),  # type: ignore[index]
             "evidence": len(plan.case["evidence"]),  # type: ignore[arg-type]
             "runs": [{"folder": f"runs/{number}", "run_id": run.run_id, "evidence": run.evidence, "earlier": list(run.earlier)} for number, run in enumerate(plan.runs, start=1)],
@@ -371,7 +418,7 @@ def write_package(
         package = _Package(temporary, manifest())
         for _piece in package.add(CASE_NAME, [case], packed=False):
             pass
-        done = copied
+        done = texts + (1 + again) * copied
         digests: dict[str, tuple[int, str]] = {}
         streams = {f"images/{number}": hashlib.sha256() for number in range(1, len(plan.images) + 1)}
         with closing(_read_ahead(members)) as ahead:
@@ -420,7 +467,12 @@ def write_package(
     except PackageError as exc:
         # WHY: evidence: the case file is complete here; the copies of its databases that stayed are named, not taken for a failure.
         notes.append(str(exc))
-    return {"path": str(destination), "size": size, "sha256": whole.hexdigest(), "files": len(entries), "left_out": plan.left_out, "notes": notes}
+    return {"path": str(destination), "size": size, "sha256": whole.hexdigest(), "files": len(entries), "left_out": plan.left_out, "notes": notes,
+            "pictures_left_out": pictures, "attachments_left_out": attachments}
+
+
+def _part_done(progress: Progress, start: int, size: int, total: int, part: float) -> None:
+    progress(_EMPTYING, start + int(size * part), total)
 
 
 def _put_in_place(made: Path, destination: Path) -> None:
