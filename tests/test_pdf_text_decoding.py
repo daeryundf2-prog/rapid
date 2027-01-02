@@ -132,6 +132,20 @@ class ContentTests(unittest.TestCase):
 
 
 class DocumentStructureTests(unittest.TestCase):
+    def test_saved_graphics_state_restores_font_and_size_across_streams(self) -> None:
+        page = b"<< /Type /Page /Contents [4 0 R 7 0 R 8 0 R 9 0 R 10 0 R] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>"
+        alternate = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [49 /nine] >> >>"
+        parts = (
+            b"BT /F1 12 Tf 20 700 Td (Amount) Tj ET ",
+            b"q ",
+            b"BT /F2 72 Tf 20 600 Td (1) Tj ET q BT /F1 12 Tf 20 500 Td (1) Tj ET Q BT 20 400 Td (1) Tj ET ",
+            b"Q ",
+            b"BT 20 380 Td (1000) Tj ET",
+        )
+        streams = {number: stream(part) for number, part in zip((4, 7, 8, 9, 10), parts, strict=True)}
+        found = extract(pdf({3: page, 5: WIN_FONT, 6: alternate, **streams}))
+        self.assertEqual(found.text, "Amount\n9\n1\n9\n1000")
+
     def test_pages_and_fonts_inside_an_object_stream(self) -> None:
         """7.5.7: every object but the content streams lies in one compressed object stream."""
         members = {

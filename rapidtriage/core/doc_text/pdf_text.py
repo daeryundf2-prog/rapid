@@ -18,7 +18,13 @@ from .decoding import (
 from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge
 from .ole import read_document_bytes
 from .pdf_document import _PDF_NOT_TEXT_RE, _PDF_PAGE_RE, _PdfDocument
-from .pdf_fonts import _UNKNOWN_FONT, _pdf_font_map, _pdf_global_font_map, _PdfFont
+from .pdf_fonts import (
+    _UNKNOWN_FONT,
+    _pdf_font_map,
+    _pdf_global_font_map,
+    _PdfFont,
+    _UnknownFont,
+)
 from .pdf_syntax import (
     _PDF_REF_RE,
     _pdf_dict_value,
@@ -99,14 +105,13 @@ class _TextLayout:
 def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
     """Tokens of the streams one page or form is divided into; None stands for a stream that cannot be read.
 
-    A stream without text operators (long vector drawings) is not tokenized unless a text object
-    or font of an earlier stream reaches into it."""
+    A stream of vector drawings can still save or restore the font for later text."""
     in_text = False
     for content in contents:
         if content is None:
             in_text = True
             continue
-        if not in_text and b"BT" not in content and b"Tf" not in content and b"Do" not in content:
+        if not in_text and not any(op in content for op in (b"BT", b"Tf", b"Do", b"q", b"Q")):
             continue
         position = unclosed = 0
         while match := _PDF_TOKEN_RE.search(content, position):
@@ -131,7 +136,8 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
 def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont,
                       draw: Callable[[bytes], str] | None = None) -> str:
     layout = _TextLayout()
-    font: object = default_font
+    font: _PdfFont | _UnknownFont = default_font
+    saved_fonts: list[tuple[_PdfFont | _UnknownFont, float]] = []
     operands: list[bytes] = []
     for token in _pdf_content_tokens(contents):
         first = token[:1]
@@ -142,7 +148,11 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
             continue
         operator = token
         numbers = [_pdf_number(item) for item in operands]
-        if operator == b"BT":
+        if operator == b"q":
+            saved_fonts.append((font, layout.font_size))
+        elif operator == b"Q" and saved_fonts:
+            font, layout.font_size = saved_fonts.pop()
+        elif operator == b"BT":
             layout.begin_text()
         elif operator == b"Do" and draw and operands:
             form = draw(_pdf_name(operands[-1].lstrip(b"/")))
@@ -166,12 +176,12 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
                 layout.newline()
             strings = [item for item in operands if item[:1] in (b"(", b"<")]
             if strings:
-                layout.show(font.decode(_pdf_string_bytes(strings[-1])))  # type: ignore[attr-defined]
+                layout.show(font.decode(_pdf_string_bytes(strings[-1])))
         elif operator == b"TJ":
             parts: list[str] = []
             for item in operands:
                 if item[:1] in (b"(", b"<"):
-                    parts.append(font.decode(_pdf_string_bytes(item)))  # type: ignore[attr-defined]
+                    parts.append(font.decode(_pdf_string_bytes(item)))
                 else:
                     value = _pdf_number(item)
                     if value is not None and value < -200:
