@@ -40,6 +40,28 @@ class MobileChatDatabaseTests(unittest.TestCase):
                 for key in ("whatsapp_parser_manifest", "messenger_export_framework_manifest"):
                     self.assertEqual(details[key]["large_data_controls"]["table_inventory_capped"], bool(skipped))
 
+    def test_priority_by_name_does_not_displace_a_message_table_identified_by_columns(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("BEGIN")
+            for index in range(MAX_SQLITE_TABLES - 1):
+                connection.execute(f"CREATE TABLE aux{index} (id INTEGER)")
+            connection.execute("CREATE TABLE history (chat_id, body)")
+            connection.execute("INSERT INTO history VALUES (1, '대화')")
+            connection.execute("CREATE TABLE message (id INTEGER)")
+        details = collect_chat_app_database_inventory(self.path).details
+        rows = {t["table"]: t["row_count"] for t in details["table_summaries"] if t["message_table_candidate"]}
+        self.assertEqual(rows, {"history": 1, "message": 0})
+        self.assertEqual(len(details["table_summaries"]), MAX_SQLITE_TABLES)
+
+    def test_exact_message_name_stays_ahead_of_similar_table_names(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("BEGIN")
+            for index in range(MAX_SQLITE_TABLES):
+                connection.execute(f"CREATE TABLE aux_message{index} (id INTEGER)")
+            connection.execute("CREATE TABLE message (chat_id, body)")
+        details = collect_chat_app_database_inventory(self.path).details
+        self.assertIn("message", details["whatsapp_database_review_profile"]["message_table_candidates"])
+
     def test_wide_message_table_counts_all_columns_and_finds_late_jid(self) -> None:
         with closing(sqlite3.connect(self.path)) as connection:
             columns = ", ".join(f"field{i}" for i in range(50))
@@ -47,6 +69,7 @@ class MobileChatDatabaseTests(unittest.TestCase):
         details = collect_chat_app_database_inventory(self.path).details
         citation = details["messenger_export_framework_manifest"]["table_citations"][0]
         self.assertEqual(citation["column_count"], 51)
+        self.assertEqual(len(details["table_summaries"][0]["columns"]), 50)
         self.assertEqual(len(citation["columns_sample"]), 20)
         review = details["whatsapp_parser_manifest"]["database_review"]
         self.assertEqual(review["jid_table_candidates"], ["messages"])

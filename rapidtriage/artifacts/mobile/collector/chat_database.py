@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -33,6 +34,35 @@ from ..messengers import (
 )
 from .records import build_record
 
+_PARTICIPANT_COLUMN = re.compile("sender|author|from|user|contact|jid")
+_MEDIA_COLUMN = re.compile("media|attach|file|path|thumb")
+
+
+def _inventory_names(connection: sqlite3.Connection, tables: list[str], profile: tuple[str, ...]) -> list[str]:
+    """Make room for late message tables without dropping earlier matches found by their columns."""
+    if len(tables) <= MAX_SQLITE_TABLES:
+        return tables
+
+    def priority(name: str) -> int:
+        if name.lower() in profile:
+            return 0
+        return 1 if chat_table_is_message_candidate(name, (), profile) else 2
+
+    selected = sorted(tables[:MAX_SQLITE_TABLES], key=priority)
+    late = sorted(tables[MAX_SQLITE_TABLES:], key=priority)
+    # Only probe a schema when it would otherwise be displaced. Count rows for at most the selected tables.
+    added = 0
+    for index in reversed(range(len(selected))):
+        name = selected[index]
+        if added == len(late) or priority(name) <= priority(late[added]):
+            break
+        columns = sqlite_columns(connection, name)
+        if not columns or chat_table_is_message_candidate(name, columns, ()):
+            continue
+        selected[index] = late[added]
+        added += 1
+    return sorted(selected, key=priority)
+
 
 def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None) -> ArtifactRecord:
     service = detect_chat_service({}, hint if hint is not None else Path(path.name)) or "Mobile chat app"
@@ -55,13 +85,9 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
             profile_tables = chat_profile_message_tables(service)
             tables = sqlite_table_names(connection)
             validation["opened_readonly"] = True
-            if len(tables) > MAX_SQLITE_TABLES:
-                tables_skipped = len(tables) - MAX_SQLITE_TABLES
-                tables.sort(key=lambda name: (
-                    name.lower() not in profile_tables,
-                    not chat_table_is_message_candidate(name, (), profile_tables),
-                ))
-            for table_name in tables[:MAX_SQLITE_TABLES]:
+            selected = _inventory_names(connection, tables, profile_tables)
+            tables_skipped = len(tables) - len(selected)
+            for table_name in selected:
                 errors: list[sqlite3.Error] = []
                 columns = sqlite_columns(connection, table_name, errors=errors)
                 row_count = sqlite_row_count(connection, table_name, errors=errors)
@@ -70,6 +96,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
                 is_message_candidate = chat_table_is_message_candidate(table_name, columns, profile_tables)
                 if is_message_candidate:
                     validation["message_table_candidate_count"] = int(validation["message_table_candidate_count"]) + 1
+                names = [(column, column.lower()) for column in columns]
                 table_summaries.append(
                     {
                         "table": table_name,
@@ -77,17 +104,9 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
                         **({"sqlite_error": str(errors[0])[:240]} if errors else {}),
                         "columns": columns,
                         "message_table_candidate": is_message_candidate,
-                        "timestamp_column_candidates": [column for column in columns if "time" in column.lower() or "date" in column.lower()][:10],
-                        "participant_column_candidates": [
-                            column
-                            for column in columns
-                            if any(token in column.lower() for token in ("sender", "author", "from", "user", "contact", "jid"))
-                        ][:10],
-                        "media_column_candidates": [
-                            column
-                            for column in columns
-                            if any(token in column.lower() for token in ("media", "attach", "file", "path", "thumb"))
-                        ][:10],
+                        "timestamp_column_candidates": [column for column, lower in names if "time" in lower or "date" in lower][:10],
+                        "participant_column_candidates": [column for column, lower in names if _PARTICIPANT_COLUMN.search(lower)][:10],
+                        "media_column_candidates": [column for column, lower in names if _MEDIA_COLUMN.search(lower)][:10],
                     }
                 )
     except sqlite3.Error as error:
@@ -121,7 +140,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
         validation["tables_skipped"] = tables_skipped
         for profile in reviews.values():
             profile.update(table_count=len(tables), tables_skipped=tables_skipped)
-    return build_record(
+    record = build_record(
         path,
         artifact_type="mobile-chat-database",
         source_index=0,
@@ -154,3 +173,10 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
             "reporting_guidance": "Use this row to decide which authorized export/database needs app-specific validation before report-grade conclusions.",
         },
     )
+    # Service manifests and citations need the entire schema, but the exported sample stays bounded.
+    for summary in table_summaries:
+        columns = summary["columns"]
+        if isinstance(columns, list) and len(columns) > 50:
+            summary["column_count"] = len(columns)
+            summary["columns"] = columns[:50]
+    return record
