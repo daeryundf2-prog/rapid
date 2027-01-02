@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -89,6 +90,23 @@ class JoinedViewTests(unittest.TestCase):
                 self.check(programs, activities, reason)
                 self.write()
                 self.check(2, 1, None)
+
+    def test_cached_views_notice_when_only_the_rows_file_changes(self) -> None:
+        self.check(2, 1, None)
+        self.assertEqual(self.get("/pc-info")["unreadable_outputs"], [])
+        whole = self.records.read_bytes()
+        stamp = self.records.stat().st_mtime_ns
+        replacement = self.records.with_suffix(".new")
+        replacement.write_bytes(whole.replace(b"Synthetic", b"Different"))
+        os.utime(replacement, ns=(stamp, stamp))
+        replacement.replace(self.records)
+        self.assertIn("Different", str(self.get("/installed-programs/rows")["rows"]))
+        self.records.unlink()
+        self.check(0, 0, "행 파일이 없습니다")
+        self.assertEqual([item["kind"] for item in self.get("/pc-info")["unreadable_outputs"]], [KIND])
+        self.records.write_bytes(whole)
+        self.check(2, 1, None)
+        self.assertEqual(self.get("/pc-info")["unreadable_outputs"], [])
 
     def test_a_rows_file_that_comes_back_is_read_again(self) -> None:
         whole = self.records.read_bytes()

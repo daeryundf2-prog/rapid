@@ -11,9 +11,8 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Mapping
-from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 
 from ...core.jobs import RunJobStore
 from ...core.user_activity import (
@@ -26,32 +25,27 @@ from ...core.user_activity import (
 )
 from .analyses import run_scope
 from .helpers import get_job, get_output_path
-from .unread_outputs import mark_unread_node, recorded_rows, unread_list
+from .unread_outputs import (
+    ArtifactSignature,
+    artifact_signature,
+    mark_unread_node,
+    recorded_rows,
+    unread_list,
+)
 
 ACCOUNT_KIND = "windows-os-account"
 
 
 # WHY: one scan of a large run's artifact evidence took tens of seconds, and /tree asks on every load.
-_ACTIVITY_CACHE: dict[str, tuple[tuple[tuple[str, int, int], ...], list[ActivityRow], dict[str, str]]] = {}
+_ACTIVITY_CACHE: dict[str, tuple[ArtifactSignature, list[ActivityRow], dict[str, str]]] = {}
 _ACTIVITY_CACHE_LOCK = threading.Lock()
 _ACTIVITY_CACHE_MAX = 4
-
-
-def _output_signature(store: RunJobStore, run_id: str) -> tuple[tuple[str, int, int], ...]:
-    signature: list[tuple[str, int, int]] = []
-    for kind in (ACCOUNT_KIND, *ARTIFACT_ACTION_MAP):
-        try:
-            stat = Path(get_output_path(store, run_id, f"artifacts_{kind}")).stat()
-        except (HTTPException, OSError, TypeError):
-            continue
-        signature.append((kind, stat.st_mtime_ns, stat.st_size))
-    return tuple(signature)
 
 
 def _activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityRow], dict[str, str], dict[str, str]]:
     """Every classifiable row of the run's known artifact kinds, the run's SID->name map, and why a kind
     could not be read (``{kind: reason}``)."""
-    signature = _output_signature(store, run_id)
+    signature = artifact_signature((ACCOUNT_KIND, *ARTIFACT_ACTION_MAP), lambda kind: get_output_path(store, run_id, f"artifacts_{kind}"))
     with _ACTIVITY_CACHE_LOCK:
         cached = _ACTIVITY_CACHE.get(run_id)
         if cached is not None and cached[0] == signature:
@@ -59,7 +53,6 @@ def _activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityRow], 
     unread: dict[str, str] = {}
     activity_rows, sid_name_map = _scan_activity_rows(store, run_id, unread)
     if unread:
-        # WHY: a rows file that comes back does not change the signature, so evidence read in part is never cached.
         return activity_rows, sid_name_map, unread
     with _ACTIVITY_CACHE_LOCK:
         _ACTIVITY_CACHE.pop(run_id, None)

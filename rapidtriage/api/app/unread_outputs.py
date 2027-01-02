@@ -11,14 +11,14 @@ import json
 import mmap
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
 
-from ...core.artifact_profiles import payload_record_count
+from ...core.artifact_profiles import payload_record_count, read_artifact_output_head
 from ...core.jobs import RunJobStore, read_output_json
 from ...core.run_summary_file import has_rows, unopened_row_outputs
 from .helpers import get_output_path
@@ -61,6 +61,33 @@ def _rows_members(path: Path, _revision: Revision) -> Mapping[str, object]:
                 found[member[1].decode()] = json.loads(member[2])
             position = data.find(b'\n  "records_', position + 1)
         return found
+
+
+ArtifactSignature = tuple[tuple[str, Path, Revision], ...]
+
+
+@lru_cache(maxsize=1024)
+def _records_reference(path: Path, revision: Revision) -> dict[str, object]:
+    head = read_output_json(path) if revision[2] <= PARSED_MAX_BYTES else read_artifact_output_head(path)
+    if not isinstance(head, Mapping):
+        raise ValueError(CUT_OFF)
+    return {key: head[key] for key in ("records_file", "records_path") if key in head}
+
+
+def artifact_signature(kinds: Iterable[str], output_path: Callable[[str], str | Path]) -> ArtifactSignature:
+    """A joined view depends on the output headers and the separate rows they name."""
+    signature: list[tuple[str, Path, Revision]] = []
+    for kind in kinds:
+        try:
+            path = Path(output_path(kind))
+            revision = file_revision(path.stat())
+            signature.append((kind, path, revision))
+            records = jsonl_records_path(_records_reference(path, revision), path)
+            if records is not None:
+                signature.append((kind, records, file_revision(records.stat())))
+        except (HTTPException, OSError, ValueError, RecursionError):
+            continue
+    return tuple(signature)
 
 
 def _file_problem(path: Path) -> str | None:
