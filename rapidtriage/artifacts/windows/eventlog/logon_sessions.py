@@ -144,6 +144,9 @@ def _account_groups(records: Sequence[ArtifactRecord]) -> Iterable[list[Artifact
             domain = first_data_text(mapping_field(details, "data"), "SubjectDomainName") or domain
         identities.append((str(details.get("user_sid") or "").casefold(), _identity_value(domain).casefold()))
 
+    if len(set(identities)) == 1:
+        return [list(records)]
+
     # Only live events decide which aliases and incomplete identities are unambiguous.
     live = {identity for record, identity in zip(records, identities) if is_active_event_record(record.details)}
     known = live or set(identities)
