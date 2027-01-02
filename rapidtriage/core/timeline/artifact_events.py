@@ -8,7 +8,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing
 from pathlib import Path
 
-from ..artifact_profiles import iter_payload_records, payload_record_count
+from ..artifact_profiles import iter_numbered_records, payload_record_count
 from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks, is_date_only
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
@@ -74,10 +74,10 @@ def iter_artifact_events(
         # in-memory copy of a potentially JSONL-backed browser history.
         with closing(sqlite3.connect("")) as visits:
             visits.execute("CREATE TABLE visit (k BLOB PRIMARY KEY, source TEXT) WITHOUT ROWID")
-            for index, row in enumerate(iter_payload_records(payload, payload_path=input_path)):
+            for index, row in iter_numbered_records(payload, payload_path=input_path, unreadable=lambda: None):
                 if index % STAGE_CHECK_EVENTS == 0 and stage_tick("브라우저 방문 대조 중", index, payload_record_count(payload)):
                     return
-                if row.get("artifact_type") != "browser-visit":
+                if row is None or row.get("artifact_type") != "browser-visit":
                     continue
                 details = row.get("details")
                 if not isinstance(details, Mapping):
@@ -222,13 +222,21 @@ def _event_rows(
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
     # the case DB's ``/artifacts/<row_index>`` locator.
     row_count = payload_record_count(payload)
-    read = 0
-    for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
-        read = row_index + 1
+    held = read = 0
+
+    def unnumbered() -> None:
+        nonlocal held
+        held += 1
+
+    for row_index, artifact in iter_numbered_records(payload, payload_path=input_path, unreadable=unnumbered):
+        held += 1
         if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
             f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
         ):
             return
+        if artifact is None:
+            continue
+        read += 1
         artifact_type = str(artifact.get("artifact_type", "artifact"))
         details = artifact.get("details")
         if not isinstance(details, dict):
@@ -252,8 +260,8 @@ def _event_rows(
                 stats.aggregate_types_skipped[artifact_type] += 1
         else:
             yield row
-    if stats is not None and read < row_count:
-        stats.missing_artifact_rows[kind] += row_count - read
+    if stats is not None and (missing := max(row_count, held) - read) > 0:
+        stats.missing_artifact_rows[kind] += missing
     for rows in waiting.values():
         yield from rows
 

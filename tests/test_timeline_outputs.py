@@ -78,7 +78,8 @@ def test_short_stream_survives_in_the_timeline_and_is_disclosed(tmp_path: Path) 
     root.mkdir()
     artifacts = tmp_path / "artifacts.json"
     artifacts.write_text('{"command":"artifacts","record_count":3,"records_file":"rows.jsonl"}', encoding="utf-8")
-    (tmp_path / "rows.jsonl").write_text('{"artifact_type":"usn-record","details":{"timestamp":"2024-01-01T01:00:00Z"}}\n', encoding="utf-8")
+    row = '{"artifact_type":"usn-record","details":{"timestamp":"2024-01-01T01:00:00Z"}}'
+    (tmp_path / "rows.jsonl").write_text(f"{row}\n{row[:50]}", encoding="utf-8")
     output = tmp_path / "out.json"
     assert main(["timeline", str(root), "--artifacts", str(artifacts), "--output", str(output)]) == 0
     payload = json.loads(output.read_text(encoding="utf-8"))
@@ -91,14 +92,11 @@ def test_short_stream_survives_in_the_timeline_and_is_disclosed(tmp_path: Path) 
     assert "2행" in step["warning_messages"][0]
 
 
-@pytest.mark.parametrize("rows", [None, b'{"artifact_type":', b"\xff"])
-def test_unreadable_record_stream_leaves_previous_timeline_intact(tmp_path: Path, rows: bytes | None) -> None:
+def test_missing_record_stream_leaves_previous_timeline_intact(tmp_path: Path) -> None:
     root = tmp_path / "evidence"
     root.mkdir()
     artifacts = tmp_path / "artifacts.json"
     artifacts.write_text('{"command":"artifacts","record_count":2,"records_file":"rows.jsonl"}', encoding="utf-8")
-    if rows is not None:
-        (tmp_path / "rows.jsonl").write_bytes(rows)
     output = tmp_path / "out.json"
     output.write_bytes(b"previous")
     with pytest.raises(SystemExit) as error:

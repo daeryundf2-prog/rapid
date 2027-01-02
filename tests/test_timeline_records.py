@@ -1,7 +1,9 @@
+import json
 from pathlib import Path
 
 import pytest
 
+from rapidtriage.core.artifact_profiles import read_payload_record
 from rapidtriage.core.timeline import (
     TimelineBuilder,
     TimelineStats,
@@ -55,6 +57,27 @@ def test_timeline_keeps_readable_records_and_counts_missing_rows(tmp_path: Path,
     assert event["timestamp_kind"] == "change"
     assert stats.as_dict()["missing_artifact_row_count"] == 1
     assert stats.row_truncation_disclosure()["windows-filesystem"]["missing_rows"] == 1
+
+
+@pytest.mark.parametrize("recorded", [4, None])
+@pytest.mark.parametrize("damaged", [b'{"artifact_type":"browser-visit","det', b'{"artifact_type":"browser-visit","path":"\xff"}', b"[]"])
+@pytest.mark.parametrize("last", [True, False])
+def test_a_damaged_record_costs_only_itself(tmp_path: Path, last: bool, damaged: bytes, recorded: int | None) -> None:
+    lines = [
+        json.dumps({"artifact_type": "browser-visit", "path": "History", "details": {"visited_at": f"2024-05-01T0{hour}:00:00Z"}}).encode()
+        for hour in (1, 2, 3)
+    ]
+    lines.insert(3 if last else 1, damaged)
+    records = tmp_path / "자료.jsonl"
+    records.write_bytes(b"\n".join(lines))
+    payload = {"kind": "browser", "records_file": records.name, **({"record_count": recorded} if recorded else {})}
+    stats = TimelineStats()
+    events = extract_artifact_events(payload, tmp_path / "artifacts.json", stats=stats)
+    assert [event["timestamp"][11:13] for event in events] == ["01", "02", "03"]
+    assert stats.as_dict()["missing_artifact_row_count"] == 1
+    for event in events:
+        row = read_payload_record(payload, event["details"]["source_record"]["row_index"], payload_path=tmp_path / "artifacts.json")
+        assert row["details"]["visited_at"][11:13] == event["timestamp"][11:13]
 
 
 @pytest.mark.parametrize("order", ["EAB", "AEB", "ABE"])

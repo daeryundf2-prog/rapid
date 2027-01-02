@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from itertools import islice
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -14,6 +14,7 @@ from ..json_stream import (
     iter_array_items,
     iter_jsonl_bytes,
     iter_jsonl_items,
+    iter_jsonl_rows,
     open_json,
 )
 from .expansion import _merge_profile_level, expand_profile
@@ -115,6 +116,33 @@ def iter_payload_records(
             yield expand_profile(row, profiles, copy_templates=False, native=native)
         else:
             yield row
+
+
+def iter_numbered_records(
+    payload: Mapping[str, object], *, payload_path: Path | str | None = None, unreadable: Callable[[], None]
+) -> Iterator[tuple[int, dict[str, object] | None]]:
+    """``(index, row)`` of every artifact row as ``/artifacts/<index>`` locators count them; ``None`` for a record without a row.
+
+    A damaged record, such as the last line of a file whose writing was cut off, costs only itself.
+    ``unreadable`` is called for a line that takes no index.
+    """
+    profiles = payload.get(PROFILES_PAYLOAD_KEY)
+    profiles = profiles if isinstance(profiles, Mapping) else None
+    native = payload_row_kernels(payload) if profiles else None
+    records_path = resolve_records_path(payload, payload_path)
+    inline = payload.get("artifacts")
+    rows: Iterable[tuple[int, object]] = (
+        iter_jsonl_rows(records_path, unreadable=unreadable)
+        if records_path is not None
+        else enumerate(inline if isinstance(inline, list) else [])
+    )
+    for index, row in rows:
+        if not isinstance(row, dict):
+            yield index, None
+        elif profiles and row.get(PROFILE_REF_KEY):
+            yield index, expand_profile(row, profiles, copy_templates=False, native=native)
+        else:
+            yield index, row
 
 
 def read_payload_record(
