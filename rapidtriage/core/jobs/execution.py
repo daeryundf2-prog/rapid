@@ -52,7 +52,10 @@ def job_progress_view(job: RunJob) -> dict[str, object] | None:
         return None
     output_dir = job.output_dir()
     progress = load_run_progress_view(output_dir) if output_dir is not None else None
-    if job.status in ACTIVE_JOB_STATUSES and not progress_belongs_to_job(progress, job):
+    # A failed start can leave the previous writer's progress in place. Imports
+    # have their own catalog ID, independent of the writer named in the file.
+    check_owner = job.status in ACTIVE_JOB_STATUSES or (job.origin == "web" and progress and progress.get("run_id"))
+    if check_owner and not progress_belongs_to_job(progress, job):
         return None
     return progress
 

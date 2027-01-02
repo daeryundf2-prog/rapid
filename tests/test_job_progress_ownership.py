@@ -52,6 +52,8 @@ def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
     from fastapi.testclient import TestClient
 
     from rapidtriage.api.app import create_app
+    from rapidtriage.core.run.persist import CASE_DB_FILE_NAME
+    from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
     from tests import crash_log_sandbox  # noqa: F401
 
     root, out = tmp_path / "증거", tmp_path / "결과"
@@ -70,15 +72,70 @@ def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
     imported = store.import_completed_run(out).run_id
     second = run("나.txt")
     store._executor.shutdown()
+    (out / "rapidtriage-lazy-tree-stats.json").write_text('{"files_read":27}', encoding="utf-8")
+    (out / CASE_DB_FILE_NAME).touch()
+    (out / INDEX_FILE_NAME).touch()
     client = TestClient(create_app(RunJobStore(state_path=state), require_auth=False))
     path = "/api/runs/{}/outputs/docs/file"
     current = client.get(path.format(second))
     assert current.status_code == 200
     assert "나.txt" in str(current.json())
+    rows = {row["run_id"]: row for row in client.get("/api/runs").json()["runs"]}
+    assert rows[second]["direct_read"]["files_read"] == 27
+    assert rows[second]["cross_case_eligible"] and rows[second]["search_index_available"]
     for earlier in (first, imported):
         assert client.get(path.format(earlier)).status_code == 409
         assert client.get(f"/api/runs/{earlier}/docs").status_code == 409
         assert client.get(f"/api/runs/{earlier}/plan").json()["superseded_by"] == second
+        for row in (rows[earlier], client.get(f"/api/runs/{earlier}").json()):
+            assert "direct_read" not in row
+            assert not row["case_db_available"] and not row["cross_case_eligible"]
+            assert not row["search_index_available"]
+
+
+def test_claim_matches_folder_aliases_and_leaves_other_folders_alone(tmp_path):
+    store = RunJobStore()
+    out = tmp_path / "결과"
+    out.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(out, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory links are unavailable")
+    for name, path in (("same", alias), ("other", tmp_path), ("missing", tmp_path / "gone")):
+        request = RunRequest(str(tmp_path), "fraud", str(path))
+        store._jobs[name] = RunJob(name, request, status="interrupted")
+    store._claim_outputs("new", out)
+    assert store.get("same").superseded_by == "new"
+    assert store.get("other").superseded_by is None
+    assert store.get("missing").superseded_by is None
+
+
+def test_failed_preparation_does_not_transfer_the_previous_run(tmp_path):
+    from rapidtriage.api.app.routes_runs.lifecycle import _folder_fields
+
+    out = tmp_path / "결과"
+    out.mkdir()
+    (out / "rapidtriage-lazy-tree-stats.json").write_text('{"files_read":1}', encoding="utf-8")
+    request = RunRequest(str(tmp_path), "fraud", str(out), rules=str(tmp_path / "missing.json"))
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+    store._jobs["old"] = RunJob("old", request, status="cancelled", started_at="2026-01-01T00:00:00Z")
+    progress = RunProgress(out, run_id="old", heartbeat_interval=0)
+    progress.start(stage="files")
+    progress.set_plan(build_run_plan(mode="fraud"))
+    progress.task_finished("files", status="completed")
+    progress.finish(status="cancelled")
+    job = store.retry("old", resume=True)
+    store._executor.shutdown()
+    assert job.status == "failed"
+    reopened = RunJobStore(state_path=state)
+    assert reopened.get("old").superseded_by is None
+    assert "files" in reopened.provisional_outputs("old")
+    assert not reopened.provisional_outputs(job.run_id)
+    assert reopened.progress_view(job.run_id) is None
+    assert _folder_fields(reopened.get("old"))["direct_read"]["files_read"] == 1
+    assert "direct_read" not in _folder_fields(reopened.get(job.run_id))
 
 
 @pytest.mark.parametrize("stop", ["cancel", "shutdown", "restart"])

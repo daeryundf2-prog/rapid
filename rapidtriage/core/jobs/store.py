@@ -650,11 +650,11 @@ class RunJobStore:
         else:
             append_jsonl(log_path, records)
 
-    def _release_queued_locked(self, job: RunJob) -> None:
+    def _release_unclaimed_locked(self, job: RunJob) -> None:
         future = self._futures.get(job.run_id)
-        if future is not None:
+        if job.status == "queued" and future is not None:
             future.cancel()
-        # A queued resume reserved the folder but never wrote to it.
+        # A resume reserved the folder but never reached its first write.
         previous = self._jobs.get(job.retry_of_run_id) if job.retry_of_run_id else None
         if previous is not None and previous.superseded_by == job.run_id:
             previous.superseded_by = None
@@ -685,7 +685,7 @@ class RunJobStore:
                 job, event_type="cancel-requested", status=job.status, message="Cancellation requested", details={"actor": by or "web"}
             )
             if job.status == "queued":
-                self._release_queued_locked(job)
+                self._release_unclaimed_locked(job)
                 job.cancellation_requested = True
                 job.status = "cancelled"
                 job.completed_at = now_iso()
@@ -735,7 +735,7 @@ class RunJobStore:
             for job in self._jobs.values():
                 if job.status != "queued":
                     continue
-                self._release_queued_locked(job)
+                self._release_unclaimed_locked(job)
                 job.status = "interrupted"
                 job.error = SHUTDOWN_INTERRUPTED_MESSAGE
                 job.error_type = "ServerShutdown"
@@ -841,11 +841,26 @@ class RunJobStore:
 
     def _claim_outputs(self, run_id: str, folder: Path) -> None:
         """Retire earlier views before the first write, after the run passed its input and folder checks."""
+        target = folder.stat()
+
+        def same_folder(job: RunJob) -> bool:
+            # The target exists now. One stat follows aliases without resolving
+            # every component of every historical path under the queue lock.
+            raw = (job.summary or {}).get("output_dir") or job.request.output_dir
+            try:
+                if isinstance(raw, str) and raw and target.st_ino:
+                    return os.path.samestat(target, os.stat(os.path.expanduser(raw)))
+            except (FileNotFoundError, ValueError):
+                return False
+            except OSError:
+                pass
+            path = job.output_dir()
+            return path is not None and _same_dir(path, folder)
+
         with self._lock:
             earlier = [
                 job for job in self._jobs.values()
-                if job.run_id != run_id and not job.superseded_by
-                and (path := job.output_dir()) is not None and _same_dir(path, folder)
+                if job.run_id != run_id and not job.superseded_by and same_folder(job)
             ]
             if not earlier:
                 return
@@ -870,19 +885,29 @@ class RunJobStore:
             try:
                 self._write_state_locked()
             except Exception as exc:
+                self._release_unclaimed_locked(job)
                 self._fail_locked(job, exc, step="prepare")
                 raise
             _LOG.info("run %s started: mode=%s resume=%s", run_id, job.request.mode, job.request.resume)
+        claimed = False
+
+        def claim_outputs(folder: Path) -> None:
+            nonlocal claimed
+            self._claim_outputs(run_id, folder)
+            claimed = True
+
         try:
             self._mark_step(run_id, "prepare", "completed", message="Run request accepted")
             self._mark_step(run_id, "triage", "running", message="Executing triage workflow")
             # Control requests written after submission (a quick "모두 취소") apply to this run.
             summary = execute_run_request(
                 job.request, run_id=run_id, control_since=job.created_at,
-                on_output_claimed=functools.partial(self._claim_outputs, run_id),
+                on_output_claimed=claim_outputs,
             )
         except Exception as exc:
             with self._lock:
+                if not claimed:
+                    self._release_unclaimed_locked(job)
                 self._fail_locked(job, exc, step="triage")
             raise
         plan = summary.get("plan") if isinstance(summary, Mapping) else None
@@ -1014,7 +1039,7 @@ class RunJobStore:
         for job in jobs.values():
             if job.status in ACTIVE_JOB_STATUSES:
                 if job.status == "queued":
-                    self._release_queued_locked(job)
+                    self._release_unclaimed_locked(job)
                 # Plan P2 §3.2: a run the server was executing when it stopped
                 # is "중단됨"; "이어서 실행" (retry resume) reuses its completed tasks.
                 job.status = "interrupted"
