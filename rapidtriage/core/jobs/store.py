@@ -685,6 +685,16 @@ class RunJobStore:
             previous.superseded_by = None
             previous.updated_at = now_iso()
 
+    def _cancel_before_execution_locked(self, job: RunJob) -> None:
+        self._release_unclaimed_locked(job)
+        job.cancellation_requested = True
+        job.status = "cancelled"
+        job.completed_at = now_iso()
+        job.updated_at = job.completed_at
+        job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
+        append_job_transition(job, event_type="job-cancelled", status="cancelled", step="prepare", message="Canceled before execution")
+        self._save_settled_locked(job)
+
     def cancel(self, run_id: str, *, by: str | None = None) -> RunJob:
         """"모두 취소": a queued run never starts; a running one gets ``cancel_all`` (control file).
 
@@ -710,13 +720,9 @@ class RunJobStore:
                 job, event_type="cancel-requested", status=job.status, message="Cancellation requested", details={"actor": by or "web"}
             )
             if job.status == "queued":
-                self._release_unclaimed_locked(job)
-                job.cancellation_requested = True
-                job.status = "cancelled"
-                job.completed_at = now_iso()
-                job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
-                append_job_transition(job, event_type="job-cancelled", status="cancelled", step="prepare", message="Canceled before execution")
-            elif job.status == "running":
+                self._cancel_before_execution_locked(job)
+                return job
+            if job.status == "running":
                 control_dir = job.output_dir()
                 try:
                     if control_dir is None:
@@ -910,6 +916,9 @@ class RunJobStore:
             job.started_at = now_iso()
             job.updated_at = job.started_at
             append_job_transition(job, event_type="job-running", status="running", message="Worker started")
+            if job.cancellation_requested:
+                self._cancel_before_execution_locked(job)
+                return {}
             try:
                 self._write_state_locked()
             except Exception as exc:
