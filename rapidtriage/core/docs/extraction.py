@@ -76,7 +76,7 @@ UNREAD_OUTLOOK_FILE = "outlook-file-strings"
 """``extraction_method`` of a .msg file whose item could not be read: its text is the strings found in it."""
 MAX_ATTACHED_MAIL_DEPTH = 4
 DOCUMENT_READ_ERRORS = (
-    OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
+    OSError, ValueError, ET.ParseError, struct.error, LookupError,
     # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
     # compression and encrypted members raise RuntimeError or a subclass instead.
     zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
