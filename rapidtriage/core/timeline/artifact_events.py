@@ -134,9 +134,6 @@ def _artifact_events(
                 continue
             timestamp, timezone, source_timezone = normalized
             date_only = is_date_only(detail_event["timestamp"])
-            listed = None
-            if mft_records is not None and artifact_type == "mft-record" and timezone == "UTC" and not date_only:
-                listed = mft_records.same_event(artifact_path, details, timestamp)
             if detail_event.get("scope") == "inventory":
                 inventory.add(
                     artifact_type=artifact_type,
@@ -166,6 +163,7 @@ def _artifact_events(
                 "source_record": source_record,
                 **context,
             }
+            listed = None
             if element_identity:
                 event_details["element"] = _short(element_identity, MAX_CONTEXT_VALUE_LENGTH)
             if date_only:
@@ -180,6 +178,8 @@ def _artifact_events(
                 ticks = event_timestamp_utc_ticks(timestamp)[0]
                 if ticks is not None:
                     event_details["timestamp_utc_ticks"] = str(ticks)
+                    if mft_records is not None and artifact_type == "mft-record" and timezone == "UTC":
+                        listed = mft_records.same_event(artifact_path, details, ticks)
             event: dict[str, object] = {
                 "timestamp": timestamp,
                 "timestamp_kind": detail_event["timestamp_kind"],

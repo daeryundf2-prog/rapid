@@ -11,7 +11,7 @@ from ..provider_progress import stage_cancelled
 from .field_map import EVENTLOG_TYPES
 from .spool import EventSpool
 from .stats import TimelineStats
-from .times import _instant_key, _time_basis, has_day_precision
+from .times import _instant_key, _time_basis, event_utc_ticks, has_day_precision
 
 STAGE_CHECK_EVENTS = 1_000
 """Events or rows handled between two cancel checks of the timeline stage."""
@@ -63,7 +63,8 @@ class TimelineBuilder:
             return
         details = event.get("details")
         basis = _time_basis(event.get("timezone"), date_only=has_day_precision(event))
-        key = _event_key(str(record_key), basis, _instant_key(event.get("timestamp")))
+        ticks = event_utc_ticks(event)
+        key = _event_key(str(record_key), basis, str(ticks) if ticks is not None else _instant_key(event.get("timestamp")))
         existing = self.spool.find(key)
         if existing is None:
             self.spool.append(event, key)

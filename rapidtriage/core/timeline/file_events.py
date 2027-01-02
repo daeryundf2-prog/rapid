@@ -42,13 +42,13 @@ class ListedMftRecords:
             ticks = tuple(tick for time in times if (tick := event_timestamp_utc_ticks(time)[0]) is not None)
             self._files.setdefault((os.path.normcase(mft_path), number), (record_key, ticks))
 
-    def same_event(self, mft_path: str, details: Mapping[str, object], timestamp: str) -> str | None:
+    def same_event(self, mft_path: str, details: Mapping[str, object], ticks: int) -> str | None:
         """File key for a trusted record with the same 100 ns timestamp."""
         number = decimal_number(str(details.get("record_number")))
         if details.get("record_number_trusted") is False or number is None:
             return None
         record_key, times = self._files.get((os.path.normcase(mft_path), number), ("", ()))
-        return record_key if times and event_timestamp_utc_ticks(timestamp)[0] in times else None
+        return record_key if ticks in times else None
 
 
 # --- files / docs ------------------------------------------------------------
