@@ -146,8 +146,8 @@ def firefox_places_reader(context: BrowserRowContext):
         if sqlite_table_exists(connection, "moz_places"):
             select = select_columns(connection, "moz_places", ("id", "url", "title", "visit_count", "typed", "hidden", "last_visit_date"))
             place_rows = connection.execute(f"SELECT {select} FROM moz_places ORDER BY id")
-        elif sqlite_table_exists(connection, "moz_historyvisits"):
-            records.append(browser_parse_error_record(context, source, reason="moz_places 표가 없어 방문 URL을 확인할 수 없습니다."))
+        elif any(sqlite_table_exists(connection, table) for table in ("moz_historyvisits", "moz_annos", "moz_downloads", "moz_bookmarks")):
+            records.append(browser_parse_error_record(context, source, reason="moz_places 표가 없어 URL을 확인할 수 없습니다."))
             place_rows = ()
         else:
             return records

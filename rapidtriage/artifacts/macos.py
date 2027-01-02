@@ -55,7 +55,7 @@ from .windows.browser.row_records import (
 from .windows.browser.urls import normalize_host, safe_parse_url
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v6"
+PARSER_VERSION = "macos-system-v7"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -256,18 +256,18 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             if not profile_dir.is_dir():
                 continue
             history_path = profile_dir / "History"
+            has_history = history_path.is_file()
             errors: list[Exception] = []
             database_copy = DatabaseCopy()
             history_rows, download_rows = (
                 extract_chromium_history_and_downloads(history_path, errors=errors, database_copy=database_copy)
-                if history_path.is_file()
+                if has_history
                 else ([], [])
             )
             if history_rows or download_rows:
                 yield from browser_records(
                     user_root, browser_name, profile_dir.name, history_path, database_copy, history_rows, download_rows
                 )
-                yield from history_rows_of(user_root, browser_name, profile_dir.name, history_path, chromium_history_row_reader, errors)
             else:
                 yield from build_browser_storage_only_artifacts(
                     provider=MacOsSystemArtifactsProvider.name,
@@ -279,6 +279,8 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                     ai_conversation_artifact_type="macos-browser-ai-conversation",
                     storage_inventory_artifact_type="macos-browser-storage-inventory",
                 )
+            if has_history:
+                yield from history_rows_of(user_root, browser_name, profile_dir.name, history_path, chromium_history_row_reader, errors)
             yield from unreadable_history_records(user_root, browser_name, profile_dir.name, history_path, errors)
 
     firefox_root = user_root.joinpath(*FIREFOX_PROFILE_ROOT)
@@ -296,7 +298,7 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                 yield from browser_records(
                     user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, download_rows
                 )
-                yield from history_rows_of(user_root, "firefox", profile_dir.name, places_path, firefox_places_reader, errors)
+            yield from history_rows_of(user_root, "firefox", profile_dir.name, places_path, firefox_places_reader, errors)
             yield from unreadable_history_records(user_root, "firefox", profile_dir.name, places_path, errors)
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
@@ -309,7 +311,7 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             yield from browser_records(
                 user_root, "safari", "Default", safari_path, database_copy, history_rows, download_rows
             )
-            yield from history_rows_of(user_root, "safari", "Default", safari_path, safari_visit_reader, errors)
+        yield from history_rows_of(user_root, "safari", "Default", safari_path, safari_visit_reader, errors)
         yield from unreadable_history_records(user_root, "safari", "Default", safari_path, errors)
 
 
@@ -317,21 +319,26 @@ def history_rows_of(user_root: Path, browser: str, profile: str, path: Path, rea
     """One row per visit and download, as of a Windows browser; ``told`` holds the errors of this file that get a row elsewhere."""
     context = BrowserRowContext(provider=MacOsSystemArtifactsProvider.name, user=user_root.name, browser=browser, profile=profile)
     errors: list[ArtifactRecord] = []
+    reported = {(type(exc).__name__, str(exc)) for exc in told}
     for record in browser_sqlite_rows(context, path, errors, reader(context)):
-        if record.artifact_type != "browser-parse-error":
+        if record.artifact_type != "browser-parse-error" or (
+            record.details.get("error_type"), record.details.get("error_message")
+        ) not in reported:
             yield record
-    # WHY: evidence: the summary of a damaged history can be read while its visits cannot; without a row nobody learns of them.
     if not told:
         yield from errors
 
 
 def safari_visit_reader(context: BrowserRowContext):
     def read(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
-        if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
+        if not sqlite_table_exists(connection, "history_visits"):
             return []
+        has_items = sqlite_table_exists(connection, "history_items")
+        join = "LEFT JOIN history_items AS i ON i.id = v.history_item" if has_items else ""
+        url = "i.url" if has_items else "NULL"
         titles = [f"NULLIF({name}.title, '')" for name, table in (("v", "history_visits"), ("i", "history_items")) if "title" in table_columns(connection, table)]
         title = f"COALESCE({', '.join([*titles, 'NULL', 'NULL'])})"
-        return [
+        records = [
             browser_row_record(
                 context,
                 "browser-visit",
@@ -343,10 +350,13 @@ def safari_visit_reader(context: BrowserRowContext):
                 fields={"url": str(row["url"] or ""), "title": str(row["title"] or ""), "domain": normalize_host(safe_parse_url(str(row["url"] or "")).netloc), "url_id": row["history_item"]},
             )
             for row in connection.execute(
-                f"SELECT v.id, v.visit_time, v.history_item, i.url, {title} AS title"
-                " FROM history_visits AS v LEFT JOIN history_items AS i ON i.id = v.history_item ORDER BY v.visit_time, v.id"
+                f"SELECT v.id, v.visit_time, v.history_item, {url} AS url, {title} AS title"
+                f" FROM history_visits AS v {join} ORDER BY v.visit_time, v.id"
             )
         ]
+        if not has_items:
+            records.append(browser_parse_error_record(context, source, reason="history_items 표가 없어 방문 URL을 확인할 수 없습니다."))
+        return records
 
     return read
 
