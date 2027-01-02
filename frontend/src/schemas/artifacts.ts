@@ -35,6 +35,10 @@ artifact_record_contract_valid_count?: number
 artifact_record_contract_invalid_count?: number
 collection_notes?: unknown[]
 /**
+ * WHY: evidence: sources whose content no reader opened
+ */
+not_read?: string[]
+/**
  * WHY: provenance: evidence files that another collector needs and that this one could not read
  */
 opened_in_passing?: {

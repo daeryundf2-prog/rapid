@@ -205,7 +205,7 @@ class Compiler:
                 sql, params = self._terms[key]
                 bindings.extend(params)
                 if key in self._text:
-                    # WHY: Only rows with unread text are asked here, so a short word must not scan the text of the whole index again.
+                    # WHY: evidence: only rows with unread text are asked here, and a short word would read the text of every row once more.
                     sql = sql.replace(_TEXT_SCAN, f"{_TEXT_SCAN} AND doc_id = d.group_id")
                     # WHY: A prefix can prove a hit but cannot rule out a match in unread bytes.
                     complete = "d.truncated = 0"
