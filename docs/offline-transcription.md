@@ -15,7 +15,7 @@ TinyASR 또는 모델이 없거나 **자동(Whisper)**을 선택하면 로컬에
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr tinyasr-source
-git -C tinyasr-source sparse-checkout set --no-cone /Cargo.toml /LICENSE /src/
+git -C tinyasr-source sparse-checkout set --no-cone Cargo.toml LICENSE src/
 git -C tinyasr-source checkout --detach 82df8aaa266baacd80f54f80459028dd24e55b31
 ```
 

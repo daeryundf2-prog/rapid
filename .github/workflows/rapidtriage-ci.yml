@@ -214,7 +214,7 @@ jobs:
         shell: bash
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr "$RUNNER_TEMP/tinyasr-source"
-          git -C "$RUNNER_TEMP/tinyasr-source" sparse-checkout set --no-cone /Cargo.toml /LICENSE /src/
+          git -C "$RUNNER_TEMP/tinyasr-source" sparse-checkout set --no-cone Cargo.toml LICENSE src/
           git -C "$RUNNER_TEMP/tinyasr-source" checkout --detach "$(cat engines/tinyasr/REVISION)"
           python scripts/build-tinyasr.py --source "$RUNNER_TEMP/tinyasr-source"
 
