@@ -236,7 +236,18 @@ def _table_child(page: bytes, number: int, rowid: int) -> int:
     return child
 
 
-def _live_leaf(handle: BinaryIO, roots: set[int], page_size: int, target: int, rowid: int) -> bool:
+def _interior_table_roots(handle: BinaryIO, roots: set[int], page_size: int) -> list[int]:
+    """Only an interior table page can lead to a live rowid leaf. Check each root once per scan."""
+    interior = []
+    for number in roots:
+        offset = SQLITE_DATABASE_HEADER_SIZE if number == 1 else (number - 1) * page_size
+        handle.seek(offset)
+        if handle.read(1) == b"\x05":
+            interior.append(number)
+    return interior
+
+
+def _live_leaf(handle: BinaryIO, roots: Sequence[int], page_size: int, target: int, rowid: int) -> bool:
     """Follow one key per candidate, without scanning the live tables or matching on rowid alone."""
     for number in roots:
         # A balanced tree with 32-bit page numbers cannot be deeper. Damaged pointers can loop.
@@ -263,6 +274,7 @@ def _deleted_rows_of_pages(
     page_size = int(header_profile["page_size"])
     rows: list[dict[str, object]] = []
     live = 0
+    interior = None
     for index, page_number in enumerate(leaf_pages):
         if len(rows) >= max_rows:
             cut["row_limit_reached"] = 1
@@ -283,9 +295,12 @@ def _deleted_rows_of_pages(
             continue
         cells = cell_profile.get("cells", [])
         rowid = next((cell["rowid"] for cell in cells if "rowid" in cell), None)
-        if rowid is not None and _live_leaf(handle, roots, page_size, page_number, rowid):
-            live += 1
-            continue
+        if rowid is not None:
+            if interior is None:
+                interior = _interior_table_roots(handle, roots, page_size)
+            if _live_leaf(handle, interior, page_size, page_number, rowid):
+                live += 1
+                continue
         cut["cells_not_read"] = cut.get("cells_not_read", 0) + max(0, int(cell_profile.get("cell_count") or 0) - len(cells))
         for cell_index, cell in enumerate(cells):
             if len(rows) >= max_rows:
