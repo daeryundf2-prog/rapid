@@ -539,13 +539,28 @@ def unique_stream_starts(destinations: Sequence[Mapping[str, object]]) -> dict[s
     return {name: index for name, index in starts.items() if index >= 0}
 
 
+def _comparison_path(path: str) -> PureWindowsPath:
+    # Compare extended drive and UNC spellings without rewriting either source.
+    if path.startswith("\\\\?\\"):
+        if path[4:8].lower() == "unc\\":
+            path = "\\\\" + path[8:]
+        elif path[5:7] == ":\\":
+            path = path[4:]
+    return PureWindowsPath(path)
+
+
 def destlist_path_conflict(entry: Mapping[str, object], destination: Mapping[str, object]) -> bool:
     recorded = str(entry.get("path") or entry.get("path_candidate") or "")
     target = str(destination.get("target_path") or "")
     if not recorded or not target or recorded == target:
         return False
-    left, right = PureWindowsPath(recorded), PureWindowsPath(target)
-    return left.is_absolute() and right.is_absolute() and left != right
+    left, right = _comparison_path(recorded), _comparison_path(target)
+    if not left.is_absolute():
+        return False
+    if right.is_absolute():
+        return left != right
+    # A relative target has no known base, but a different leaf still contradicts the recorded file.
+    return bool(left.name and right.name and right.name != ".." and left.name.lower() != right.name.lower())
 
 
 def enrich_destinations_with_destlist_candidates(
