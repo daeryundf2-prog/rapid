@@ -75,10 +75,10 @@ def holds_results_of(source: Path, output_dir: Path) -> bool:
     if not holds_run_results(output_dir):
         return False
     recorded = recorded_evidence_path(output_dir)
-    return recorded is None or _same_path(recorded, str(source))
+    return recorded is None or same_path(recorded, str(source))
 
 
-def _same_path(left: str, right: str) -> bool:
+def same_path(left: str | Path, right: str | Path) -> bool:
     if os.path.normcase(left) == os.path.normcase(right):
         return True
     try:
@@ -113,7 +113,7 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
     except (OSError, ValueError) as exc:
         LOGGER.warning("file listing %s of an output folder could not be read: %s", record, exc)
         return False
-    if not _same_path(str(members.get("root") or ""), str(source)):
+    if not same_path(str(members.get("root") or ""), str(source)):
         return False
     files = [row for row in members.get("files") or [] if not str(row["relative_path"]).lower().startswith(_SYSTEM_FOLDERS)]
     if not files:
@@ -191,7 +191,7 @@ def other_evidence_problem(source: Path, output_dir: Path, notes: list[str]) -> 
     recorded = recorded_evidence_path(output_dir)
     if recorded is None:
         return None
-    if _same_path(recorded, str(source)):
+    if same_path(recorded, str(source)):
         if not _exchanged_evidence(source, output_dir, notes):
             return None
         return (

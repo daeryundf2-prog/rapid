@@ -111,6 +111,29 @@ def test_claim_matches_folder_aliases_and_leaves_other_folders_alone(tmp_path):
     assert store.get("missing").superseded_by is None
 
 
+def test_busy_folder_follows_the_filesystems_spelling_rules(tmp_path):
+    import unicodedata
+
+    from rapidtriage.core.jobs import RunOutputDirBusy
+
+    out = tmp_path / "처리Report"
+    out.mkdir()
+    (out / "rapidtriage-run-summary.json").write_text('{"mode":"fraud","outputs":{}}', encoding="utf-8")
+    store = RunJobStore()
+    store._jobs["writer"] = RunJob("writer", RunRequest(str(tmp_path), "fraud", str(out)), status="running")
+    for name in (out.name, out.name.lower(), unicodedata.normalize("NFD", out.name)):
+        folder = tmp_path / name
+        if folder.exists() and folder.samefile(out):
+            assert store.busy_output_dir_job(folder) == "writer"
+            with pytest.raises(RunOutputDirBusy):
+                store.import_completed_run(folder)
+        else:
+            assert store.busy_output_dir_job(folder) is None
+    other = tmp_path / "다른 곳" / out.name
+    other.mkdir(parents=True)
+    assert store.busy_output_dir_job(other) is None
+
+
 def test_failed_preparation_does_not_transfer_the_previous_run(tmp_path):
     from rapidtriage.api.app.routes_runs.lifecycle import _folder_fields
 

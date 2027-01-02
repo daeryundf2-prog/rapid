@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from ..doctor import default_app_data_dir
 from ..local_paths import one_spelling, path_within
-from ..run.output_claim import holds_results_of
+from ..run.output_claim import holds_results_of, same_path
 from ..run_summary_file import RUN_SUMMARY_NAME
 from .statuses import UNCONFINED_IMPORT_MESSAGE
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 
 def _same_dir(left: Path, right: Path) -> bool:
-    return os.path.normcase(str(left)) == os.path.normcase(str(right))
+    return same_path(left, right)
 
 
 def fresh_retry_output_dir(previous: RunJob) -> str | None:
