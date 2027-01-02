@@ -14,10 +14,10 @@ from .. import collection_index
 from ..doc_text.msoffice import ppt_is_encrypted
 from ..doc_text.ole import OleError, open_ole
 from ..docs.formats import TextExtractionTooLarge
-from ..docs.office_text import _office_runs, _part_order
+from ..docs.office_text import _office_runs, pptx_slide_parts
 from ..safe_xml import safe_xml_fromstring
 from .page import local_name
-from .sheet import MAX_SECONDS, in_time, part_of
+from .sheet import MAX_SECONDS, in_time
 
 MAX_PART_BYTES = 10_000_000
 _TITLES = frozenset({"title", "ctrTitle"})
@@ -45,7 +45,8 @@ def pptx_slides(path: Path, most: int = MAX_SLIDES) -> tuple[list[Slide], int]:
     deadline = time.monotonic() + MAX_SECONDS
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         members = set(archive.namelist())
-        slides = _order(archive, members) or sorted((name for name in members if name.startswith("ppt/slides/slide") and name.endswith(".xml")), key=_part_order)
+        slides, fallback = pptx_slide_parts(archive, members, max_member_bytes=MAX_PART_BYTES)
+        slides = slides or fallback
         if not slides:
             raise KeyError("no slide")
         found: list[Slide] = []
@@ -191,21 +192,6 @@ def _ppt_records(data: bytes, offset: int) -> Iterator[tuple[int, tuple[tuple[in
             offset = start
         else:
             offset = end
-
-
-def _order(archive: zipfile.ZipFile, members: set[str]) -> list[str]:
-    index, relations = "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels"
-    if not {index, relations} <= members:
-        return []
-    targets = {
-        relation.get("Id"): part_of("ppt", relation.get("Target") or "")
-        for relation in safe_xml_fromstring(_part(archive, relations)).iterfind("{*}Relationship")
-        if relation.get("TargetMode") != "External"
-    }
-    listed = safe_xml_fromstring(_part(archive, index)).iterfind("./{*}sldIdLst/{*}sldId")
-    # WHY: format: a presentation lists each slide once; a damaged or hostile one could have the same slide read hundreds of times.
-    order = dict.fromkeys(targets.get(next((value for key, value in slide.attrib.items() if key.endswith("}id")), ""), "") for slide in listed)
-    return [part for part in order if part in members]
 
 
 def _part(archive: zipfile.ZipFile, name: str) -> bytes:

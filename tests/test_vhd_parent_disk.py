@@ -107,6 +107,20 @@ class VhdParentTests(unittest.TestCase):
         for data in (b"vhdxfile", vhdx(0)[: (2 << 20) + 40], b"no header"):
             self.assertEqual(self.profile(data)["vhd_disk_type"], "unknown")
 
+    def test_truncated_vhdx_metadata_does_not_invent_a_disk_type_or_a_parent_path(self) -> None:
+        self.disk = self.disk.with_suffix(".vhdx")
+        image = vhdx(2, {"relative_path": "base.vhdx"})
+        metadata = 2 << 20
+        for length in (4, 7):
+            with self.subTest(length=length):
+                cut = image[:metadata + 0x10000 + length]
+                self.assertEqual(self.profile(cut)["vhd_disk_type"], "unknown")
+                short = bytearray(image)
+                struct.pack_into("<I", short, metadata + 32 + 20, length)
+                self.assertEqual(self.profile(short)["vhd_disk_type"], "unknown")
+        profile = self.profile(image[:-4])
+        self.assertEqual((profile["vhd_disk_type"], profile["vhd_parent_name"]), ("differencing", ""))
+
     def test_a_refused_differencing_vhdx_names_its_parent(self) -> None:
         """qemu block/vhdx.c refuses a VHDX with a parent ("not supported")."""
         self.disk = self.disk.with_suffix(".vhdx")

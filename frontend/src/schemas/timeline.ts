@@ -92,6 +92,7 @@ build_stamp_fields_not_emitted?: ({
 } | null)
 build_stamp_note?: (string | null)
 offset_timezone_relabelled_utc?: (number | null)
+missing_artifact_row_count?: number
 input_row_truncation?: ({
 [k: string]: unknown | undefined
 } | null)

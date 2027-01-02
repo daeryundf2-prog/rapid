@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.core.e01_native import NativeImageError, dump_boot_sector
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata_native
 from tests import ntfs_volume_gen as gen
 
@@ -59,6 +60,33 @@ class NativeNtfsMetadataTests(unittest.TestCase):
         gen.build_disk_image(image, bulk_files=5, bulk_dirs=1, builder=builder)
         return extract_ntfs_metadata_native(image, self.base / "meta", **options)
 
+    def test_metadata_outputs_cannot_replace_the_image_or_one_of_its_parts(self) -> None:
+        data = _JournalBuilder().build_volume()
+        image = self.base / "MFT.bin"
+        image.write_bytes(data)
+        with self.assertRaises(NativeImageError):
+            extract_ntfs_metadata_native(image, self.base)
+        self.assertEqual(image.read_bytes(), data)
+        self.assertFalse((self.base / "$Boot").exists())
+        first, last = self.base / "disk.001", self.base / "disk.002"
+        first.write_bytes(data[:len(data) // 2])
+        last.write_bytes(data[len(data) // 2:])
+        with self.assertRaises(NativeImageError):
+            dump_boot_sector(first, last)
+        self.assertEqual(first.read_bytes() + last.read_bytes(), data)
+
+    def test_a_case_alias_of_the_first_part_still_protects_the_last(self) -> None:
+        data = _JournalBuilder().build_volume()
+        first, last = self.base / "Disk.001", self.base / "Disk.002"
+        first.write_bytes(data[:len(data) // 2])
+        last.write_bytes(data[len(data) // 2:])
+        alias = self.base / "disk.001"
+        if not alias.exists():
+            self.skipTest("requires case-insensitive storage")
+        with self.assertRaises(NativeImageError):
+            dump_boot_sector(alias, last)
+        self.assertEqual(first.read_bytes() + last.read_bytes(), data)
+
     def test_split_journal_without_its_leading_hole(self) -> None:
         for split in (True, False):
             with self.subTest(split=split):
@@ -78,6 +106,28 @@ class NativeNtfsMetadataTests(unittest.TestCase):
         manifest = self.extract(_JournalBuilder(3), sparse_journal=False)
         content = Path(manifest["outputs"]["usn_journal"]["path"]).read_bytes()
         self.assertEqual(content, bytes(HOLE_CLUSTERS * gen.CLUSTER) + JOURNAL[:-100])
+
+    def test_a_reused_extension_record_is_not_part_of_the_journal(self) -> None:
+        builder = _JournalBuilder()
+        base = builder.next_record + 40
+        whole = builder.build_volume()
+        extension = whole.rindex(struct.pack("<Q", gen.file_ref(base))) - 0x20
+        self.assertEqual(whole[extension : extension + 4], b"FILE")
+        for field, data in (
+            (0x10, struct.pack("<H", 2)),
+            (0x16, bytes(2)),
+            (0x20, struct.pack("<Q", gen.file_ref(base + 9))),
+            (0x20, struct.pack("<Q", gen.file_ref(base, 2))),
+        ):
+            with self.subTest(field=field, data=data):
+                image = self.base / "disk.raw"
+                at = extension + field
+                image.write_bytes(whole[:at] + data + whole[at + len(data):])
+                manifest = extract_ntfs_metadata_native(image, self.base / "meta")
+                self.assertEqual(manifest["extraction_status"], "partial")
+                self.assertEqual(set(manifest["outputs"]), {"mft", "logfile", "boot"})
+                self.assertIn("확장 레코드", manifest["skipped"][0]["reason"])
+                self.assertFalse((self.base / "meta" / "UsnJrnl_J.bin").exists())
 
     def test_missing_journal_part_is_said_and_the_rest_is_kept(self) -> None:
         builder = _JournalBuilder(3)

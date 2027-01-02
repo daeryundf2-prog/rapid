@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from pathlib import Path
 
+from ..carving_formats import classify_zip, classify_zip_window
 from .allocation import source_deletion_state
 from .candidates import _CLAIM_END, _buffer_matches, _build_candidate_entry, _Claims
 from .publication import _stage_extracts
@@ -111,6 +112,8 @@ def _scan_source(
             # previous emit limit, which equals this window's base.
             emit_limit = base + len(buffer) - (0 if eof else SCAN_OVERLAP_BYTES)
             probes: dict[tuple[int, int], bytes] = {}
+            deferred_offset = -1
+            deferred_kind = None
             for offset, _tie, index in _buffer_matches(buffer, base, signatures):
                 signature = signatures[index]
                 # An anchored pattern (``ftyp`` at +4) whose file start lies before
@@ -132,6 +135,16 @@ def _scan_source(
                 if probe is None:
                     probe = _read_probe(handle, buffer, base, offset, signature.probe_bytes, read_limit)
                     probes = {key: probe}
+                if signature.group == "zip" and not signature.fallback and classify_zip(probe)[0] == "unknown":
+                    # WHY: A shorter probe cannot identify the ZIP subtype.
+                    if max_carve_bytes < len(probe):
+                        continue
+                    if offset != deferred_offset:
+                        deferred_offset = offset
+                        local = offset - base
+                        deferred_kind = classify_zip_window(buffer[local : local + max_carve_bytes])
+                    if deferred_kind is not None and deferred_kind[0] != signature.kind:
+                        continue
                 # Building a candidate seeks to its offset and reads its window;
                 # the scan resumes from the chunk position afterwards (without
                 # this, the next chunk read continued after the carve window).

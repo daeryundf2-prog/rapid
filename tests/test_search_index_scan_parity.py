@@ -52,6 +52,37 @@ class IndexScanParityTests(unittest.TestCase):
         self.assertEqual(payload["backend"], "fts" if index else "scan")
         return payload
 
+    def test_regex_uses_unicode61_candidates_without_losing_dotless_i(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = root / "files.json"
+            names = ["shell", "ſhell", "Kim", "fıle", "fİle", "file", "ordinary"]
+            rows = [{"name": name, "path": f"C:/data/{name}"} for name in names]
+            files.write_text(json.dumps({"command": "files", "candidates": rows}), encoding="utf-8")
+            outputs = {"files": str(files)}
+            self.assertEqual(build_run_case_db(root, outputs, root="C:/")["status"], "completed")
+            outputs["case_db"] = str(root / CASE_DB_FILE_NAME)
+            for pattern, count in (("shell", 2), ("kim", 1), ("file", 3)):
+                scan, indexed = [
+                    run_unified_search({"outputs": outputs}, [pattern], sources=["files"], search_mode="regex",
+                                       include_ocr=False, use_case_db=use_index)
+                    for use_index in (False, True)
+                ]
+                self.assertEqual(indexed["backend"], "fts")
+                self.assertEqual(len(scan["matches"]), count)
+                self.assertEqual([r["pointer"] for r in indexed["matches"]], [r["pointer"] for r in scan["matches"]])
+                self.assertEqual(indexed["scanned"]["files"]["rows"], count)
+
+    def test_verbose_regex_optional_letters_are_not_required_by_fts(self) -> None:
+        for pattern in ("(?x)급여표 ?대장", "(?x)(임시) # optional\n ?급여대장"):
+            hits = []
+            for indexed in (False, True):
+                result = run_unified_search(self.summary, [pattern], sources=["files"], search_mode="regex",
+                                            include_ocr=False, use_case_db=indexed)
+                self.assertEqual(result["backend"], "fts" if indexed else "scan")
+                hits.append([row["pointer"] for row in result["matches"]])
+            self.assertEqual(hits, [["/candidates/0"], ["/candidates/0"]])
+
     def test_every_word_and_word_part_of_a_row_gives_the_same_matches(self) -> None:
         words = {word for row in [*FILES, *EVENTS] for word in re.findall(r"[^\s\"{}\[\],]+", json.dumps(row, ensure_ascii=False))}
         words |= {word[1:-1] for word in words if len(word) > 4} | {"STRASSE", "이체 완료"}

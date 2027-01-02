@@ -208,6 +208,25 @@ class RegexGuardTests(unittest.TestCase):
         self.assertEqual(analyze_regex("anydesk", ignorecase=True).literal, "anyde")
         self.assertEqual(analyze_regex("(?i)급여대장").literal, "급여대장")
 
+    def test_second_required_literal_respects_case_and_row_limits(self) -> None:
+        matcher = GuardedRegex(analyze_regex(r"alpha.*beta", ignorecase=True).compiled)
+        text = "alpha" + "가" * 600
+        with mock.patch.object(matcher, "_first", side_effect=AssertionError("unnecessary scan")):
+            self.assertIsNone(matcher.search(text))
+            with self.assertRaises(RowTruncated):
+                matcher.search("alpha" + "가" * ROW_MAX_CHARS + "beta")
+        for end in ("beta", "BETA"):
+            self.assertEqual(matcher.search(text + end), (0, len(text) + len(end)))
+        optional = GuardedRegex(analyze_regex(r"alpha(?:beta)?").compiled)
+        self.assertEqual(optional.search(text), (0, 5))
+
+    def test_second_literal_keeps_letters_that_only_python_can_fold(self) -> None:
+        matcher = GuardedRegex(analyze_regex(r"opening.*finish", ignorecase=True).compiled)
+        with mock.patch.object(matcher, "_first", side_effect=AssertionError("unnecessary scan")):
+            self.assertIsNone(matcher.search("opening" + "a" * 60_000))
+        text = "opening" + "a" * 600 + "FıNİſH"
+        self.assertEqual(matcher.search(text), (0, len(text)))
+
     def test_guarded_matcher_bounds_a_hostile_row(self) -> None:
         matcher = GuardedRegex(analyze_regex(r".*a.*b=").compiled)
         started = time.monotonic()
@@ -248,6 +267,11 @@ class RegexGuardTests(unittest.TestCase):
         with self.assertRaises(RowTruncated):
             GuardedRegex(analyze_regex(r"x$").compiled).search("x" * (ROW_MAX_CHARS + 10) + "y")
         self.assertEqual(GuardedRegex(analyze_regex(r"x$").compiled).search("x" * ROW_MAX_CHARS), (ROW_MAX_CHARS - 1, ROW_MAX_CHARS))
+
+    def test_complete_match_across_several_windows(self) -> None:
+        text = "서문\n시작표시" + "가" * 800 + "종료표시"
+        matcher = GuardedRegex(analyze_regex("시작표시.*종료표시").compiled)
+        self.assertEqual(matcher.search(text), (3, len(text)))
 
 
 class HardeningEngineTests(unittest.TestCase):
@@ -314,6 +338,25 @@ class HardeningEngineTests(unittest.TestCase):
         self.assertFalse(regex["count_exact"])
         self.assertTrue(any("앞 1자만" in warning for warning in regex["warnings"]))
         self.assertTrue(plain["count_exact"])
+
+    def test_negated_regex_distinguishes_a_checked_prefix_from_an_unchecked_row(self) -> None:
+        from rapidtriage.core.search_index.engine.budget import Interrupted
+
+        term = "AnyDesk.exe AND NOT re:/AnyDesk/"
+        for error, settled in ((RowTruncated(1), True), (RowTimeout(), False)):
+            with self.subTest(error=error), mock.patch.object(GuardedRegex, "search", side_effect=error):
+                for aggregates in (True, False):
+                    result = self.run_q(term, aggregates=aggregates)
+                    self.assertEqual(len(result["rows"]), self.total("AnyDesk.exe"))
+                    self.assertFalse(result["page"]["total_exact"])
+                    self.assertTrue(all(row["flags"]["exclusion_unverified"] for row in result["rows"]))
+                    self.assertTrue(any("제외어" in note for note in result["query"]["parsed"]["warnings"]))
+                self.assertEqual(self.run_q("AnyDesk OR -re:/AnyDesk/")["page"]["total_exact"], settled)
+        with mock.patch.object(GuardedRegex, "search", side_effect=Interrupted("시간 한도")):
+            result = self.run_q(term)
+            self.assertEqual(result["page"]["total"], 0)
+            self.assertFalse(result["page"]["total_exact"])
+            self.assertEqual(self.total(f"({term}) OR eventid:4624"), self.total("eventid:4624"))
 
     # -- H2 ----------------------------------------------------------------
 
@@ -548,6 +591,25 @@ class PayloadFieldTests(unittest.TestCase):
         self.assertTrue(any("잘린 행" in warning for warning in result["query"]["parsed"]["warnings"]))
         flagged = self.run_q("eventid:4104 Junk")
         self.assertTrue(all(row["truncated"] for row in flagged["rows"]))
+
+    def test_fast_last_page_discloses_incomplete_text_before_count_arrives(self) -> None:
+        for term, incomplete in (("TAILMARKER", True), ("in:files TAILMARKER", False)):
+            result = engine.run_query(self.index, self.meta, QueryRequest(q=term, aggregates=False), budget=Budget(15))
+            self.assertIsNone(result["page"]["next_cursor"])
+            self.assertEqual(result["truncated"], incomplete)
+            self.assertEqual(bool(result["truncated_reason"]), incomplete)
+
+    def test_text_caps_affect_search_and_count_even_without_hits(self) -> None:
+        terms = ["TAILMARKER", "eventid:4104 NOT TAILMARKER", "eventid:4104", "in:files TAILMARKER"]
+        counts = engine.run_count(self.index, self.meta, [{"q": q} for q in terms], SearchOptions(), offset=0, budget=Budget(15))
+        for term, item, exact in zip(terms, counts["items"], [False, False, True, True], strict=True):
+            result = self.run_q(term)
+            self.assertEqual(item["count_exact"], exact)
+            self.assertEqual(result["page"]["total_exact"], exact)
+            self.assertEqual(result["facets"]["exact"], exact)
+            self.assertEqual(item["count"], result["page"]["total"])
+            self.assertEqual(any("잘린 행" in text for text in item["warnings"]), not exact)
+        self.assertEqual(counts["items"][1]["count"], counts["items"][2]["count"])
 
 
 class IndexSwapTests(unittest.TestCase):

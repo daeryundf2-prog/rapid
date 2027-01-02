@@ -11,11 +11,16 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..evidence_zone import field_time_zone
-from ..filetime import is_date_only, is_undetermined_time
-from .textutil import normalize_hash, parse_ts_ms
+from ..filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    WALL_CLOCK_MAX_EAST,
+    WALL_CLOCK_MAX_WEST,
+    is_date_only,
+    parse_iso_datetime,
+)
+from .textutil import as_zone, epoch_ms, format_offset, normalize_hash, parse_offset
 
 TEXT_MAX_CHARS = 64 * 1024
-DOCUMENT_TEXT_MAX_CHARS = 20_000_000
 ARTIFACT_TEXT_MAX_CHARS = 8 * 1024
 EVENTLOG_TEXT_MAX_CHARS = 64 * 1024
 VALUE_MAX_CHARS = 1024
@@ -112,13 +117,27 @@ class DocTime(NamedTuple):
 
 def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...] = (), *, day_only: bool = False) -> DocTime | None:
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
-    time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
+    time of day stay as written. Keep a recorded day's offset for range checks without inventing an instant."""
     if day_only or is_date_only(value):
-        return DocTime(None, label, labels, str(value).strip()[:10])
-    if is_undetermined_time(value, zone):
-        return DocTime(None, label, labels, str(value).strip())
-    millis = parse_ts_ms(value)
-    return DocTime(millis, label, labels) if millis is not None else None
+        day = str(value).strip()[:10]
+        offset = parse_offset(zone)
+        # WHY: The date prefix keeps SQLite range scans usable for older rows without offsets.
+        if offset is not None and -WALL_CLOCK_MAX_WEST <= offset <= WALL_CLOCK_MAX_EAST:
+            day += "@" + format_offset(offset)
+        return DocTime(None, label, labels, day)
+    moment = parse_iso_datetime(value)
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        zone = (zone or "").strip()
+        offset = parse_offset(zone)
+        if zone in LOCAL_TIMEZONE_LABELS or (zone.startswith(("+", "-")) and offset is None):
+            return DocTime(None, label, labels, str(value).strip())
+        moment = moment.replace(tzinfo=as_zone(offset))
+    millis = epoch_ms(moment)
+    if millis < -11_644_473_600_000 or millis > 253_402_300_799_000:
+        return None
+    return DocTime(millis, label, labels)
 
 
 @dataclass

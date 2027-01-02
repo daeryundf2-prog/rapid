@@ -12,7 +12,7 @@ from functools import lru_cache
 
 from ...evidence_volumes import WINDOWS_VOLUME_FOLDERS
 from ...filetime import clock_in_window, is_date_only, parse_iso_utc
-from ..textutil import EPOCH, fold, nfc
+from ..textutil import EPOCH, epoch_ms, fold, nfc, parse_offset
 
 # ---------------------------------------------------------------------------
 # SQL functions (row-level predicates; linear time -- regexes never run in SQLite)
@@ -122,17 +122,36 @@ def sx_data(text: object, name: object, value: object, prefix: object) -> int:
 
 
 @functools.lru_cache(maxsize=512)
+def _millisecond_windows(windows: str) -> list[tuple[int | None, int | None]]:
+    return json.loads(windows)
+
+
+@functools.lru_cache(maxsize=512)
 def _wall_windows(windows: str) -> list[tuple[dt.datetime | None, dt.datetime | None]]:
     return [
-        tuple(None if ms is None else EPOCH + dt.timedelta(milliseconds=ms) for ms in window) for window in json.loads(windows)
+        tuple(None if ms is None else EPOCH + dt.timedelta(milliseconds=ms) for ms in window) for window in _millisecond_windows(windows)
     ]
 
 
 def sx_wall(text: object, windows: str) -> int | None:
-    """Whether a time of unknown zone lies in one of ``windows`` (JSON ``[[low, high], ...]`` in epoch ms, inclusive; null = open).
+    """Whether a wall clock or a calendar day lies in one of ``windows`` (JSON ``[[low, high], ...]`` in epoch ms, inclusive; null = open).
 
-    ``None``: its zone decides (:func:`clock_in_window`). WHY: SQLite before 3.48 passes a function at most 127 values, and
+    ``None``: its zone or time of day decides (:func:`clock_in_window`). WHY: SQLite before 3.48 passes a function at most 127 values, and
     the times of one evidence reference can ask for more windows."""
+    if isinstance(text, str) and "@" in text:
+        day, _, zone = text.partition("@")
+        midnight, offset = parse_iso_utc(day), parse_offset(zone)
+        if midnight is None or offset is None:
+            return None
+        first = epoch_ms(midnight) - int(offset.total_seconds()) * 1000
+        last = first + 86_400_000 - 1
+        overlaps = False
+        for low, high in _millisecond_windows(windows):
+            if (low is None or low <= first) and (high is None or high >= last):
+                return 1
+            if (low is None or low <= last) and (high is None or high >= first):
+                overlaps = True
+        return None if overlaps else 0
     clock = parse_iso_utc(text)
     if clock is None:
         return None

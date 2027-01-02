@@ -61,11 +61,11 @@ def compare_datasets(
 ) -> dict[str, object]:
     rapid_keys = set(str(item) for item in rapid_dataset.get("keys", []) if str(item))
     reference_keys = set(str(item) for item in reference_dataset.get("keys", []) if str(item))
-    overlap = sorted(rapid_keys & reference_keys)
+    overlap = rapid_keys & reference_keys
     missing_in_rapid = sorted(reference_keys - rapid_keys)
     only_in_rapid = sorted(rapid_keys - reference_keys)
     denominator = max(len(reference_keys), 1)
-    overlap_ratio = round(len(overlap) / denominator, 4)
+    overlap_ratio = len(overlap) / denominator
     row_count_delta = int(rapid_dataset.get("row_count", 0)) - int(reference_dataset.get("row_count", 0))
     rapid_quality = rapid_dataset.get("key_quality") if isinstance(rapid_dataset.get("key_quality"), Mapping) else {}
     reference_quality = reference_dataset.get("key_quality") if isinstance(reference_dataset.get("key_quality"), Mapping) else {}

@@ -2,15 +2,22 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.compare import (
     compare_core_accuracy_gates,
+    compare_paths,
+)
+from rapidtriage.core.extraction_failures.deleted_listing import open_file_log
+from rapidtriage.core.extraction_failures.existing_listing import (
+    EXISTING_FILE_LOG_VERSION,
+    existing_log_path,
 )
 from rapidtriage.core.submission import build_submission_manifest
 
@@ -23,6 +30,66 @@ def run_cli(*args: str) -> tuple[int, str]:
 
 
 class RapidTriageCompareTests(unittest.TestCase):
+    def test_compare_uses_the_instant_of_a_recorded_time_with_an_offset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "fs"
+            root.mkdir()
+            stamps = ["2024-01-01T09:00:00+09:00", "2024-01-01T00:00:00.0000000Z", "2024-01-01T00:00:00.0000001Z"]
+            files = [root / f"{i}.txt" for i in range(3)]
+            with open_file_log(existing_log_path(root.parent), EXISTING_FILE_LOG_VERSION, "mft") as write:
+                for index, path in enumerate(files):
+                    path.write_bytes(b"same")
+                    os.utime(path, (1_704_067_200, 1_704_067_200))
+                    write({"output_path": path.name, "record": index + 20, "modified": stamps[index]})
+            self.assertEqual(compare_paths(files[0], files[1])["summary"]["different_field_count"], 0)
+            later = compare_paths(files[0], files[2])
+            self.assertEqual(later["summary"]["different_field_count"], 1)
+            self.assertEqual(later["results"][0]["timestamp"], stamps[2])
+
+    def test_compare_keeps_100ns_in_file_and_recorded_times(self) -> None:
+        second = 1_704_067_200 * 10**9
+        stamps = ["2024-01-01T00:00:00.0000001+00:00", "2024-01-01T00:00:00.0000002+00:00"]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "fs"
+            root.mkdir()
+            files = [root / "a.txt", root / "b.txt"]
+            for index, path in enumerate(files, 1):
+                path.write_bytes(b"same")
+                os.utime(path, ns=(second, second + index * 100))
+            direct = compare_paths(*files)
+            with open_file_log(existing_log_path(root.parent), EXISTING_FILE_LOG_VERSION, "mft") as write:
+                for index, path in enumerate(files):
+                    os.utime(path, ns=(second, second))
+                    write({"output_path": path.name, "record": index + 20, "modified": stamps[index]})
+            for result in (direct, compare_paths(*files)):
+                row = result["results"][0]
+                self.assertEqual(row["status"], "same")
+                self.assertEqual(result["summary"]["different_field_count"], 1)
+                field = next(item for item in row["fields"] if item["name"] == "modified_at")
+                self.assertEqual((field["left"], field["right"], field["status"]), (*stamps, "different"))
+                self.assertEqual(row["timestamp"], stamps[1])
+
+    def test_compare_preserves_inputs_when_result_or_audit_would_overwrite_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            left, right, extra = root / "기준.txt", root / "비교.txt", root / "결과.audit.json"
+            for source in (left, right, extra):
+                source.write_text(source.stem, encoding="utf-8")
+            alias = root / "alias.json"
+            alias.hardlink_to(right)
+            before = {path: path.read_bytes() for path in root.iterdir()}
+            for inputs, target in (
+                ((left, right), left),
+                ((left, right), alias),
+                ((left, right, extra), root / "결과.json"),
+            ):
+                with self.subTest(target=target), redirect_stderr(io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit) as stopped:
+                        run_cli("compare", *map(str, inputs), "--output", str(target))
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn("입력 파일", errors.getvalue())
+                    self.assertEqual({path: path.read_bytes() for path in root.iterdir()}, before)
+
     def test_parser_exposes_compare_command(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices

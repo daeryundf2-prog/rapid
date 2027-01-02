@@ -8,9 +8,17 @@ from pathlib import Path
 from typing import Any
 
 from .. import run_summary_file
-from ..artifact_profiles import iter_artifact_output_rows
+from ..artifact_profiles import (
+    PROFILE_REF_KEY,
+    PROFILES_PAYLOAD_KEY,
+    expand_profile,
+    payload_record_count,
+    payload_row_kernels,
+    read_artifact_output_head,
+    resolve_records_path,
+)
 from ..docs.redaction import mask_shown_value
-from ..json_stream import JsonStreamError, iter_array_items
+from ..json_stream import JsonStreamError, iter_array_items, iter_jsonl_rows
 from ..search_budget import SourceScan
 
 
@@ -62,15 +70,38 @@ def iter_output_array(outputs: Mapping[str, object], name: str, member: str, *, 
 
 
 def iter_artifact_rows_safe(path: Path, *, scan: SourceScan | None = None):
-    """Stream every row of a per-kind artifacts output (JSONL-backed or inline).
-
-    Damaged outputs are handled like in ``iter_path_array``.
-    """
-    try:
-        yield from iter_artifact_output_rows(path)
-    except (JsonStreamError, OSError, ValueError):
+    """Keep the index reader's record numbers, including gaps left by unread rows."""
+    def unreadable() -> None:
         if scan is not None:
             scan.unreadable(path)
+
+    try:
+        path = path.expanduser()
+        if not path.is_file():
+            unreadable()
+            return
+        head = read_artifact_output_head(path)
+        records = resolve_records_path(head, path)
+        if records is not None and not records.is_file():
+            unreadable()
+            return
+        profiles = head.get(PROFILES_PAYLOAD_KEY)
+        profiles = profiles if isinstance(profiles, Mapping) else None
+        native = payload_row_kernels(head) if profiles else None
+        rows = iter_jsonl_rows(records, unreadable=unreadable) if records is not None else enumerate(iter_array_items(path, "artifacts"))
+        count = 0
+        for index, row in rows:
+            count = index + 1
+            if not isinstance(row, dict):
+                unreadable()
+                row = None
+            elif profiles and row.get(PROFILE_REF_KEY):
+                row = expand_profile(row, profiles, copy_templates=False, native=native)
+            yield index, row
+        if count < payload_record_count(head):
+            unreadable()
+    except (JsonStreamError, OSError, ValueError):
+        unreadable()
 
 
 def iter_path_array(path: Path, member: str, *, scan: SourceScan | None = None):

@@ -252,6 +252,10 @@
             "null"
           ]
         },
+        "missing_artifact_row_count": {
+          "type": "integer",
+          "$comment": "Artifact rows the inputs record but the timeline could not read"
+        },
         "input_row_truncation": {
           "type": [
             "object",

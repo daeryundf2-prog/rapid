@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +47,49 @@ class NamedStreamTests(unittest.TestCase):
         self.assertEqual({row["host_relative_path"] for row in rows.values()}, {"Users/kim/Downloads/설치.exe"})
         self.assertEqual(Path(rows["Zone.Identifier"]["recovered_path"]).read_bytes(), ZONE)
         self.assertEqual(Path(rows["긴스트림"]["recovered_path"]).read_bytes(), b"x" * 9000)
+
+    def test_streams_in_different_extension_records_can_share_an_attribute_id(self) -> None:
+        builder = gen.VolumeBuilder()
+        host = builder.new_record()
+        times = (gen.BASE_TIME,) * 4
+        filename = gen.file_name_value(gen.file_ref(builder.root), "다운로드.zip", gen.NS_WIN32, times)
+
+        def entry(kind: int, record: int, instance: int, name: str = "") -> bytes:
+            raw = name.encode("utf-16-le")
+            length = (26 + len(raw) + 7) // 8 * 8
+            header = struct.pack("<IHBBQQH", kind, length, len(raw) // 2, 26, 0, gen.file_ref(record), instance)
+            return (header + raw).ljust(length, b"\0")
+
+        listing = entry(0x10, host, 0) + entry(0x30, host, 1) + entry(0x80, host, 2)
+        expected = {"Zone.Identifier": ZONE, "추가": b"extra bytes"}
+        for name, data in expected.items():
+            record = builder.new_record()
+            attr = gen.resident_attr(0x80, data, name=name, instance=0)
+            builder.extra_records[record] = gen.mft_record(record, [attr], flags=1, base=gen.file_ref(host))
+            listing += entry(0x80, record, 0, name)
+        attrs = [
+            gen.resident_attr(0x10, gen.standard_information(times)),
+            gen.resident_attr(0x20, listing, instance=3),
+            gen.resident_attr(0x30, filename, instance=1, indexed=True),
+            gen.resident_attr(0x80, b"zip", instance=2),
+        ]
+        builder.extra_records[host] = gen.mft_record(host, attrs, flags=1)
+        payload = recover_named_streams(NtfsMetadataStreams(io.BytesIO(builder.build_volume())), self.base / "stage")
+        rows = payload["streams"]
+        self.assertEqual({(row["inode"], row["attr_id"]) for row in rows}, {(host, 0)})
+        self.assertEqual({row["stream_name"]: Path(row["recovered_path"]).read_bytes() for row in rows}, expected)
+
+    def test_a_resident_stream_cannot_extend_past_its_attribute(self) -> None:
+        builder = gen.VolumeBuilder()
+        content = b"abcdefgh"
+        host = builder.add_file(builder.root, "host.txt", b"text", ads={"note": content})
+        image = bytearray(builder.build_volume())
+        start = image.index("note".encode("utf-16-le") + content) - 0x18
+        struct.pack_into("<I", image, start + 0x10, 120)
+        payload = recover_named_streams(NtfsMetadataStreams(io.BytesIO(image)), self.base / "stage")
+        row = next(row for row in payload["streams"] if row["inode"] == host)
+        self.assertEqual((row["status"], row["listing_size"], row["size"]), ("size-mismatch", 120, len(content)))
+        self.assertEqual(Path(row["recovered_path"]).read_bytes(), content)
 
     def test_a_cut_stream_keeps_its_readable_part_and_an_unusual_name_its_file(self) -> None:
         """[MS-FSCC] 2.1: NTFS does not check the UTF-16 units of a name, so an unpaired surrogate is a valid one."""

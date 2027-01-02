@@ -45,6 +45,10 @@ def field_timezone(field: TimelineField, details: Mapping[str, object]) -> str:
 
 
 F = TimelineField
+_MFT_TIMES = (
+    ("created_at", "created"), ("modified_at", "modified"), ("mft_modified_at", "mft-modified"), ("accessed_at", "accessed"),
+)
+_FILE_NAME_FIELDS = tuple(F(f"fn_{key}", f"fn-{label}") for key, label in _MFT_TIMES)
 _BROWSER_FIELDS: tuple[TimelineField, ...] = (
     F("visited_at", "visited"),
     F("last_visited_at", "last-visited", timezone_key="timestamp_timezone"),
@@ -164,32 +168,17 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "bam-entry": (F("timestamp", "run"),),
     # --- filesystem ------------------------------------------------------
     "mft-record": (
-        F("attributes[].standard_information.timestamps.created_at", "si-created"),
-        F("attributes[].standard_information.timestamps.modified_at", "si-modified"),
-        F("attributes[].standard_information.timestamps.mft_modified_at", "si-mft-modified"),
-        F("attributes[].standard_information.timestamps.accessed_at", "si-accessed"),
-        F("attributes[].file_name.timestamps.created_at", "fn-created"),
-        F("attributes[].file_name.timestamps.modified_at", "fn-modified"),
-        # WHY: Rows imported from a parser's export have the same timestamps as flat fields; native rows have none of these.
-        F("si_created_at", "si-created"),
-        F("si_modified_at", "si-modified"),
-        F("si_mft_modified_at", "si-mft-modified"),
-        F("si_accessed_at", "si-accessed"),
-        F("fn_created_at", "fn-created"),
-        F("fn_modified_at", "fn-modified"),
+        *(F(f"attributes[].{attribute}.timestamps.{key}", f"{prefix}-{label}")
+          for attribute, prefix in (("standard_information", "si"), ("file_name", "fn"))
+          for key, label in _MFT_TIMES),
+        *(F(f"si_{key}", f"si-{label}") for key, label in _MFT_TIMES),
+        *_FILE_NAME_FIELDS,
     ),
     "usn-record": (F("timestamp", "usn-change"),),
     # $I30 index entries carry only the $FILE_NAME copy of the four times (allocated and slack
     # alike); a slack row is the name of a file whose entry was removed from the directory node.
-    **{
-        name: (
-            F("fn_created_at", "fn-created"),
-            F("fn_modified_at", "fn-modified"),
-            F("fn_mft_modified_at", "fn-mft-modified"),
-            F("fn_accessed_at", "fn-accessed"),
-        )
-        for name in ("indx-slack-entry", "indx-allocated-entry")
-    },
+    "indx-slack-entry": _FILE_NAME_FIELDS,
+    "indx-allocated-entry": _FILE_NAME_FIELDS,
     # --- registry --------------------------------------------------------
     "registry-deleted-cell-candidate": (F("last_written_at", "last-written-recovered"),),
     "registry-key-recovery-candidate": (F("last_written_at", "last-written-recovered"),),

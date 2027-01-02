@@ -6,6 +6,7 @@ import hashlib
 import random
 import struct
 import tempfile
+import unicodedata
 import unittest
 import zlib
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest import mock
 
 from rapidtriage.core import e01_hash
 from rapidtriage.core.e01 import (
+    build_e01_intake_profile,
     build_e01_segment_set_profile,
     describe_source_integrity,
     discover_e01_segments,
@@ -89,6 +91,40 @@ class MediaHashTests(SegmentSetCase):
 
 
 class SegmentSetProfileTests(SegmentSetCase):
+    def test_segment_discovery_follows_the_filesystems_spelling_of_the_selected_file(self) -> None:
+        parts = ewf_segments(MEDIA, chunks_per_segment=5)
+        first = self.root / "한글Disk.E01"
+        first.write_bytes(parts[0])
+        first.with_suffix(".E02").write_bytes(parts[1])
+        for name in ("한글disk.e01", unicodedata.normalize("NFD", first.name)):
+            alias = self.root / name
+            with self.subTest(name=name):
+                if alias.exists():
+                    profile = build_e01_segment_set_profile(alias)
+                    self.assertTrue(profile["selected_is_first_segment"])
+                    self.assertEqual(profile["segment_numbers"], [1, 2])
+                    self.assertEqual(profile["validation_status"], "sequence-contiguous")
+                else:
+                    alias.write_bytes(ewf_segments(MEDIA)[0])
+                    self.assertEqual(discover_e01_segments(alias), [alias.resolve()])
+
+    def test_preflight_hash_covers_only_the_selected_file_even_when_the_next_one_is_missing(self) -> None:
+        parts = ewf_segments(MEDIA, chunks_per_segment=5)
+        for missing in ((2,), ()):
+            with self.subTest(missing=missing):
+                source = self.write(parts, missing)
+                facts = build_e01_intake_profile(source)["hash_feasibility"]
+                self.assertEqual(facts["preflight_sha256"], hashlib.sha256(parts[0]).hexdigest())
+                self.assertEqual(facts["preflight_hash_status"], "selected-segment-only")
+                self.assertFalse(facts["full_hash_feasible_in_preflight"])
+                self.assertIn("Only the selected segment", facts["acquisition_hash_warning"])
+
+    def test_preflight_uses_the_requested_hash_limit(self) -> None:
+        source = self.write(ewf_segments(MEDIA))
+        facts = build_e01_intake_profile(source, max_hash_bytes=1)["hash_feasibility"]
+        self.assertEqual(facts["preflight_hash_status"], "deferred-large-source")
+        self.assertIsNone(facts["preflight_sha256"])
+
     def test_absent_last_segment_is_noticed(self) -> None:
         """A segment that is not the last ends with a "next" section, the last one with "done"."""
         segments = ewf_segments(MEDIA, chunks_per_segment=3)

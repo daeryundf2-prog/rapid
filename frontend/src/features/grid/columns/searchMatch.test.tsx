@@ -1,6 +1,7 @@
 /** F11: search hits read as match context (never JSON), the matched field, Korean labels. */
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { buildSelectionCsv } from "../../review/csv";
 import { matchContextCell } from "./SearchCells";
 import { searchCollection, searchTypeLabel } from "./search";
 import { contextAround, contextText, keywordFinder, looksLikeJson, searchMatch } from "./searchMatch";
@@ -176,6 +177,24 @@ describe("search collection columns", () => {
     const { container } = render(matchContextCell(searchCollection.mapRow(raw, 0, ctx)));
     expect(container.querySelector("mark")?.textContent).toBe("invoice");
     expect(container.textContent).toBe("…😀 메모\u00a0invoice wire");
+  });
+
+  it("keeps the exclusion notice in the grid and CSV without changing the matched text", () => {
+    const hit = {
+      doc_id: 1,
+      locator: "/artifacts/0",
+      collection: "artifacts",
+      kind: "sample",
+      truncated: true,
+      snippet: { text: "승인 완료", marks: [[0, 2]] },
+    };
+    const row = searchCollection.mapRow({ ...hit, flags: { exclusion_unverified: true } }, 0, ctx);
+    const note = "제외어가 없는지 끝까지 확인 못 함";
+    expect(row.fields.matchField).toBe(note);
+    expect(row.fields.preview).toBe("승인 완료");
+    expect(buildSelectionCsv([row], searchCollection.columns, null)).toContain(note);
+    const confirmed = searchCollection.mapRow(hit, 0, ctx);
+    expect(buildSelectionCsv([confirmed], searchCollection.columns, null)).not.toContain(note);
   });
 
   it("an artifact hit without a readable context falls back to text, never JSON", () => {

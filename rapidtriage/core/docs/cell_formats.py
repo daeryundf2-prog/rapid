@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import operator
 import re
 import zipfile
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from ..safe_xml import safe_xml_fromstring
 
@@ -25,6 +26,8 @@ _BUILT_IN = {
 _LITERAL = re.compile(r'"[^"]*"|\\.|_.|\*.')
 _ELAPSED = re.compile(r"\[(?:h+|m+|s+)\]", re.IGNORECASE)
 _BRACKETS = re.compile(r"\[[^\]]*\]")
+_CONDITION = re.compile(r"\[(<=|>=|<>|=|<|>)([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)\]")
+_COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "=": operator.eq, "<>": operator.ne}
 _NUMBER = re.compile(r"([#0?][#0?,]*)(?:\.([#0?]+))?(,*)")
 _LAST_DAY = 2_958_465
 """9999-12-31, the last day that a spreadsheet can hold."""
@@ -41,6 +44,8 @@ class _Format:
     thousands: int = 0
     """How many times the number is divided by 1,000."""
     percent: bool = False
+    sections: tuple[_Format | None, ...] = ()
+    conditions: tuple[tuple[str, Decimal] | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,11 +62,22 @@ class CellFormats:
             return ""
         try:
             number = Decimal(value)
+            if not number.is_finite():
+                return ""
+            if known.sections:
+                if known.conditions:
+                    known = next((
+                        section for section, test in zip(known.sections, known.conditions, strict=True)
+                        if test is None or _COMPARE[test[0]](number, test[1])
+                    ), None)
+                else:
+                    index = 2 if number.is_zero() and len(known.sections) == 3 else int(number < 0)
+                    known = known.sections[index]
+                if known is None:
+                    return ""
+            text = _number(number, known) if known.kind == "number" else self._moment(float(number), known.kind)
         except ArithmeticError:
             return ""
-        if not number.is_finite():
-            return ""
-        text = _number(number, known) if known.kind == "number" else self._moment(float(number), known.kind)
         return "" if text == value else text
 
     def _moment(self, number: float, kind: str) -> str:
@@ -72,21 +88,29 @@ class CellFormats:
             return f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}"
         if kind == "clock":
             return f"{seconds // 3600 % 24:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
-        # WHY: format: day 60 of the 1900 system is a 29 February that never was, so the days before it count from one day later.
-        start = dt.datetime(1904, 1, 1) if self.since_1904 else dt.datetime(1899, 12, 30 if number >= 60 else 31)
+        days, clock = divmod(seconds, 86400)
+        start = dt.datetime(1904, 1, 1) if self.since_1904 else dt.datetime(1899, 12, 31)
+        if not self.since_1904:
+            # WHY: Excel serial 60 represents a fictitious leap day in the 1900 date format.
+            if days == 60:
+                return ""
+            if days > 60:
+                days -= 1
         try:
-            moment = start + dt.timedelta(seconds=seconds)
+            moment = start + dt.timedelta(days=days, seconds=clock)
         except OverflowError:
             return ""
-        return f"{moment:%Y-%m-%d}" if seconds % 86400 == 0 else f"{moment:%Y-%m-%d %H:%M:%S}"
+        return f"{moment:%Y-%m-%d}" if not clock else f"{moment:%Y-%m-%d %H:%M:%S}"
 
 
 def _number(number: Decimal, known: _Format) -> str:
-    if abs(number) >= Decimal(10) ** 25:
+    if number.copy_abs() >= Decimal("1e25"):
         return ""
-    number = number.scaleb(2 * known.percent - 3 * known.thousands)
-    # WHY: format: spreadsheets round a half away from zero.
-    text = f"{abs(number).quantize(Decimal(1).scaleb(-known.most), ROUND_HALF_UP):{',' if known.grouped else ''}f}"
+    with localcontext() as context:
+        context.prec = 40
+        context.rounding = ROUND_HALF_UP
+        number = number.scaleb(2 * known.percent - 3 * known.thousands)
+        text = f"{abs(number):{',' if known.grouped else ''}.{known.most}f}"
     whole, point, rest = text.partition(".")
     kept = rest[: known.least] + rest[known.least :].rstrip("0")
     sign = "-" if number < 0 and text.strip("0.,") else ""
@@ -122,11 +146,28 @@ _LONGEST_CODE = 255
 
 
 def _format_of(code: str) -> _Format | None:
-    """What the first section of a number format shows; None for one that shows the number as it is stored."""
+    """One numeric section or different formats for positive, negative and zero values."""
     if len(code) > _LONGEST_CODE:
         # WHY: format: Excel writes no longer one, and a hostile one takes the patterns below minutes.
         return None
-    plain = _LITERAL.sub("", code).split(";")[0]
+    sections = _LITERAL.sub("", code).split(";")[:3]
+    if any(re.search(r"\[[<>=]", part) for part in sections):
+        conditions = []
+        for part in sections:
+            match = _CONDITION.search(part)
+            if not match and re.search(r"\[[<>=]", part):
+                return None
+            try:
+                conditions.append((match[1], Decimal(match[2])) if match else None)
+            except ArithmeticError:
+                return None
+        return _Format("sections", sections=tuple(_section(part) for part in sections), conditions=tuple(conditions))
+    if len(sections) > 1:
+        return _Format("sections", sections=tuple(_section(part) for part in sections))
+    return _section(sections[0])
+
+
+def _section(plain: str) -> _Format | None:
     if _ELAPSED.search(plain):
         return _Format("elapsed")
     plain = _BRACKETS.sub("", plain)

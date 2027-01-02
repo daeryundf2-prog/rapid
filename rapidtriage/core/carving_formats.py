@@ -559,22 +559,20 @@ def classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
 
 def _classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
     names, contents, complete, last_end, _cd = _zip_walk(probe)
+    seen = _classify_names(names, contents)
     if len(names) >= ZIP_MEMBER_LIMIT or any(value is None for value in contents.values()):
         # WHY: evidence: an archive cut before its directory is still an Office file when the members seen so far say so.
         central = classify_zip_window(probe)
-        seen = _classify_names(names, contents)
         return central or (seen if _names_a_document(seen) else ("unknown", None, None))
     if (
         not complete
         and len(probe) >= ZIP_CONTAINER_PROBE
-        and "[Content_Types].xml" not in names
-        and "mimetype" not in names
+        and names
+        and not _names_a_document(seen)
         and _member_runs_past(probe, last_end)
     ):
-        # A member larger than the probe hides the rest of the local headers: the container
-        # is classified from its central directory on the carve window (walk_zip_container).
         return "unknown", None, None
-    return _classify_names(names, contents)
+    return seen
 
 
 def _names_a_document(classified: tuple[str, str | None, str | None]) -> bool:
@@ -585,18 +583,22 @@ ZIP_METHODS = frozenset({0, 8, 9, 12, 14, 93, 95, 98})
 
 
 def _member_runs_past(probe: bytes, position: int) -> bool:
-    """A plausible local header at ``position`` (known method, printable name) whose data ends past the probe."""
-    if probe[position : position + 4] != b"PK\x03\x04" or position + 30 > len(probe):
+    """A local header or its data can continue beyond the probe, including sizes stored after streamed data."""
+    if position + 30 > len(probe):
+        return b"PK\x03\x04".startswith(probe[position : position + 4])
+    if probe[position : position + 4] != b"PK\x03\x04":
         return False
     flags, method = struct.unpack_from("<HH", probe, position + 6)
     compressed, _uncompressed, name_length, extra_length = _local_sizes(probe, position)
     name = probe[position + 30 : position + 30 + name_length]
-    if method not in ZIP_METHODS or not 0 < name_length <= 512 or len(name) < name_length:
+    if method not in ZIP_METHODS or not 0 < name_length <= 512:
         return False
+    if len(name) < name_length:
+        return True
     text = name.decode("utf-8" if flags & 0x800 else "cp437", "replace")
     if not text.isprintable() or "\ufffd" in text:
         return False
-    return position + 30 + name_length + extra_length + compressed > len(probe)
+    return (bool(flags & 8) and not compressed) or position + 30 + name_length + extra_length + compressed > len(probe)
 
 
 def _classify_names(names: list[str], contents: dict[str, bytes | None]) -> tuple[str, str | None, str | None]:

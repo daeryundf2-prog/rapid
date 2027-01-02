@@ -151,7 +151,7 @@ class ExfatVolume(FatFamilyVolume):
             raise FatEntryError(INVALID_ENTRY)
         return _entry_times(entry)
 
-    def allocated(self, cluster: int) -> bool:
+    def _marked_allocated(self, cluster: int) -> bool:
         """Section 7.1.5. The FAT cannot answer this: a contiguous file has no entries in it."""
         if self._bitmap is None:
             raise FatEntryError(BROKEN_CHAIN)
