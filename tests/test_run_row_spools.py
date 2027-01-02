@@ -61,6 +61,16 @@ class RowFileTests(unittest.TestCase):
         self.assertEqual(spooled["file_signature_profile"], listed["file_signature_profile"])
         self.assertEqual(list(self.root.glob("inventory*")), [])
 
+    def test_timeline_spools_remove_only_the_files_they_created(self) -> None:
+        path = self.root / "rapidtriage-timeline-events.tmp.sqlite3"
+        path.write_bytes(b"previous")
+        with EventSpool(path) as first:
+            with EventSpool(path) as second:
+                self.assertNotEqual(first.path, second.path)
+            self.assertTrue(first.path.is_file())
+        self.assertEqual(path.read_bytes(), b"previous")
+        self.assertEqual(list(self.root.iterdir()), [path])
+
     def test_events_merge_the_same_after_leaving_memory(self) -> None:
         outputs = make_inputs(self.root)
         written = []
