@@ -360,6 +360,21 @@ class SessionTests(DiscCase):
         self.assertEqual(self.files()["note.txt"], b"second")
         self.assertEqual(self.files()[self.by_status("deleted-earlier-state")["note.txt"]["output_path"]], b"first")
 
+    def test_short_inline_content_is_not_padded_and_reported_as_recorded(self) -> None:
+        disc = BridgeDisc(iso=False, one_partition=True, embed=True)
+        disc.extra = {"메모.txt": 17}
+        disc.session({"keep.txt": PLAN, "메모.txt": b"head"})
+        for deleted in (False, True):
+            with self.subTest(deleted=deleted):
+                if deleted:
+                    disc.session({"keep.txt": PLAN})
+                result = self.extract(disc.image())
+                self.assertEqual(self.files(), {"keep.txt": PLAN})
+                self.assertEqual(result["stats"]["fat_broken_chains"], 1)
+                self.assertEqual(result["stats"]["deleted_recorded_files"], 0)
+                skipped = self.by_status("skipped")["메모.txt"]
+                self.assertEqual((skipped["size"], skipped["deleted"]), (21, deleted))
+
     def test_a_disc_image_in_a_file_is_no_session(self) -> None:
         inner, disc = self.disc(2).image(), BridgeDisc()
         disc.session({"backup.iso": inner, "memo.txt": MEMO})

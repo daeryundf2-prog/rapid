@@ -100,6 +100,8 @@ class DiscVolume(FatFamilyVolume):
             raise FatEntryError(node.content_error)
         left = node.size
         if node.inline is not None:
+            if len(node.inline) < left:
+                raise FatEntryError(BROKEN_CHAIN)
             yield node.inline[:left]
             return
         for block, stored in node.extents:
