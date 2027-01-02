@@ -36,6 +36,15 @@ _KOREAN_HEADER_LABEL = re.compile(
 )
 
 
+_CLOCK_OFFSET = re.compile(r"(?<!\d)\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\s*([+-])(\d{2}):?(\d{2})(?!\d)")
+
+
+def invalid_time_offset(value: str) -> bool:
+    """Both datetime and the mail parser carry excess offset minutes into the hour."""
+    zone = _CLOCK_OFFSET.search(value)
+    return zone is not None and (int(zone[2]) >= 24 or int(zone[3]) >= 60)
+
+
 class _DateParsing:
     """A date whose numbers overflow ``datetime`` keeps its text and gets a defect, as any other invalid date does.
 
@@ -46,8 +55,10 @@ class _DateParsing:
     @classmethod
     def parse(cls, value, kwds):  # type: ignore[no-untyped-def]
         try:
+            if isinstance(value, str) and invalid_time_offset(value):
+                raise ValueError
             super().parse(value, kwds)
-        except OverflowError:
+        except (ValueError, OverflowError):
             DateHeader.parse("", kwds)
             kwds["defects"][-1] = errors.InvalidDateDefect("Invalid date value or format")
             kwds["decoded"] = value
@@ -269,6 +280,8 @@ def parse_mail_date(value: str) -> dt.datetime | None:
     """
     # WHY: format: exports and some mailers write ``1:30:00 PM +0900``; the parser takes PM for an unknown zone and stops there.
     clock = _MERIDIEM_CLOCK.sub(_day_clock, value, count=1)
+    if invalid_time_offset(clock):
+        return None
     try:
         moment = parsedate_to_datetime(re.sub(r"(\s\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1))
     except (TypeError, ValueError, IndexError, OverflowError):

@@ -11,7 +11,7 @@ import datetime as dt
 import re
 from collections.abc import Callable, Iterable, Mapping
 
-from ..core.mail_decoding import parse_mail_date
+from ..core.mail_decoding import invalid_time_offset, parse_mail_date
 from ._shared import normalize_key, normalize_timestamp
 
 ZONE_UNRECORDED = "zone-unrecorded"
@@ -197,6 +197,8 @@ def read_time(text: str, leads: Mapping[str, bool] | None = None) -> tuple[str, 
         clock = f" {text[8:10]}:{text[10:]}" if len(text) == 12 else ""
         text = f"{text[:4]}-{text[4:6]}-{text[6:8]}{clock}"
     try:
+        if invalid_time_offset(text):
+            return "", UNPARSED
         if not is_day_only(text):
             iso = normalize_timestamp(text)
             try:

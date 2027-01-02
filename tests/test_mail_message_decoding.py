@@ -306,6 +306,16 @@ class DateTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(email_date_to_utc(value), expected)
 
+    def test_invalid_offset_minutes_do_not_roll_into_the_next_hour(self) -> None:
+        for date in ("1 May 2024 01:30 +0960", "1 May 2024 01:30 -03:70", "2024-05-01 01:30 +0960"):
+            with self.subTest(date=date):
+                raw = f"Date: {date}\n\nbody".encode()
+                row = mbox_message_row(raw)
+                self.assertEqual(row["date"], date)
+                self.assertEqual(email_date_to_utc(row["date"]), "")
+                cloud = normalize_cloud_mail(row, source_path="a.mbox")
+                self.assertEqual((cloud["timestamp"], cloud["timestamp_status"]), (date, "unparsed"))
+
     def test_minus_zero_offset_is_utc_and_an_unknown_zone_is_not(self) -> None:
         """RFC 5322 3.3: "-0000" also indicates Universal Time. A zone that is missing or not known (4.3) leaves
         the wall clock without an offset; the header class prints both as "-0000"."""
