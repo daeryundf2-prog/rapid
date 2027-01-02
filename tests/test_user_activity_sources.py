@@ -181,6 +181,27 @@ class CollectedActivityTests(unittest.TestCase):
 
 
 class TemplateShortcutTests(unittest.TestCase):
+    def test_folder_shortcut_and_jump_list_entry_both_record_folder_opens(self) -> None:
+        path = r"C:\Docs\Reports.2024"
+        link = bytearray(build_minimal_lnk(path, TARGET_TIME))
+        struct.pack_into("<I", link, 0x18, 0x11)
+        entry = destlist_v3_entry(number=1, host=b"host", path=path, modified=OPENED, pin=-1, access_count=2)
+        container = build_minimal_ole_jumplist_streams([
+            ("DestList", struct.pack("<II", 3, 1).ljust(32, b"\0") + entry), ("1", bytes(link)),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recent = root / "Users/Lab/AppData/Roaming/Microsoft/Windows/Recent"
+            automatic = recent / "AutomaticDestinations"
+            automatic.mkdir(parents=True)
+            (recent / "folder.lnk").write_bytes(link)
+            (automatic / "1.automaticDestinations-ms").write_bytes(container)
+            rows = get_artifact_collector("recent-files").collect(root)
+            actions = [a for r in rows if (a := classify_row(r.artifact_type, "recent-files", r.to_dict()))]
+        self.assertCountEqual([(a.action, a.target, a.time) for a in actions], [
+            ("folder-open", path, ""), ("folder-open", path, OPENED.isoformat()),
+        ])
+
     def test_template_link_remains_evidence_but_not_a_user_open(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

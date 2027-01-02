@@ -42,7 +42,7 @@ from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
 )
-from .urls import detect_ai_service, infer_ai_service_from_path
+from .urls import infer_ai_service_from_path, infer_ai_service_from_text
 from .values import count_field, safe_browser_file_hashes, windows_browser_user_profile
 
 
@@ -201,7 +201,7 @@ def ai_service_export_records(
     payloads = parse_ai_export_payloads(text, suffix=source_suffix, problems=problems)
     archive_entry_name = str((archive_context or {}).get("archive_entry_name") or "")
     service_hint = infer_ai_service_from_path(Path(archive_entry_name)) if archive_entry_name else ""
-    service_hint = service_hint or infer_ai_service_from_path(path) or detect_ai_service(text[:16000], "")
+    service_hint = service_hint or infer_ai_service_from_path(path) or infer_ai_service_from_text(text[:16000])
     rows: list[dict[str, object]] = []
     source_hash = hashlib.sha256(data).hexdigest()
     for document_index, payload in enumerate(payloads):

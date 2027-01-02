@@ -140,14 +140,14 @@ class MobileExportProvider:
                 self.collection_notes.append(f"adb 해제 사본 목록 기록 실패: {type(exc).__name__}")
 
     def _collect_file(self, path: Path, hint: Path, acquisition_root: MobileAcquisitionRoot) -> Iterable[ArtifactRecord]:
-        if is_ios_keychain_candidate(hint):
-            yield collect_ios_keychain_inventory(path)
-        elif (
+        if (
             acquisition_root.kind == "ios-backup"
             and path.parent == acquisition_root.path
             and is_ios_backup_metadata_file(path)
         ):
             yield from collect_ios_backup_metadata(path)
+        elif is_ios_keychain_candidate(hint):
+            yield collect_ios_keychain_inventory(path)
         elif is_chat_app_database_candidate(hint):
             yield collect_chat_app_database_inventory(path, hint=hint)
         elif path.suffix.lower() in MOBILE_EXPORT_SUFFIXES:

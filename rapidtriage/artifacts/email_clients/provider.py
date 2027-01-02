@@ -15,12 +15,13 @@ from ...core.models import ArtifactRecord
 from ...core.unread_evidence import note_damaged_start
 from .._coverage import (
     cut_source_rows,
+    failed_source_record,
     incomplete_mail_note,
     isolated_rows,
     unread_page_rows,
     unreadable_path_record,
 )
-from .._mbox import enclosed_mail_fields
+from .._mbox import MESSAGE_PARSE_ERRORS, enclosed_mail_fields
 from ..email_pst import (
     HEADER_POLICY,
     base_details,
@@ -92,6 +93,7 @@ from .readers import (
 _CAP_TEXT = {
     "profile-mbox-byte-cap": "메일함 전체 크기",
     "mbox-read-cap": "메일함 파일 크기",
+    "message-byte-cap": "메일 한 통의 크기",
     "message-cap": "메일 수",
     "sqlite-row-cap": "데이터베이스 행 수",
     "ese-row-count-cap": "데이터베이스 행 수",
@@ -245,7 +247,7 @@ class EmailClientsProvider:
         if status is not None:
             # Only Mozilla's status flags say whether a message is live; without them the state stays empty.
             deleted = "deleted-or-recovered-candidate" if status & MOZ_EXPUNGED else (deleted or "live")
-        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=raw)  # type: ignore[arg-type]
+        message = mbox_message(parsed, folder=folder, deleted=deleted, raw=raw, truncated=truncated)  # type: ignore[arg-type]
         if status is not None:
             message["read_state"] = "읽음" if status & MOZ_READ else "읽지 않음"
             message["x_mozilla_status"] = f"{status:04x}"
@@ -261,12 +263,13 @@ class EmailClientsProvider:
             run.message_ids.add(message_id)
         return records
 
-    def _note_cut_end(self, run: _ClientRun, path: Path, records: list[ArtifactRecord], *, whole_headers: bool = True) -> None:
+    def _note_cut_end(self, run: _ClientRun, path: Path, records: list[ArtifactRecord], *, whole_headers: bool | None = True) -> None:
         """Name ``path`` when the last message in it stops before its end, and how many others do."""
         messages = [record for record in records if record.artifact_type == "email-message"]
         last = messages[-1] if messages else None
-        cut = last is not None and (bool(last.details.get("message_incomplete")) or not whole_headers)
-        if others := sum(bool(record.details.get("message_incomplete")) for record in messages) - bool(cut and last.details.get("message_incomplete")):
+        cut = whole_headers is not None and last is not None and (bool(last.details.get("message_incomplete")) or not whole_headers)
+        if others := sum(1 for record in messages if record.details.get("message_incomplete")
+                         and not record.details.get("message_bytes_truncated") and not (cut and record is last)):
             self.collection_notes.append(incomplete_mail_note(path, others))
         if cut:
             run.errors.extend(
@@ -342,15 +345,27 @@ class EmailClientsProvider:
         digest = hashlib.sha256()
         produced: list[ArtifactRecord] = []
         parsed = 0
+        all_parsed = True
         for index, message in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
             if run.messages >= MAX_MESSAGES_PER_ROOT:
                 run.cap("message-cap")
                 break
             run.messages += 1
+            if message.truncated and size <= budget:
+                run.cap("message-byte-cap")
+                all_parsed = False
+            try:
+                rows = self._message(run, message.raw, store=path, source_format="thunderbird-mbox", folder=folder,
+                                     account=account, recovery_method="mbox-parse", offset=message.offset, index=index,
+                                     truncated=message.truncated, source_sha256="")
+            except MESSAGE_PARSE_ERRORS as exc:
+                all_parsed = False
+                run.errors.append(failed_source_record(
+                    self.name, path, f"{path.name}의 {index + 1:,}번째 메일을 해석하지 못해 건너뛰었습니다({type(exc).__name__}).",
+                    source_format="thunderbird-mbox", source_index=index, source_offset=message.offset, error_type=type(exc).__name__,
+                ))
+                continue
             parsed += 1
-            rows = self._message(run, message.raw, store=path, source_format="thunderbird-mbox", folder=folder,
-                                 account=account, recovery_method="mbox-parse", offset=message.offset, index=index,
-                                 truncated=message.truncated, source_sha256="")
             for row in rows:
                 if row.artifact_type == "email-message":
                     row.details.update(enclosed_mail_fields(message.enclosed))
@@ -365,10 +380,11 @@ class EmailClientsProvider:
             record.details["source_sha256"] = sha256
             record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
             self._add(run, record)
-        if complete:
-            self._note_cut_end(run, path, produced, whole_headers=not parsed or headers_end(message.raw))
+        if complete and produced:
+            at_end = produced[-1].details["source_index"] == index and not message.truncated
+            self._note_cut_end(run, path, produced, whole_headers=headers_end(message.raw) if at_end else None)
         run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
-                            "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
+                            "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete and all_parsed})
 
     @staticmethod
     def _table_rows(run: _ClientRun, connection: sqlite3.Connection, table: str) -> list[dict[str, object]]:
@@ -389,11 +405,12 @@ class EmailClientsProvider:
             if "folderlocations" in tables:
                 for row in self._table_rows(run, connection, tables["folderlocations"]):
                     folders[str(row.get("id"))] = str(row.get("name") or row.get("folderuri") or "")
-            texts: dict[str, dict[str, object]] = {}
-            if "messagestext_content" in tables:
-                texts = _gloda_texts(connection, tables["messagestext_content"])
             if "messages" in tables:
-                for index, row in enumerate(self._table_rows(run, connection, tables["messages"])):
+                messages = self._table_rows(run, connection, tables["messages"])
+                texts: dict[str, dict[str, object]] = {}
+                if "messagestext_content" in tables:
+                    texts = _gloda_texts(connection, tables["messagestext_content"], messages)
+                for index, row in enumerate(messages):
                     indexed += 1
                     header_id = normalize_message_id(row.get("headermessageid"))
                     if header_id and header_id in run.message_ids:

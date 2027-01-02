@@ -233,6 +233,68 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
                 details = message_details({"type": kind, "text": "t"}, result=result, source_sha256="")
                 self.assertEqual((details["message_type"], details["deleted_state"]), expected)
 
+    def test_damage_to_one_web_data_table_leaves_other_profile_rows(self) -> None:
+        for broken in ("autofill", "credit_cards", "masked_credit_cards", "address_type_tokens", "server_card_metadata"):
+            with self.subTest(table=broken):
+                path = (self.root / CHROME).with_name("Web Data")
+                path.unlink(missing_ok=True)
+                database(
+                    path,
+                    "CREATE TABLE autofill(name, count)", "INSERT INTO autofill VALUES('q', 3)",
+                    "CREATE TABLE credit_cards(guid)", "INSERT INTO credit_cards VALUES('local')",
+                    "CREATE TABLE masked_credit_cards(id)", "INSERT INTO masked_credit_cards VALUES('server')",
+                    "CREATE TABLE server_card_metadata(id, use_count)", "INSERT INTO server_card_metadata VALUES('server', 2)",
+                    "CREATE TABLE addresses(guid)", "INSERT INTO addresses VALUES('home')",
+                    "CREATE TABLE address_type_tokens(guid, type, value)", "INSERT INTO address_type_tokens VALUES('home', 33, 'test')",
+                )
+                damage_root_page(path, broken)
+                rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
+                expected = {"autofill", "credit_cards", "masked_credit_cards", "addresses"} - {broken}
+                self.assertCountEqual([r.details["source_table"] for r in rows if r.details.get("source_table")], expected)
+                error, = [r.details for r in rows if r.artifact_type == "browser-parse-error"]
+                self.assertIn(broken, error["reason"])
+                self.assertEqual(error["reason_code"], "corrupt")
+
+    def test_damaged_url_chains_leave_the_download_and_report_the_missing_addresses(self) -> None:
+        chrome_history(
+            self.root,
+            "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT, start_time INTEGER)",
+            "INSERT INTO downloads VALUES(4, '보고서.zip', 13344473600000000)",
+            "CREATE TABLE downloads_url_chains(id INTEGER, chain_index INTEGER, url TEXT)",
+            "INSERT INTO downloads_url_chains VALUES(4, 0, 'https://example.test/file')",
+        )
+        damage_root_page(self.root / CHROME, "downloads_url_chains")
+        rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
+        summary, = [r.details for r in rows if r.artifact_type == "browser-history-downloads"]
+        download, = [r.details for r in rows if r.artifact_type == "browser-download"]
+        error, = [r.details for r in rows if r.artifact_type == "browser-parse-error"]
+        self.assertEqual((summary["history_count"], summary["download_count"]), (20, 1))
+        self.assertEqual(summary["downloads"][0]["target_path"], "보고서.zip")
+        self.assertEqual((download["source_url"], download["target_path"], download["timestamp"]),
+                         ("", "보고서.zip", "2023-11-14T22:13:20+00:00"))
+        self.assertIn("downloads_url_chains", error["reason"])
+        self.assertEqual(error["reason_code"], "corrupt")
+
+    def test_download_citations_do_not_promote_a_tab_or_a_later_redirect_to_the_source(self) -> None:
+        chrome_history(
+            self.root,
+            "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT, tab_url TEXT)",
+            "INSERT INTO downloads VALUES(4, 'a.zip', 'https://tab.test/'), (5, 'b.zip', 'https://tab.test/')",
+            "CREATE TABLE downloads_url_chains(id INTEGER, chain_index INTEGER, url TEXT)",
+            "INSERT INTO downloads_url_chains VALUES(5, 1, 'https://redirect.test/')",
+        )
+        rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
+        summary, = [r.details for r in rows if r.artifact_type == "browser-history-downloads"]
+        downloads = [r.details for r in rows if r.artifact_type == "browser-download"]
+        self.assertEqual([d["tab_url"] for d in downloads], ["https://tab.test/"] * 2)
+        self.assertEqual({d["source_row_id"]: d["url_chain"] for d in downloads}, {4: [], 5: ["https://redirect.test/"]})
+        citations = summary["browser_history_download_citation_manifest"]["download_citations"]
+        self.assertEqual([r["url"] for r in citations], ["", ""])
+        self.assertEqual([d["source_url"] for d in downloads], ["", ""])
+        self.assertEqual([r["url"] for r in summary["unified_timeline"] if r["timeline_type"] == "download"], ["", ""])
+        gate, = [g for g in summary["core_accuracy_gates"] if g["gap_id"] == "#20"]
+        self.assertNotIn("download target/source URL linkage", gate["satisfied_checks"])
+
     def test_unreadable_downloads_cost_no_visit(self) -> None:
         downloads = "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path, total_bytes, state, start_time, received_bytes)"
         chrome_history(self.root, downloads, "INSERT INTO downloads VALUES(1, 'C:\\a.zip', 5, 1, 13300000000000000, 5)")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SQLITE_WAL_PREVIEW_VERSION = "sqlite-wal-recovery-mvp-preview-v1"
+SQLITE_WAL_PREVIEW_VERSION = "sqlite-wal-recovery-mvp-preview-v2"
 SQLITE_WAL_HEADER_SIZE = 32
 SQLITE_WAL_FRAME_HEADER_SIZE = 24
 SQLITE_DATABASE_HEADER_SIZE = 100
@@ -38,4 +38,4 @@ class SqliteVarint:
 
 
 SQLITE_DELETED_RECORD_ROW_CAP = 20
-SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION = "sqlite-freelist-deleted-record-scan-v1"
+SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION = "sqlite-freelist-deleted-record-scan-v3"

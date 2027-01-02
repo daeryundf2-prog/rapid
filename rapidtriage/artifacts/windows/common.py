@@ -10,6 +10,7 @@ from ...core.sqlite_snapshot import (
     open_sqlite_snapshot,  # noqa: F401 - re-exported for artifact modules.
 )
 from .._coverage import collect_homes
+from .._walk import iter_evidence_paths
 from ..review import (
     build_forensic_review,  # noqa: F401 - re-exported for Windows artifact modules.
 )
@@ -19,6 +20,10 @@ WINDOWS_USERS_DIRNAME = "Users"
 PLAUSIBLE_UNIX_SECONDS = (315_532_800, 4_102_444_800)
 WINDOWS_PROFILE_PARENTS = frozenset({"users", "documents and settings"})
 WINDOWS_PROFILE_APPDATA = frozenset({"appdata", "application data", "local settings"})
+
+
+def registry_export_paths(root: Path) -> list[Path]:
+    return sorted(iter_evidence_paths(root, "*.[rR][eE][gG]"), key=lambda path: str(path).lower())
 
 
 def _profile_parents(root: Path) -> list[Path]:

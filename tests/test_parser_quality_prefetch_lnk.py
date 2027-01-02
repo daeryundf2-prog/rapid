@@ -161,6 +161,28 @@ class PrefetchParserQualityTests(unittest.TestCase):
             (prefetch_dir / name).write_bytes(data)
         return list(WindowsPrefetchProvider().collect(root))
 
+    def test_volume_references_stop_at_the_device_name_boundary(self) -> None:
+        volume = r"\Device\HarddiskVolume1"
+        own = volume.lower() + r"\tools\CMD.EXE"
+        other = volume + r"0\other.dll"
+        blob = build_scca(paths=[own, other], volume_device=volume, run_times=RUN_TIMES)
+        rows = self.collect({"CMD.EXE-6D6290C5.pf": blob})
+        details = next(row.details for row in rows if row.artifact_type == "prefetch-file")
+        (candidate,) = details["volume_candidates"]
+        self.assertEqual(candidate["sample_referenced_paths"], [own])
+        self.assertEqual(candidate["referenced_path_count"], 1)
+        self.assertEqual([item["path"] for item in details["referenced_files"]], [own, other])
+
+    def test_volume_with_trailing_separator_keeps_root_and_children(self) -> None:
+        volume = r"\Device\HarddiskVolume1"
+        paths = [volume, volume + r"\CMD.EXE", volume + r"0\CMD.EXE"]
+        blob = build_scca(paths=paths, volume_device=volume + "\\", run_times=RUN_TIMES)
+        rows = self.collect({"CMD.EXE-6D6290C5.pf": blob})
+        details = next(row.details for row in rows if row.artifact_type == "prefetch-file")
+        (candidate,) = details["volume_candidates"]
+        self.assertEqual(candidate["sample_referenced_paths"], paths[:2])
+        self.assertEqual(candidate["referenced_path_count"], 2)
+
     def test_v31_metrics_offset_0x128_reads_run_count_at_0xc8(self) -> None:
         blob = build_scca(
             paths=KOREAN_PATHS,
@@ -407,6 +429,60 @@ TARGET_TIMES = {
 
 
 class ShellLinkParserQualityTests(unittest.TestCase):
+    def test_unicode_path_survives_unreadable_ansi_copy(self) -> None:
+        info = bytearray(link_info_local(1, "Lab", "C:\\Docs\\", "plan.docx"))
+        ansi_base = struct.unpack_from("<I", info, 16)[0]
+        info[ansi_base] = 0x81
+        row = parse_lnk_metadata_from_bytes(build_lnk(bytes(info), **TARGET_TIMES))
+        self.assertEqual(row["target_path"], r"C:\Docs\plan.docx")
+        self.assertNotIn("lnk_incomplete", row)
+
+    def test_link_info_does_not_read_into_the_next_path(self) -> None:
+        info = link_info_local(1, "Lab", "C:\\Docs\\", "plan.docx")
+        suffix = struct.unpack_from("<I", info, 32)[0]
+        broken = bytearray(info)
+        broken[suffix - 2:suffix] = b"X\0"
+        row = parse_lnk_metadata_from_bytes(build_lnk(bytes(broken), **TARGET_TIMES))
+        self.assertEqual(row["target_path"], "")
+        self.assertEqual(row["common_path_suffix"], "plan.docx")
+        self.assertTrue(row["lnk_incomplete"])
+
+    def test_partial_unicode_header_does_not_turn_ansi_placeholder_into_a_target(self) -> None:
+        info = bytearray(link_info_local(1, "Lab", "C:\\Docs\\", "plan.docx"))
+        struct.pack_into("<I", info, 4, 0x20)
+        row = parse_lnk_metadata_from_bytes(build_lnk(bytes(info), **TARGET_TIMES))
+        self.assertEqual(row["target_path"], "")
+        self.assertTrue(row["lnk_incomplete"])
+
+    def test_invalid_share_offset_does_not_make_the_suffix_a_target(self) -> None:
+        block = bytearray(link_info_network(r"\\srv\share", r"folder\x.txt"))
+        for offset in (0, 4, len(block) + 1):
+            with self.subTest(offset=offset):
+                struct.pack_into("<I", block, 0x1C + 8, offset)
+                row = parse_lnk_metadata_from_bytes(build_lnk(bytes(block), **TARGET_TIMES))
+                self.assertEqual(row["common_path_suffix"], r"folder\x.txt")
+                self.assertEqual(row["target_path"], "")
+                self.assertTrue(row["lnk_incomplete"])
+
+    def test_broken_link_info_strings_do_not_supply_the_target(self) -> None:
+        info = link_info_local(1, "Lab", "C:\\Docs\\", "plan.docx")
+        outside = bytearray(info)
+        struct.pack_into("<I", outside, 32, len(info) + 2)
+        short = bytearray(info[:-2])
+        struct.pack_into("<I", short, 0, len(short))
+        for name, block in (
+            ("surrogate", info[:-4] + b"\0\xd8\0\0"),
+            ("offset", bytes(outside)),
+            ("terminator", bytes(short)),
+        ):
+            with self.subTest(name=name):
+                row = parse_lnk_metadata_from_bytes(build_lnk(block, **TARGET_TIMES))
+                self.assertFalse(row["target_path"])
+                self.assertTrue(row["lnk_incomplete"])
+                self.assertNotEqual(row["link_info"]["parse_status"], "parsed")
+                self.assertEqual(row["volume_label"], "Lab")
+                self.assertEqual(row["local_base_path"], "C:\\Docs\\")
+
     def test_volume_id_unicode_paths_tracker_property_store_known_folder(self) -> None:
         data = build_lnk(
             link_info_local(0xA8F6F975, "로컬 디스크", "C:\\Users\\user\\Downloads\\", "출고 내역.jpg"),

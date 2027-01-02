@@ -15,10 +15,16 @@ from ..browser_analytics import (
     analytics_row_time,
     parse_analytics_cookie,
 )
-from .row_records import BrowserRowContext, browser_row_record
+from .row_records import (
+    BrowserRowContext,
+    browser_parse_error_record,
+    browser_row_record,
+)
 from .values import (
+    browser_flag,
     browser_int,
     column_or_null,
+    column_presence,
     sqlite_table_columns,
     sqlite_table_exists,
     unix_micros_to_iso,
@@ -36,6 +42,12 @@ BROWSER_COOKIE_VALUE_POLICY = "쿠키 값은 수집하지 않음(존재 여부�
 MAX_ANALYTICS_COOKIE_ROWS = 20_000
 
 
+def _has_expiry(raw: object, expires_at: str | None) -> bool | None:
+    if expires_at is not None:
+        return True
+    return False if browser_int(raw) == 0 else None
+
+
 def chromium_cookie_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
         if not sqlite_table_exists(connection, "cookies"):
@@ -47,12 +59,19 @@ def chromium_cookie_reader(context: BrowserRowContext):
             "source_scheme", "source_port", "last_update_utc", "source_type",
         )
         select = ", ".join(column_or_null(columns, name) for name in wanted)
-        presence = []
-        for name in ("value", "encrypted_value"):
-            presence.append(f"length({name}) AS {name}_length" if name in columns else f"0 AS {name}_length")
+        present = " OR ".join(column_presence(columns, name) for name in ("value", "encrypted_value") if name in columns) or "NULL"
+        encrypted = column_presence(columns, "encrypted_value")
         records = []
-        for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {', '.join(presence)} FROM cookies ORDER BY creation_utc, rowid"):
+        query = (
+            f"SELECT rowid AS source_rowid, {select}, {present} AS value_present, {encrypted} AS value_encrypted "
+            "FROM cookies ORDER BY creation_utc, rowid"
+        )
+        for row in connection.execute(query):
             created_at = webkit_micros_to_iso(row["creation_utc"])
+            expires_at = webkit_micros_to_iso(row["expires_utc"])
+            has_expiry = browser_flag(row["has_expires"])
+            if row["has_expires"] is None:
+                has_expiry = _has_expiry(row["expires_utc"], expires_at)
             samesite = browser_int(row["samesite"])
             records.append(
                 browser_row_record(
@@ -71,17 +90,17 @@ def chromium_cookie_reader(context: BrowserRowContext):
                         "created_at": created_at,
                         "last_accessed_at": webkit_micros_to_iso(row["last_access_utc"]),
                         "last_updated_at": webkit_micros_to_iso(row["last_update_utc"]),
-                        "expires_at": webkit_micros_to_iso(row["expires_utc"]),
-                        "session_cookie": not bool(row["has_expires"]) if row["has_expires"] is not None else not bool(row["expires_utc"]),
-                        "is_secure": bool(row["is_secure"]),
-                        "is_httponly": bool(row["is_httponly"]),
-                        "is_persistent": bool(row["is_persistent"]),
+                        "expires_at": expires_at,
+                        "session_cookie": None if has_expiry is None else not has_expiry,
+                        "is_secure": browser_flag(row["is_secure"]),
+                        "is_httponly": browser_flag(row["is_httponly"]),
+                        "is_persistent": browser_flag(row["is_persistent"]),
                         "samesite": CHROMIUM_COOKIE_SAMESITE.get(samesite, str(samesite)) if samesite is not None else "",
                         "priority": browser_int(row["priority"]),
                         "source_scheme": browser_int(row["source_scheme"]),
                         "source_port": browser_int(row["source_port"]),
-                        "value_present": bool((row["value_length"] or 0) or (row["encrypted_value_length"] or 0)),
-                        "value_encrypted": bool(row["encrypted_value_length"] or 0),
+                        "value_present": browser_flag(row["value_present"]),
+                        "value_encrypted": browser_flag(row["value_encrypted"]),
                         "value_policy": BROWSER_COOKIE_VALUE_POLICY,
                     },
                 )
@@ -210,21 +229,21 @@ def firefox_cookie_reader(context: BrowserRowContext):
         if not sqlite_table_exists(connection, "moz_cookies"):
             return []
         columns = sqlite_table_columns(connection, "moz_cookies")
-        if "host" not in columns or "name" not in columns:
-            return []
         wanted = (
             "host", "name", "path", "expiry", "lastAccessed", "creationTime", "isSecure", "isHttpOnly",
             "sameSite", "originAttributes",
         )
         select = ", ".join(column_or_null(columns, name) for name in wanted)
-        value_length = "length(value) AS value_length" if "value" in columns else "0 AS value_length"
+        present = column_presence(columns, "value")
         order = "creationTime, rowid" if "creationtime" in columns else "rowid"
         schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
         expiry_to_iso = unix_millis_to_iso if schema_version >= FIREFOX_COOKIE_EXPIRY_MILLIS_SCHEMA else unix_seconds_to_iso
         records: list[ArtifactRecord] = []
-        for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {value_length} FROM moz_cookies ORDER BY {order}"):
+        for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {present} AS value_present FROM moz_cookies ORDER BY {order}"):
             created_at = unix_micros_to_iso(row["creationTime"])
             expiry = browser_int(row["expiry"])
+            expires_at = expiry_to_iso(expiry)
+            has_expiry = _has_expiry(expiry, expires_at)
             samesite = browser_int(row["sameSite"])
             records.append(
                 browser_row_record(
@@ -243,16 +262,16 @@ def firefox_cookie_reader(context: BrowserRowContext):
                         "created_at": created_at,
                         "last_accessed_at": unix_micros_to_iso(row["lastAccessed"]),
                         "last_updated_at": None,
-                        "expires_at": expiry_to_iso(expiry),
-                        "session_cookie": not bool(expiry),
-                        "is_secure": bool(row["isSecure"]),
-                        "is_httponly": bool(row["isHttpOnly"]),
-                        "is_persistent": bool(expiry),
+                        "expires_at": expires_at,
+                        "session_cookie": None if has_expiry is None else not has_expiry,
+                        "is_secure": browser_flag(row["isSecure"]),
+                        "is_httponly": browser_flag(row["isHttpOnly"]),
+                        "is_persistent": has_expiry,
                         "samesite": FIREFOX_COOKIE_SAMESITE.get(samesite, str(samesite)) if samesite is not None else "",
                         "priority": None,
                         "source_scheme": None,
                         "source_port": None,
-                        "value_present": bool(row["value_length"] or 0),
+                        "value_present": browser_flag(row["value_present"]),
                         "value_encrypted": False,
                         "value_policy": BROWSER_COOKIE_VALUE_POLICY,
                         "origin_attributes": str(row["originAttributes"] or ""),
@@ -260,6 +279,10 @@ def firefox_cookie_reader(context: BrowserRowContext):
                     },
                 )
             )
+        missing = {"host", "name"} - columns
+        if missing:
+            reason = f"moz_cookies 표에서 {', '.join(sorted(missing))} 열을 찾을 수 없습니다."
+            records.append(browser_parse_error_record(context, source, reason=reason))
         records.extend(firefox_analytics_cookie_rows(context, connection, source, columns))
         return records
 

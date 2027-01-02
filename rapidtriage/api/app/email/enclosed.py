@@ -5,16 +5,19 @@ from __future__ import annotations
 import email
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from email.message import EmailMessage
 from functools import partial
 from pathlib import PurePath
 
+from ....artifacts._mbox import MESSAGE_PARSE_ERRORS
 from ....artifacts.email import attachment_payloads
-from ....core.mail_decoding import MAIL_POLICY
+from ....core.mail_decoding import MAIL_POLICY, enclosed_mail_bytes, is_enclosed_message
 from ....core.pst.errors import PstError
 from ....core.pst.items import Attachment, StoredItem
 from ....core.pst.mail import to_message
 from ....core.pst.msg import MAX_ATTACHED_MSG_BYTES, MSG_SUFFIXES, MsgFile
 
+ATTACHMENT_READ_ERRORS = (OSError, *MESSAGE_PARSE_ERRORS)
 MAX_ENCLOSURE_DEPTH = 8
 LISTED_ENCLOSED_FILES = 200
 MESSAGE_TYPE = "message/rfc822"
@@ -39,12 +42,15 @@ def mail_attachments(mail: Mail, *, message_limit: int) -> list[MailAttachment |
     if isinstance(mail, StoredItem):
         return [found if isinstance(found, PstError) else stored_attachment(found, message_limit) for found in mail.attachments]
     parts = attachment_payloads(email.message_from_bytes(mail, policy=MAIL_POLICY), raw=mail)
-    return [part_attachment(part.get_filename() or "", part.get_content_type(), payload) for part, payload, _provenance in parts]
+    return [part_attachment(part, payload) for part, payload, _provenance in parts]
 
 
-def part_attachment(name: str, content_type: str, data: bytes) -> MailAttachment:
+def part_attachment(part: EmailMessage, data: bytes) -> MailAttachment:
+    name, content_type = part.get_filename() or "", part.get_content_type()
     opened: Callable[[], Mail] | None = None
-    if content_type == MESSAGE_TYPE or _suffix(name) == ".eml":
+    if is_enclosed_message(part):
+        opened = partial(enclosed_mail_bytes, part, data)
+    elif _suffix(name) == ".eml":
         opened = partial(bytes, data)
     elif _suffix(name) in MSG_SUFFIXES:
         opened = partial(_msg_item, data)
@@ -102,7 +108,7 @@ def enclosed_files(attached: MailAttachment, index: int, *, message_limit: int) 
         opened, numbers, names = pending.pop(0)
         try:
             attachments = mail_attachments(opened(), message_limit=message_limit)
-        except (PstError, OSError):
+        except ATTACHMENT_READ_ERRORS:
             continue
         for number, attachment in enumerate(attachments, start=1):
             if len(found) >= LISTED_ENCLOSED_FILES:

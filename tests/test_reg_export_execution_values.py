@@ -15,6 +15,7 @@ from pathlib import Path
 from rapidtriage.artifacts.windows.execution.registry_export import (
     collect_execution_reg_exports,
 )
+from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 
 SID_KEY = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\bam\\State\\UserSettings\\S-1-5-21-1-2-3-1001"
 COUNT_KEY = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\UserAssist\\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\\Count"
@@ -26,6 +27,17 @@ def binary(raw: bytes) -> str:
 
 
 class ExecutionExportTests(unittest.TestCase):
+    def test_registry_and_execution_collect_mixed_case_export_names(self) -> None:
+        text = f'Windows Registry Editor Version 5.00\r\n\r\n[{SID_KEY}]\r\n"calc.exe"={binary(NEW_YEAR_2024)}\r\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = ["보관.REG", "실행.Reg", "일반.reg"]
+            for name in names + ["복사.reg.bak"]:
+                (root / name).write_bytes(text.encode("utf-16"))
+            registry = WindowsRegistryProvider().collect(root)
+            self.assertCountEqual([Path(row.path).name for row in registry if row.artifact_type == "registry-key"], names)
+            self.assertCountEqual([Path(row.path).name for row in collect_execution_reg_exports(root)], names)
+
     def collect(self, key: str, *values: tuple[str, str]) -> list[dict[str, object]]:
         lines = [f'"{name}"={literal}' for name, literal in values]
         with tempfile.TemporaryDirectory() as tmp:
