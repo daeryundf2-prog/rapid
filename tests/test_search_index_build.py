@@ -599,6 +599,32 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%Amount 1000%' OR text LIKE '%긴급통지%'"), 2)
         self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%91000%'"), 0)
 
+    def test_rebuild_retries_old_xml_and_manifest_failures_only_in_the_allowed_root(self) -> None:
+        root = self.fixture["evidence"]
+        book, slides, notice = root / "a.xlsx", root / "b.pptx", root / "c.hwpx"
+        with zipfile.ZipFile(book, "w") as archive:
+            archive.writestr("xl/worksheets/sheet1.xml", '<worksheet><sheetData><row><c t="inlineStr"><is><t>이월내역</t></is></c></row></sheetData></worksheet>')
+            archive.writestr("xl/worksheets/sheet2.xml", "<worksheet")
+        with zipfile.ZipFile(slides, "w") as archive:
+            archive.writestr("ppt/slides/slide1.xml", "<sld><p><r><t>이월내역</t></r></p></sld>")
+            archive.writestr("ppt/slides/slide2.xml", "<sld")
+        with zipfile.ZipFile(notice, "w") as archive:
+            archive.writestr("META-INF/manifest.xml", '<manifest><file-entry full-path="BinData/image.png"><encryption-data/></file-entry></manifest>')
+            archive.writestr("Contents/section0.xml", '<s xmlns="urn:example"><p><run><t>이월내역</t></run></p></s>')
+        changed, outside = root / "changed.xlsx", self.run_dir / "outside.xlsx"
+        for copy in (changed, outside):
+            copy.write_bytes(book.read_bytes())
+        docs = self.run_dir / "docs.json"
+        rows = [{"path": str(path), "kind": path.suffix[1:], "text_status": "error", "text_reason": "ParseError: unclosed token"}
+                for path in (book, slides, outside, changed)]
+        rows[-1]["text_reason"] = "ChangedDuringCollectionError: changed"
+        rows.append({"path": str(notice), "kind": "hwpx", "text_status": "encrypted", "text_reason": "암호화된 HWPX(manifest encryption-data)"})
+        docs.write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        build_search_index(self.run_dir, {"root": str(root), "outputs": {"docs": str(docs)}})
+        with closing(sqlite3.connect(self.index)) as db:
+            hits = db.execute("SELECT path FROM search_doc WHERE text LIKE '%이월내역%'")
+            self.assertEqual({Path(path).name for path, in hits}, {book.name, slides.name, notice.name})
+
     def test_legacy_office_body_falls_back_to_case_db_when_source_is_gone(self) -> None:
         source = self.add_legacy_docx("ledger.docx", "Wire to account ZEBRA9931", "Wire to account ZEBRA9931")
         source.unlink()

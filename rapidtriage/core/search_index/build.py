@@ -168,8 +168,7 @@ def _index_documents(
             stored = bodies.get(index, path)
             loaded = stored[:2] if stored is not None and not stored[2] else None
             kind = str(row.get("kind") or "")
-            status = row.get("text_status")
-            if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
+            if loaded is None and (stored is not None or row.get("text_status") == "ok" or _legacy_empty_office_source(path, kind, row, summary)):
                 admitted = source_allowed is None or source_allowed(path)
                 if not admitted:
                     ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1

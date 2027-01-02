@@ -241,9 +241,17 @@ class DocumentBodies:
             self._connection.close()
 
 
-def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
+def _legacy_empty_office_source(path: str, kind: str, row: Mapping[str, object], summary: Mapping[str, object]) -> bool:
     # WHY: evidence: a scanned PDF has no text either; reading each again for every index would find nothing new.
-    if status != "no-text" or not path or SAME_FORMAT_KINDS.get(kind, kind) not in {"cell", "docx", "xlsx", "pptx", "show", "odp", "ods", "odt"}:
+    kind = SAME_FORMAT_KINDS.get(kind, kind)
+    status, reason = row.get("text_status"), str(row.get("text_reason") or "")
+    # Older readers rejected every sheet or slide on one XML error, or all HWPX sections on a locked picture.
+    # Do not retry unrelated read failures, in particular a file changed during collection.
+    if not path or not (
+        (status == "no-text" and kind in {"cell", "docx", "xlsx", "pptx", "show", "odp", "ods", "odt"})
+        or (status == "error" and kind in {"cell", "xlsx", "pptx", "show"} and reason.startswith(("ParseError:", "LookupError:")))
+        or (status == "encrypted" and kind == "hwpx" and reason == "암호화된 HWPX(manifest encryption-data)")
+    ):
         return False
     source = summary.get("source")
     analysis_root = source.get("analysis_root") if isinstance(source, Mapping) else None
