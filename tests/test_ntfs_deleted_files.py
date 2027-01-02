@@ -42,6 +42,30 @@ def iso(ticks: int) -> str:
 
 
 class BitmapCoverageTests(unittest.TestCase):
+    def test_mft_bitmap_must_cover_the_table_with_stored_bits(self) -> None:
+        builder = gen.VolumeBuilder()
+        builder.add_file(builder.root, "보고서.txt", b"abc")
+        whole = builder.build_volume()
+        record = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER
+        attr = whole.index(b"\xb0\0\0\0", record, record + gen.RECORD)
+        runs = attr + struct.unpack_from("<H", whole, attr + 0x20)[0]
+        for damage in ("none", "uninitialized", "sparse", "short", "missing first run"):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as folder:
+                raw = bytearray(whole)
+                if damage == "uninitialized":
+                    struct.pack_into("<Q", raw, attr + 0x38, 1)
+                elif damage == "sparse":
+                    raw[runs : runs + 4] = gen.encode_runs([(None, 1)]).ljust(4, b"\0")
+                elif damage == "short":
+                    struct.pack_into("<QQ", raw, attr + 0x30, 1, 1)
+                elif damage == "missing first run":
+                    struct.pack_into("<Q", raw, attr + 0x10, 1)
+                volume = NtfsMetadataStreams(io.BytesIO(raw))
+                table = io.BytesIO(volume.read_mft(0, volume.mft_size))
+                files = DeletedFiles(volume, table, Path(folder), lambda *_: None)
+                list(files.rows())
+                self.assertEqual(files.records_not_in_place(), (0, damage == "none"))
+
     def test_only_stored_bitmap_bits_can_identify_free_or_reused_clusters(self) -> None:
         builder = gen.VolumeBuilder()
         first = builder.add_file(builder.root, "이전.txt", b"A" * CLUSTER, deleted=True)

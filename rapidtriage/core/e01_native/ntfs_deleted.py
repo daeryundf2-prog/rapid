@@ -229,21 +229,34 @@ class DeletedFiles:
 
         WHY: format: the bitmap is stored apart from the run list, the size and the valid length of the table. When one of those is damaged,
         records are read as zeros or from another place, and only the bitmap still tells that files are missing."""
-        parts = [part for part in self.all_attributes(0, self._volume.mft_record)[0] if part.type_code == _ATTR_BITMAP and not part.named]
+        attributes, whole = self.all_attributes(0, self._volume.mft_record)
+        parts = [part for part in attributes if part.type_code == _ATTR_BITMAP and not part.named]
         if not parts:
             return 0, False
         try:
             if parts[0].resident:
                 bitmap = parts[0].value()
-                size = len(bitmap)
+                whole = whole and len(parts) == 1
             else:
                 parts.sort(key=_Attribute.first_cluster)
                 size = min(parts[0].data_size(), parts[0].valid_data_length(), _MFT_BITMAP_MAX_BYTES)
-                bitmap = self._volume._read_runs([run for part in parts for run in part.runs()], 0, size)
+                runs = []
+                vcn = 0
+                for part in parts:
+                    if part.resident or part.first_cluster() != vcn:
+                        whole = False
+                        break
+                    for lcn, count in part.runs():
+                        if lcn is None and vcn * self._volume.cluster_size < size:
+                            whole = False
+                        runs.append((lcn, count))
+                        vcn += count
+                bitmap = self._volume._read_runs(runs, 0, size)
         except (NtfsUnallocError, NativeImageError, OSError):
             return 0, False
         missing = int.from_bytes(bitmap, "little") & ~int.from_bytes(self._in_place, "little")
-        return (missing >> FIRST_USER_RECORD).bit_count(), len(bitmap) == size
+        whole = whole and len(bitmap) == parts[0].data_size() and len(bitmap) * 8 >= self._volume.mft_record_count
+        return (missing >> FIRST_USER_RECORD).bit_count(), whole
 
     def _record(self, number: int) -> bytes | None:
         self._mft.seek(number * self._record_size)
