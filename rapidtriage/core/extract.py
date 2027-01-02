@@ -60,6 +60,16 @@ class ExtractError(ValueError):
     """Raised when extract command inputs are invalid."""
 
 
+def _file_key(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ExtractError(f"파일을 확인할 수 없습니다. {path} ({exc})") from exc
+    return info.st_dev, info.st_ino
+
+
 def run_extract(
     input_json: Path,
     output_dir: Path,
@@ -77,6 +87,7 @@ def run_extract(
     overwrite: bool = False,
     payload: Mapping[str, object] | None = None,
     manifest_name: str | None = None,
+    report_paths: Sequence[Path] = (),
 ) -> dict[str, object]:
     listing = input_json if payload is None else None
     if payload is None:
@@ -105,6 +116,30 @@ def run_extract(
         limit=limit,
     )
 
+    protected: set[tuple[int, int]] | None = None
+    published: set[tuple[int, int]] = set()
+
+    def check_target(target: Path) -> None:
+        nonlocal protected
+        if (key := _file_key(target)) is None:
+            return
+        if key in published:
+            raise ExtractError(f"목록의 여러 파일이 같은 위치에 복사됩니다. {target}")
+        if protected is None:
+            # Filters decide what to copy, never which originals may be replaced.
+            protected = set()
+            if listing and (identity := _file_key(listing)):
+                protected.add(identity)
+            for original in source_items:
+                path = resolve_source_path(str(original["path"]), root, input_json.parent)
+                member = split_member_path(path)
+                if identity := _file_key(member[0] if member else path):
+                    protected.add(identity)
+        if key in protected:
+            raise ExtractError(f"입력 목록이나 원본 파일을 덮어씁니다. 다른 출력 위치를 지정하세요. {target}")
+
+    for report in report_paths:
+        check_target(report)
     output_dir.mkdir(parents=True, exist_ok=True)
     resolved_output_dir = output_dir.resolve()
     extracted_entries: list[dict[str, object]] = []
@@ -157,13 +192,13 @@ def run_extract(
             reason = "read-only"
         elif limit_reached:
             reason = limit_reached
-        elif destination_path.exists() and not overwrite:
+        elif not overwrite and destination_path.exists():
             reason = "destination-exists"
         if reason:
             skipped_entries.append({"original_path": str(source_path), "reason": reason})
             continue
-        if overwrite and listing is not None and destination_path.exists() and destination_path.samefile(listing):
-            raise ExtractError(f"추출할 파일이 입력 목록을 덮어씁니다. 다른 출력 폴더를 지정하세요. {listing}")
+        if overwrite:
+            check_target(destination_path)
         try:
             with source_path.open("rb") as stream:
                 stream.read(1)
@@ -184,7 +219,9 @@ def run_extract(
             )
             continue
 
-        entry = _copy_entry(item, source_path, source_stat, destination_path, destination_relative, source_command, overwrite)
+        entry, identity = _copy_entry(item, source_path, source_stat, destination_path, destination_relative, source_command, overwrite)
+        if overwrite:
+            published.add(identity)
         extracted_entries.append(entry)
         copied_bytes += entry["size"]
 
@@ -261,10 +298,8 @@ def _copy_entry(
     destination_relative: Path,
     source_command: str,
     overwrite: bool,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], tuple[int, int]]:
     """Copy and hash privately so a failed export cannot replace a file or look complete on retry."""
-    if destination_path.exists() and destination_path.samefile(source_path):
-        raise ExtractError(f"원본과 추출 위치가 같은 파일입니다. {source_path}")
     # A 247-unit Windows folder leaves eleven units for the name, including the random part.
     descriptor, name = tempfile.mkstemp(dir=destination_path.parent, prefix=".rt")
     os.close(descriptor)
@@ -311,7 +346,7 @@ def _copy_entry(
             entry["kind"] = str(item["kind"])
         if item.get("matched_keywords"):
             entry["matched_keywords"] = list(item["matched_keywords"])
-    return entry
+    return entry, (info.st_dev, info.st_ino)
 
 
 def extract_manifest_disabled(payload: Mapping[str, object]) -> bool:

@@ -122,6 +122,24 @@ class RapidTriageExtractContractTests(unittest.TestCase):
                 run_extract(listing, out, overwrite=True)
             self.assertEqual(listing.read_text(), saved)
 
+    def test_a_limit_cannot_let_a_copy_or_report_replace_another_original(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "기존" / "내역.csv"
+            target.parent.mkdir()
+            target.write_bytes(b"1200")
+            (root / target.name).write_bytes(b"7200")
+            listing = root / "files.json"
+            listing.write_text(json.dumps({
+                "command": "files", "root": str(root),
+                "candidates": [{"path": target.name}, {"path": "기존/내역.csv"}],
+            }))
+            for output in ([str(target.parent), "--overwrite"], [str(root / "out"), "--manifest", str(target)]):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    main(["extract", str(listing), *output, "--limit", "1"])
+                self.assertEqual(error.exception.code, 2)
+                self.assertEqual(target.read_bytes(), b"1200")
+
     def test_interrupted_copy_leaves_the_previous_export_or_a_clean_retry(self) -> None:
         def interrupted(source: Path, target: Path) -> None:
             target.write_bytes(source.read_bytes()[:4096])
