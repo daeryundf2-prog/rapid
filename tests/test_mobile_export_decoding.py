@@ -352,6 +352,15 @@ class ExportLoadingTests(_Temp):
         path = self.write("sms.csv", "sender,text\na,hi\nb," + "x" * 140_000 + "\nc,yo\n")
         self.assertEqual([(r["sender"], len(r["text"])) for r in loaders.load_rows(path)], [("a", 2), ("b", 140_000), ("c", 2)])
 
+    def test_unclosed_csv_quote_does_not_join_different_messages(self) -> None:
+        path = self.write("messages.csv", 'sender,text\n가,"하나\n계속"\n나,"둘\n다,셋\n')
+        records = list(collect_mobile_export(path))
+        messages = [r.details["message_text"] for r in records if r.artifact_type == "mobile-message"]
+        self.assertEqual(messages, ["하나\n계속"])
+        source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
+        self.assertEqual(source["coverage_status"], "partial")
+        self.assertTrue(source["source_read_errors"])
+
     def test_a_csv_that_breaks_keeps_the_rows_before_it(self) -> None:
         path = self.write("sms.csv", "sender,text,date\na,hi,1700000000\nb," + "x" * 2_000 + ",1700000000\n")
         previous = csv.field_size_limit(1_000)

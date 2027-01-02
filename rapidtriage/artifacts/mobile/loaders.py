@@ -62,7 +62,7 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
         )
         with source as handle:
             if suffix == ".csv":
-                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY):
+                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY, strict=True):
                     extra = row.get(CSV_EXTRA_FIELDS_KEY)
                     cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()
                     if any(cell.strip() for cell in cells if isinstance(cell, str)):
