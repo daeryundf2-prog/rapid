@@ -38,4 +38,4 @@ class SqliteVarint:
 
 
 SQLITE_DELETED_RECORD_ROW_CAP = 20
-SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION = "sqlite-freelist-deleted-record-scan-v1"
+SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION = "sqlite-freelist-deleted-record-scan-v3"

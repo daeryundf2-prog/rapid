@@ -7,7 +7,10 @@ from pathlib import Path
 from rapidtriage.artifacts.windows.browser.chromium_profile import (
     chromium_session_rows,
 )
-from rapidtriage.artifacts.windows.browser.cookies import chromium_cookie_reader
+from rapidtriage.artifacts.windows.browser.cookies import (
+    chromium_cookie_reader,
+    firefox_cookie_reader,
+)
 from rapidtriage.artifacts.windows.browser.firefox import firefox_places_reader
 from tests.test_browser_profile_decoding import CONTEXT
 from tests.test_parser_quality_apps import snss_navigation
@@ -53,6 +56,35 @@ class BrowserFieldsTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    def test_cookie_flags_distinguish_text_zero_from_damaged_or_missing_values(self):
+        for cell, expected in (("'0'", (False, True)), ("'1'", (True, False)), ("'broken'", (None, None)), ("NULL", (None, None))):
+            with self.subTest(cell=cell):
+                row = cookies(cell)
+                for flag in ("is_secure", "is_httponly", "is_persistent"):
+                    self.assertIs(row[flag], expected[0])
+                self.assertIs(row["session_cookie"], expected[1])
+                self.assertIsNone(row["value_present"])
+                self.assertIsNone(row["value_encrypted"])
+
+    def test_damaged_expiry_is_not_a_firefox_session_cookie(self):
+        cookie, = read(
+            firefox_cookie_reader,
+            "CREATE TABLE moz_cookies(name, host, expiry); INSERT INTO moz_cookies VALUES ('test', 'example.test', 'broken');",
+        )
+        for key in ("session_cookie", "is_persistent", "is_secure", "is_httponly", "expires_at", "value_present"):
+            self.assertIsNone(cookie.details[key])
+
+    def test_incomplete_firefox_cookie_table_keeps_readable_columns(self):
+        cookie, error = read(
+            firefox_cookie_reader,
+            "CREATE TABLE moz_cookies(name, expiry); INSERT INTO moz_cookies VALUES ('test', 1700000000);",
+        )
+        self.assertEqual(cookie.artifact_type, "browser-cookie")
+        self.assertEqual((cookie.details["name"], cookie.details["host"], cookie.details["expires_at"]),
+                         ("test", "", "2023-11-14T22:13:20+00:00"))
+        self.assertEqual(error.artifact_type, "browser-parse-error")
+        self.assertIn("host", error.details["reason"])
 
     def test_title(self):
         for dest in ["", "file:///C:/Lab/"]:

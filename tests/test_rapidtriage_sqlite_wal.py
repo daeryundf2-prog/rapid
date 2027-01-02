@@ -19,6 +19,96 @@ from rapidtriage.core.sqlite_wal import (
 
 
 class RapidTriageSqliteWalPreviewTests(unittest.TestCase):
+    def test_index_creation_keeps_the_unchanged_table_but_a_renamed_column_does_not(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "History"
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    PRAGMA auto_vacuum=OFF;
+                    CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT);
+                    PRAGMA journal_mode=WAL;
+                    PRAGMA wal_autocheckpoint=0;
+                    CREATE INDEX address ON urls(url);
+                    INSERT INTO urls VALUES(1, 'https://example.test/');
+                    ALTER TABLE urls RENAME COLUMN url TO target;
+                    INSERT INTO urls VALUES(2, 'other');
+                """)
+                preview = build_sqlite_wal_preview(database_path=path, tool_resolver=lambda _: None)
+        first, second = [f["page_profile"] for f in preview["wal"]["frames"] if f["page_number"] == 2]
+        self.assertEqual(first["schema_mapping"]["table_name"], "urls")
+        self.assertEqual(first["cell_profile"]["cells"][0]["schema_mapping"]["columns"][1]["name"], "url")
+        self.assertEqual(second["schema_mapping"]["status"], "database-schema-changed")
+        self.assertEqual(preview["recovery_scope"]["schema_mapped_record_count"], 1)
+
+    def test_schema_confirmation_is_independent_of_text_and_cell_preview_limits(self) -> None:
+        for encoding in ("UTF-8", "UTF-16le", "UTF-16be"):
+            with self.subTest(encoding=encoding), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "History"
+                with contextlib.closing(sqlite3.connect(path)) as db:
+                    db.executescript(f"PRAGMA encoding='{encoding}'; PRAGMA page_size=8192; PRAGMA auto_vacuum=OFF;")
+                    for i in range(23):
+                        db.execute(f"CREATE TABLE before_{i}(id)")
+                    db.executescript(f"""
+                        CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT DEFAULT '{"가" * 60}');
+                        PRAGMA journal_mode=WAL;
+                        PRAGMA wal_autocheckpoint=0;
+                        CREATE INDEX links ON urls(url);
+                        INSERT INTO urls VALUES(1, 'first', '');
+                        ALTER TABLE urls RENAME COLUMN title TO page_title;
+                        INSERT INTO urls VALUES(2, 'second', '');
+                    """)
+                    preview = build_sqlite_wal_preview(database_path=path, tool_resolver=lambda _: None)
+                frames = preview["wal"]["frames"]
+                self.assertEqual(frames[0]["page_profile"]["cell_profile"]["preview_cell_count"], 20)
+                first, second = [f["page_profile"] for f in frames if f["page_number"] == 25]
+                self.assertEqual(first["schema_mapping"]["table_name"], "urls")
+                self.assertEqual(second["schema_mapping"]["status"], "database-schema-changed")
+
+    def test_reused_root_in_wal_does_not_inherit_the_old_table_name(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "History"
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    PRAGMA auto_vacuum=OFF;
+                    CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT);
+                    PRAGMA journal_mode=WAL;
+                    PRAGMA wal_autocheckpoint=0;
+                    INSERT INTO urls VALUES(1, 'https://example.test/');
+                    BEGIN;
+                    DROP TABLE urls;
+                    CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT);
+                    INSERT INTO downloads VALUES(2, '받은자료.zip');
+                    COMMIT;
+                    INSERT INTO downloads VALUES(3, '문서.pdf');
+                """)
+                preview = build_sqlite_wal_preview(database_path=path, tool_resolver=lambda _: None)
+        pages = [f["page_profile"] for f in preview["wal"]["frames"] if f["page_number"] == 2]
+        self.assertEqual(pages[0]["schema_mapping"]["table_name"], "urls")
+        self.assertEqual(len(pages), 3)
+        for page in pages[1:]:
+            self.assertEqual(page["schema_mapping"]["status"], "database-schema-changed")
+            cell = page["cell_profile"]["cells"][0]
+            self.assertNotIn("schema_mapping", cell)
+            self.assertEqual(cell["record_profile"]["values_preview"][1]["text_preview"], "받은자료.zip")
+        self.assertEqual(preview["recovery_scope"]["schema_mapped_record_count"], 1)
+
+    def test_reports_cannot_overwrite_the_database_or_its_sidecars(self) -> None:
+        for suffix, source in (("json", ""), ("md", "-wal"), ("json", "-shm"), ("md", "-journal")):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                report = root / f"sqlite-wal-preview.{suffix}"
+                db = root / "History" if source else report
+                with contextlib.closing(sqlite3.connect(db)) as connection:
+                    connection.execute("CREATE TABLE urls(url TEXT)")
+                if source:
+                    sidecar = root / (db.name + source)
+                    sidecar.write_bytes(b"partial copy")
+                    report.hardlink_to(sidecar)
+                before = {p.name: p.read_bytes() for p in root.iterdir()}
+                with self.assertRaises(SqliteWalPreviewError):
+                    build_sqlite_wal_preview(database_path=db, output_dir=root, tool_resolver=lambda _: None)
+                self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, before)
+
     def test_sqlite_wal_preview_parses_frame_headers_and_hashes_pages(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

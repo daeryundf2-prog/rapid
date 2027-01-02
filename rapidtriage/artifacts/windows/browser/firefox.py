@@ -12,7 +12,7 @@ from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from ..._shared import JSON_READ_ERRORS, read_numbers
-from ..common import isoformat_from_unix_micros, open_sqlite_snapshot
+from ..common import open_sqlite_snapshot
 from .cookies import firefox_cookie_reader
 from .form_values import browser_pii_value
 from .row_records import (
@@ -77,6 +77,11 @@ FIREFOX_BOOKMARK_TYPES = {1: "bookmark", 2: "folder", 3: "separator"}
 FIREFOX_BOOKMARK_MAX_DEPTH = 64
 
 
+def _has_visit(count: object, last_visit: object, has_visit_row: bool) -> bool:
+    # moz_places also contains unvisited bookmarks.
+    return has_visit_row or (browser_int(count) or 0) > 0 or unix_micros_to_iso(last_visit) is not None
+
+
 def extract_firefox_history_and_downloads(
     places_db: Path, *, errors: list[Exception] | None = None, database_copy: DatabaseCopy | None = None
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
@@ -89,18 +94,31 @@ def extract_firefox_history_and_downloads(
                 return [], []
             history_rows: list[dict[str, object]] = []
             places: dict[int, tuple[str, str, str]] = {}
-            for row in connection.execute(
+            last_visit = "moz_places.last_visit_date" if "last_visit_date" in sqlite_table_columns(connection, "moz_places") else "NULL"
+            latest = "SELECT place_id, MAX(visit_date) AS last_visit_date FROM moz_historyvisits GROUP BY place_id"
+            visits = f"SELECT *, NULL AS visit_type FROM ({latest})"
+            if "visit_type" in sqlite_table_columns(connection, "moz_historyvisits"):
+                # A tie cannot identify one visit. IS keeps places whose visits are all undated.
+                visits = f"""
+                    SELECT m.place_id, m.last_visit_date, CASE WHEN COUNT(*) = 1 THEN v.visit_type END AS visit_type
+                    FROM moz_historyvisits AS v JOIN ({latest}) AS m
+                      ON v.place_id = m.place_id AND v.visit_date IS m.last_visit_date
+                    GROUP BY m.place_id
                 """
+            for row in connection.execute(
+                f"""
                 SELECT
                     moz_places.id AS source_row_id,
                     moz_places.url AS url,
                     moz_places.title AS title,
                     moz_places.visit_count AS visit_count,
-                    MAX(moz_historyvisits.visit_date) AS last_visit_date
+                    {last_visit} AS place_last_visit,
+                    visits.place_id IS NOT NULL AS has_visit_row,
+                    visits.last_visit_date AS last_visit_date,
+                    visits.visit_type AS visit_type
                 FROM moz_places
-                LEFT JOIN moz_historyvisits ON moz_historyvisits.place_id = moz_places.id
+                LEFT JOIN ({visits}) AS visits ON visits.place_id = moz_places.id
                 WHERE moz_places.url IS NOT NULL AND moz_places.url != ''
-                GROUP BY moz_places.id, moz_places.url, moz_places.title, moz_places.visit_count
                 ORDER BY last_visit_date DESC, moz_places.url ASC
                 """
             ):
@@ -108,6 +126,10 @@ def extract_firefox_history_and_downloads(
                 place_id = row_number(row["source_row_id"])
                 if place_id is not None:
                     places[place_id] = (str(row["url"] or ""), str(row["title"] or ""), "")
+                if not _has_visit(row["visit_count"], row["place_last_visit"], bool(row["has_visit_row"])):
+                    continue
+                timestamp = unix_micros_to_iso(row["last_visit_date"])
+                visit_type = browser_int(row["visit_type"]) if timestamp else None
                 history_rows.append(
                     {
                         "source_table": "moz_places",
@@ -115,11 +137,12 @@ def extract_firefox_history_and_downloads(
                         "url": row["url"],
                         "title": row["title"] or "",
                         **numbers,
-                        "last_visited_at": isoformat_from_unix_micros(row["last_visit_date"]),
+                        "last_visited_at": timestamp,
                         "last_visit_time_source": "moz_historyvisits.visit_date",
                         # WHY: Places schema: it has no visit duration and only a typed flag, no typed count.
                         "typed_count": None,
-                        "transition": "",
+                        "transition": str(visit_type) if visit_type in FIREFOX_VISIT_TYPES else "",
+                        "transition_core": FIREFOX_VISIT_TYPES.get(visit_type, ""),
                         "visit_duration_micros": None,
                         "query_hint": extract_query_hint(row["url"] or ""),
                         "sqlite_snapshot": provenance,
@@ -146,11 +169,16 @@ def firefox_places_reader(context: BrowserRowContext):
         if sqlite_table_exists(connection, "moz_places"):
             select = select_columns(connection, "moz_places", ("id", "url", "title", "visit_count", "typed", "hidden", "last_visit_date"))
             place_rows = connection.execute(f"SELECT {select} FROM moz_places ORDER BY id")
-        elif sqlite_table_exists(connection, "moz_historyvisits"):
-            records.append(browser_parse_error_record(context, source, reason="moz_places 표가 없어 방문 URL을 확인할 수 없습니다."))
+        elif any(sqlite_table_exists(connection, table) for table in ("moz_historyvisits", "moz_annos", "moz_downloads", "moz_bookmarks")):
+            records.append(browser_parse_error_record(context, source, reason="moz_places 표가 없어 URL을 확인할 수 없습니다."))
             place_rows = ()
         else:
             return records
+        visits = []
+        if sqlite_table_exists(connection, "moz_historyvisits"):
+            select = select_columns(connection, "moz_historyvisits", ("id", "place_id", "visit_date", "visit_type", "from_visit"))
+            visits = list(connection.execute(f"SELECT {select} FROM moz_historyvisits ORDER BY visit_date, id"))
+        visited = {browser_int(row["place_id"]) for row in visits}
         for row in place_rows:
             place_id = row_number(row["id"])
             numbers, unread = read_numbers(visit_count=row["visit_count"])
@@ -183,7 +211,9 @@ def firefox_places_reader(context: BrowserRowContext):
                     },
                 )
             )
-            if term := search_term(url):
+            if (term := search_term(url)) and _has_visit(
+                row["visit_count"], row["last_visit_date"], place_id is not None and place_id in visited
+            ):
                 records.append(
                     browser_row_record(
                         context,
@@ -199,9 +229,7 @@ def firefox_places_reader(context: BrowserRowContext):
                         },
                     )
                 )
-        if sqlite_table_exists(connection, "moz_historyvisits"):
-            select = select_columns(connection, "moz_historyvisits", ("id", "place_id", "visit_date", "visit_type", "from_visit"))
-            visits = list(connection.execute(f"SELECT {select} FROM moz_historyvisits ORDER BY visit_date, id"))
+        if visits:
             visit_place = {row_number(row["id"]): browser_int(row["place_id"]) for row in visits}
             for row in visits:
                 place_id = browser_int(row["place_id"])
