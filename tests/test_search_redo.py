@@ -141,6 +141,22 @@ class OutputTests(unittest.TestCase):
         self.save("files", candidates=[], inventory=[{"name": "Security.evtx", "path": "logs/Security.evtx"}])
         self.assertEqual(self.search("files", "Security.evtx")["matches"][0]["pointer"], "/inventory/0")
 
+    def test_search_preserves_artifact_positions_across_unread_records(self):
+        from tests.search_index_fixture import write_kind
+
+        row = dict(artifact_type="browser-visit", path="History", details={"title": "방문기록"})
+        path = write_kind(self.run, "browser", [row] * 3)
+        self.outputs["artifacts_browser"] = str(path)
+        records = path.with_suffix(".jsonl")
+        line = records.read_bytes().splitlines(keepends=True)[0]
+        records.write_bytes(line + b"\n{bad\n" + line)
+        for inline in (False, True):
+            if inline:
+                self.save("artifacts_browser", artifacts=[row, None, row])
+            result = self.search("web", "방문기록")
+            self.assertEqual([hit["pointer"] for hit in result["matches"]], ["/artifacts/0", "/artifacts/2"])
+            self.assertFalse(result["scanned"]["artifacts"]["complete"])
+
     def test_large_decimal_message_id_gap(self):
         rows = [dict(artifact_type="mobile-message", details=dict(message_id=str(10**17 + i), conversation_id="room"))
                 for i in (0, 1, 2, 4, 5)]

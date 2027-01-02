@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from .. import run_summary_file
-from ..artifact_profiles import iter_artifact_output_rows
+from ..artifact_profiles import (
+    payload_record_count,
+    read_artifact_output_head,
+    resolve_records_path,
+)
 from ..docs.redaction import mask_shown_value
 from ..json_stream import JsonStreamError, iter_array_items
 from ..search_budget import SourceScan
@@ -62,12 +66,20 @@ def iter_output_array(outputs: Mapping[str, object], name: str, member: str, *, 
 
 
 def iter_artifact_rows_safe(path: Path, *, scan: SourceScan | None = None):
-    """Stream every row of a per-kind artifacts output (JSONL-backed or inline).
+    """Keep the index reader's record numbers, including gaps left by unread rows."""
+    from ..search_index.build_inputs import iter_kind_records
 
-    Damaged outputs are handled like in ``iter_path_array``.
-    """
     try:
-        yield from iter_artifact_output_rows(path)
+        head = read_artifact_output_head(path)
+        records = resolve_records_path(head, path)
+        count = 0
+        for index, row, _ in iter_kind_records(path, head, records):
+            count += 1
+            if row is None and scan is not None:
+                scan.unreadable(path)
+            yield index, row
+        if scan is not None and count < payload_record_count(head):
+            scan.unreadable(path)
     except (JsonStreamError, OSError, ValueError):
         if scan is not None:
             scan.unreadable(path)

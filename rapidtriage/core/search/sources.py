@@ -236,11 +236,11 @@ def search_artifacts(
         source = "web" if artifact_kind == "browser" else "artifacts"
         if not (include_web if source == "web" else include_other):
             continue
-        for index, artifact in enumerate(iter_artifact_rows_safe(Path(str(raw_path)), scan=scan)):
-            if not isinstance(artifact, Mapping):
-                continue
+        for index, artifact in iter_artifact_rows_safe(Path(str(raw_path)), scan=scan):
             if scan is not None and not scan.tick():
                 return matches
+            if artifact is None:
+                continue
             haystack = json_search_text(json.dumps(artifact, ensure_ascii=False))
             matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan, scan=scan)
             if not matched:
