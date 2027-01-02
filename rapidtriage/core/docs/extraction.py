@@ -169,8 +169,13 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         if not head.startswith(b"PK"):
             return DocumentText("", status="unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
-        text = extract_text(path, effective, max_input_bytes=max_input_bytes, preserve_cells=True)
-        return finalize_document_text(text, method=f"{effective}-xml")
+        warnings: list[str] = []
+        if effective in OFFICE_OPEN_XML_EXTS:
+            text, _ = _extract_office_open_xml_text(path, effective, preserve_cells=True, warnings=warnings)
+        else:
+            text = extract_text(path, effective, max_input_bytes=max_input_bytes)
+        result = finalize_document_text(text, method=f"{effective}-xml", warnings=warnings)
+        return replace(result, reason=" · ".join(warnings)) if warnings else result
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
 

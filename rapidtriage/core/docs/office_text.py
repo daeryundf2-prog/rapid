@@ -52,13 +52,6 @@ OFFICE_SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분�
 OFFICE_UNMASKED_SECRET_NOTICE = (
     "비밀값으로 보이는 값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함). 그 값이 가려지지 않았을 수 있습니다"
 )
-# WHY: carved or partly recovered Office evidence often holds a ZIP member that only the labelled layout reads (the
-# XLSX workbook index, a worksheet part without the ``sheet`` prefix) and that cannot be read in some way: malformed
-# or DTD XML, an unknown encoding, a bad CRC or compressed stream, an unsupported compression method, an encryption
-# flag, or a damaged central directory that overstates its size or adds members past the count limit. Main's flat
-# extraction never reads such a member, so the document keeps main's flat text. The extraction still fails on what
-# the parts main reads cause by themselves (their size limits, the preview's expansion guard) and on a file changing
-# during collection.
 OFFICE_FLAT_TEXT_PARTS = {
     "docx": ("word/document.xml",),
     "pptx": ("ppt/slides/slide",),
@@ -83,6 +76,7 @@ def _extract_office_open_xml_text(
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     include_layout: bool = False,
     preserve_cells: bool = False,
+    warnings: list[str] | None = None,
 ) -> tuple[str, bool]:
     """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
 
@@ -92,18 +86,23 @@ def _extract_office_open_xml_text(
     """
     limits = {"max_member_bytes": max_member_bytes, "max_total_bytes": max_total_bytes, "max_member_count": max_member_count}
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
-        flat = _office_flat_text(archive, kind, **limits)
+        unreadable: dict[zipfile.ZipInfo, Exception] = {}
+        flat = _office_flat_text(archive, kind, unreadable, **limits)
         try:
-            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, preserve_cells=preserve_cells, **limits)
-        except collection_index.ChangedDuringCollectionError:
-            raise
-        except Exception:
-            office = None
-        if office is None:
-            # WHY: rerunning the layout over the ZIP parts main reads raises only what those parts cause by themselves;
-            # it runs after the handler so the failed layout's parsed parts are freed first.
-            _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
+            office = _office_layout(
+                archive, kind, unreadable, flat=flat, include_layout=include_layout, preserve_cells=preserve_cells, **limits,
+            )
+        except TextExtractionTooLarge:
+            # An optional part can exceed the limit on its own. Enforce the original limits on the main parts.
+            _office_layout(archive, kind, unreadable, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
+            if warnings is not None:
+                warnings.append("읽기 한도를 넘어 일부만 표시함")
+        if unreadable:
+            if not office.search and not flat:
+                raise next(iter(unreadable.values()))
+            if warnings is not None:
+                warnings.append(f"읽지 못한 문서 부분 {len(unreadable)}개")
         side, side_words = _side_text(archive, kind, **limits)
     if side:
         flat = f"{flat} {side_words}".strip()
@@ -210,13 +209,33 @@ def _reveals_secret(path: Path, text: str) -> bool:
     return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
 
 
-def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
-    """Every non-blank XML text node of the document parts, stripped and space-joined in archive order."""
+def _office_xml(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, unreadable: dict[zipfile.ZipInfo, Exception],
+) -> ET.Element | None:
+    if info in unreadable:
+        return None
+    try:
+        return safe_xml_fromstring(archive.read(info))
+    except collection_index.ChangedDuringCollectionError:
+        raise
+    except (*ZIP_MEMBER_ERRORS, ET.ParseError, LookupError) as exc:
+        unreadable[info] = exc.with_traceback(None)
+        return None
+
+
+def _office_flat_text(
+    archive: zipfile.ZipFile, kind: str, unreadable: dict[zipfile.ZipInfo, Exception], *,
+    max_member_bytes: int, max_total_bytes: int, max_member_count: int,
+) -> str:
+    """Every non-blank XML text node of readable document parts in archive order."""
     names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
     _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
-    return " ".join(text for name in names for text in _extract_xml_text(archive.read(name)))
+    return " ".join(
+        text for name in names if (root := _office_xml(archive, archive.getinfo(name), unreadable)) is not None
+        for text in _xml_text(root)
+    )
 
 
 def part_of(folder: str, target: str) -> str:
@@ -258,11 +277,13 @@ def pptx_slide_parts(
 def _office_layout(
     archive: zipfile.ZipFile,
     kind: str,
+    unreadable: dict[zipfile.ZipInfo, Exception],
     *,
     include_layout: bool,
     max_member_bytes: int,
     max_total_bytes: int,
     max_member_count: int,
+    flat: str = "",
     main_parts_only: bool = False,
     preserve_cells: bool = False,
 ) -> _OfficeText:
@@ -294,11 +315,11 @@ def _office_layout(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
     if kind == "docx":
-        return _docx_text(safe_xml_fromstring(archive.read(sheets[0][1]))) if sheets else _OfficeText("", "", [])
+        root = _office_xml(archive, archive.getinfo(sheets[0][1]), unreadable) if sheets else None
+        return _docx_text(root) if root is not None else _OfficeText("", "", [])
     shared: list[tuple[str, ...]] = []
     phonetics: list[str] = []
-    if has_shared:
-        strings = safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS))
+    if has_shared and (strings := _office_xml(archive, archive.getinfo(XLSX_SHARED_STRINGS), unreadable)) is not None:
         shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
         phonetics.extend(_xlsx_phonetics(strings))
     formats = read_cell_formats(archive, members) if kind == "xlsx" else CellFormats()
@@ -312,8 +333,12 @@ def _office_layout(
     # WHY: both the case DB and direct extraction feed the shorter search index. Reserve
     # space for later values before expanding shared strings, even when the ZIP limit is higher.
     repeat_room = min(remaining, DOCUMENT_TEXT_MAX_CHARS) - part_bytes
+    extra_read = False
     for label, name in sheets:
-        root = safe_xml_fromstring(archive.read(name))
+        root = _office_xml(archive, archive.getinfo(name), unreadable)
+        if root is None:
+            continue
+        extra_read |= not name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])
         if kind == "pptx":
             paragraphs = [[run.text for run in _office_runs(paragraph)] for paragraph in root.iterfind(".//{*}p")]
             body = "\n".join(text for runs in paragraphs if (text := "".join(runs)).strip())
@@ -367,7 +392,11 @@ def _office_layout(
         displayed = "\n\n".join([*display, *tails])
         if displayed != search:
             readings.append(displayed)
-    return _OfficeText("\n\n".join(layouts) if layouts else search, search, readings)
+    preview = "\n\n".join(layouts) if layouts else search
+    # Keep the plain preview when only the original flat parts survived a damaged workbook.
+    if kind == "xlsx" and unreadable and not extra_read and all(not info.filename.startswith(OFFICE_FLAT_TEXT_PARTS[kind]) for info in unreadable):
+        preview = flat
+    return _OfficeText(preview, search, readings)
 
 
 class _OfficeRun(NamedTuple):
@@ -703,13 +732,10 @@ def _extract_open_document_text(
             max_member_count=max_member_count,
         )
         with archive.open("content.xml") as handle:
-            return " ".join(_extract_xml_text(handle.read()))
+            return " ".join(_xml_text(safe_xml_fromstring(handle.read())))
 
 
-def _extract_xml_text(xml_data: bytes) -> list[str]:
-    root = safe_xml_fromstring(xml_data)
-    texts = []
+def _xml_text(root: ET.Element) -> Iterator[str]:
     for node in root.iter():
         if node.text and node.text.strip():
-            texts.append(node.text.strip())
-    return texts
+            yield node.text.strip()

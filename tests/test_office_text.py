@@ -159,3 +159,20 @@ def test_number_formats_cannot_interrupt_the_search_of_later_cells_or_files(tmp_
     (tmp_path / "확인.txt").write_text("완료", encoding="utf-8")
     assert len(run_docs_search(tmp_path, ["완료"], manifest={})["results"]) == 2
     assert "1,234,567,890.00000000000000000000 1E+9999999 완료" in extract_document_text(path, "xlsx").text
+
+
+def _worksheet(value: str) -> str:
+    return f'<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>{value}</t></is></c></row></sheetData></worksheet>'
+
+
+@pytest.mark.parametrize("damaged", ["부속", "sheet2"])
+def test_a_damaged_worksheet_preserves_other_sheets_regardless_of_part_name(tmp_path: Path, damaged: str) -> None:
+    path = tmp_path / "정산.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", _worksheet("첫째"))
+        archive.writestr(f"xl/worksheets/{damaged}.xml", "<worksheet")
+        archive.writestr("xl/worksheets/정산.xml", _worksheet("둘째"))
+    row = run_docs_search(tmp_path, ["첫째", "둘째"], manifest={})["candidates"][0]
+    assert row["matched_keywords"] == ["첫째", "둘째"]
+    assert "읽지 못한" in row["text_reason"]
+    assert "A1: 둘째" in extract_redacted_text(path, "xlsx", include_layout=True)[0]
