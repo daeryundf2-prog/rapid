@@ -368,7 +368,7 @@ def analyze_regex(pattern: str, ignorecase: bool = False) -> RegexInfo:
     analyzer.collect_samples(data)
     analyzer.check(data)
     analyzer.check_chains(data)
-    return RegexInfo(compiled=compiled, flags=effective, literal=_literal_from_tree(data, effective))
+    return RegexInfo(compiled=compiled, flags=effective, literal=max(_required_literals(data, effective), key=len, default=""))
 
 
 # ---------------------------------------------------------------------------
@@ -415,22 +415,19 @@ def leading_word(pattern: str, *, ignorecase: bool) -> str | None:
     return word.lower() if len(word) >= 2 else None
 
 
-def _literal_from_tree(data: list[tuple[object, object]], flags: int) -> str:
+def _required_literals(data: list[tuple[object, object]], flags: int) -> list[str]:
     if flags & getattr(re, "LOCALE", 0):
-        return ""
+        return []
     ignorecase = bool(flags & re.IGNORECASE)
-    best = ""
+    literals: list[str] = []
     run: list[str] = []
 
     def flush() -> None:
-        nonlocal best
-        candidate = "".join(run)
-        if len(candidate) > len(best):
-            best = candidate
-        run.clear()
+        if run:
+            literals.append("".join(run))
+            run.clear()
 
     def walk(items: Iterable[tuple[object, object]]) -> None:
-        nonlocal best
         for op, av in items:
             if op is _sre.LITERAL:
                 char = chr(int(av))  # type: ignore[arg-type]
@@ -442,15 +439,13 @@ def _literal_from_tree(data: list[tuple[object, object]], flags: int) -> str:
                 walk(av[3])  # type: ignore[index]
             elif op in _REPEATS and int(av[0]) >= 1:  # type: ignore[index]
                 flush()
-                inner = _literal_from_tree(list(av[2]), flags)  # type: ignore[index]
-                if len(inner) > len(best):
-                    best = inner
+                literals.extend(_required_literals(list(av[2]), flags))  # type: ignore[index]
             else:
                 flush()
 
     walk(data)
     flush()
-    return best
+    return literals
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +537,13 @@ class GuardedRegex:
         self.compiled = compiled
         self.pattern = compiled.pattern
         self.row_seconds = row_seconds
-        self.read_ahead = _read_ahead(_parse(compiled.pattern, compiled.flags)[0])
+        data, flags = _parse(compiled.pattern, compiled.flags)
+        self.read_ahead = _read_ahead(data)
+        # FTS uses the longest required literal. A second one can rule out a long row before scanning overlapping windows.
+        words = sorted(dict.fromkeys(_required_literals(data, flags)), key=len, reverse=True)
+        self.second_literal = None
+        if len(words) > 1 and len(words[1]) >= 3:
+            self.second_literal = re.compile(re.escape(words[1]), flags & (re.IGNORECASE | re.ASCII))
 
     def _settled(self, match_end: int, window_end: int, length: int) -> bool:
         """A match ending at ``match_end`` read nothing at or past ``window_end``, or that is the row's end."""
@@ -576,6 +577,8 @@ class GuardedRegex:
         match longer than their overlap; wider passes follow, up to the whole text, while the time
         left allows for a pass that takes the square of the growth longer (two repeats that share
         characters are cubic in the window)."""
+        if self.second_literal is not None and SLICE_CHARS < limit <= ROW_MAX_CHARS and self.second_literal.search(text, 0, limit) is None:
+            return None
         size = SLICE_CHARS
         while True:
             began = time.monotonic()
