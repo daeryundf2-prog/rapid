@@ -525,6 +525,22 @@ class IsoTests(DiscCase):
         self.extract(disc.image())
         self.assertEqual(self.files(), {"자료/계획.pptx": PLAN, "memo.txt": MEMO})
 
+    def test_an_unfinished_multi_extent_file_is_named_even_in_an_earlier_session(self) -> None:
+        for last, earlier in ((False, False), (True, False), (False, True)):
+            with self.subTest(last=last, earlier=earlier):
+                disc = IsoDisc("DISC")
+                files = {"data": b"A" * BLOCK, "other": MEMO}
+                disc.session(dict(reversed(files.items())) if last else files)
+                at = disc.data.index("data;1".encode("utf-16-be")) - 33
+                disc.data[at + 25] |= 0x80
+                if earlier:
+                    disc.session({"other": MEMO})
+                result = self.extract(disc.image())
+                self.assertEqual(self.files(), {"other": MEMO})
+                self.assertEqual(result["stats"]["errors"], 1)
+                row = next(row for row in self.rows() if row["source_path"] == "data")
+                self.assertEqual((row["status"], row["reason"]), ("skipped", "fat_broken_chains"))
+
     def test_a_damaged_directory_record_costs_only_its_sector(self) -> None:
         names = [f"file {number:02d} of the folder.txt" for number in range(40)]
         disc = IsoDisc("DISC")

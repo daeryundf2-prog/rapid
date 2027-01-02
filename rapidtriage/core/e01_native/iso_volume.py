@@ -30,6 +30,7 @@ from .disc_volume import (
 )
 from .fat_volume import (
     ATTR_DIRECTORY,
+    BROKEN_CHAIN,
     CHAIN_LOOP,
     INVALID_ENTRY,
     OUT_OF_VOLUME,
@@ -178,34 +179,41 @@ class IsoVolume(DiscVolume):
             raise FatEntryError(CHAIN_LOOP)
         data = b"".join(self._content(folder))
         position = 0
-        parts: tuple[Extent, ...] = ()
-        opened = b""
+        parts: list[Extent] = []
+        pending: tuple[bytes, int] | None = None
         while position < len(data):
             length = data[position]
             if not length:
                 position = (position // SECTOR + 1) * SECTOR  # WHY: ISO 9660 records never span two sectors
                 continue
             record = data[position : position + length]
-            if length < 34 or len(record) < length or 33 + record[32] > length:
+            valid = length >= 34 and len(record) == length and 33 + record[32] <= length
+            name = record[33 : 33 + record[32]] if valid else b""
+            if pending and name != pending[0][33 : 33 + pending[0][32]]:
+                yield self._node(*pending, parts)
+                parts.clear()
+                pending = None
+            if not valid:
                 yield FatEntryError(INVALID_ENTRY)
                 position = (position // SECTOR + 1) * SECTOR
-                parts = ()
                 continue
-            name = record[33 : 33 + record[32]]
-            extent, size = struct.unpack_from("<I4xI", record, 2)
-            flags = record[25]
             if name not in (b"\0", b"\x01"):
-                parts = (*(parts if name == opened else ()), (extent + record[1], size))
-                opened = name
-                if not flags & _MORE_EXTENTS:
-                    named = (_text if flags & _DIRECTORY else file_name)(name, self._joliet)
-                    yield self._node(record, named, parts, folder.first_cluster * SECTOR + position)
-                    parts = ()
+                extent, size = struct.unpack_from("<I4xI", record, 2)
+                parts.append((extent + record[1], size))
+                offset = folder.first_cluster * SECTOR + position
+                if record[25] & _MORE_EXTENTS:
+                    pending = record, offset
+                else:
+                    yield self._node(record, offset, parts)
+                    parts.clear()
+                    pending = None
             position += length
+        if pending:
+            yield self._node(*pending, parts)
 
-    @staticmethod
-    def _node(record: bytes, name: str, extents: tuple[Extent, ...], offset: int) -> DiscNode:
+    def _node(self, record: bytes, offset: int, extents: list[Extent]) -> DiscNode:
         flags = record[25]
+        name = (_text if flags & _DIRECTORY else file_name)(record[33 : 33 + record[32]], self._joliet)
         return DiscNode(
             name=name or "_",
             is_dir=bool(flags & _DIRECTORY),
@@ -214,7 +222,8 @@ class IsoVolume(DiscVolume):
             entry_offset=offset,
             attributes=(flags & _HIDDEN) << 1 | (ATTR_DIRECTORY if flags & _DIRECTORY else 0),
             modified=_time(record[18:25]),
-            extents=extents,
+            extents=tuple(extents),
+            content_error=BROKEN_CHAIN if flags & _MORE_EXTENTS else "",
         )
 
     def _earlier_states(self) -> Generator[None, None, None]:
