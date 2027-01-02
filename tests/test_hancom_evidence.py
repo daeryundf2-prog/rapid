@@ -107,3 +107,23 @@ class EvidenceTests(unittest.TestCase):
             pane = document_pane(path, sheet=None, rows=1, columns=1)
             self.assertEqual([block["runs"][0][0] for block in pane["blocks"]], ["보류", "승인", "끝"])
             self.assertIn("중복", pane["note"])
+
+    def test_hwpx_encryption_is_local_to_the_named_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "통지.hwpx"
+            for locked, expected in (("BinData/image1.png", ["통보", "접수"]), ("Contents/section1.xml", ["통보"])):
+                with self.subTest(locked=locked):
+                    with zipfile.ZipFile(path, "w") as archive:
+                        archive.writestr(
+                            "META-INF/manifest.xml",
+                            '<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">'
+                            f'<m:file-entry m:full-path="{locked}"><m:encryption-data/></m:file-entry></m:manifest>',
+                        )
+                        archive.writestr("BinData/image1.png", bytes(8))
+                        archive.writestr("Contents/section0.xml", section("통보"))
+                        archive.writestr("Contents/section1.xml", section("접수"))
+                    found = extract_hwpx_text(path)
+                    self.assertEqual((found.status, found.text.splitlines()), ("ok", expected))
+                    self.assertIn("암호화", found.reason)
+                    pane = document_pane(path, sheet=None, rows=1, columns=1)
+                    self.assertEqual([block["runs"][0][0] for block in pane["blocks"]], expected)
