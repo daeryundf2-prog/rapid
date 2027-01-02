@@ -102,13 +102,15 @@ def extract_firefox_history_and_downloads(
                     moz_places.url AS url,
                     moz_places.title AS title,
                     moz_places.visit_count AS visit_count,
-                    MAX({last_visit}) AS place_last_visit,
-                    COUNT(moz_historyvisits.place_id) AS visit_rows,
-                    MAX(moz_historyvisits.visit_date) AS last_visit_date
+                    {last_visit} AS place_last_visit,
+                    visits.place_id IS NOT NULL AS has_visit_row,
+                    visits.last_visit_date AS last_visit_date
                 FROM moz_places
-                LEFT JOIN moz_historyvisits ON moz_historyvisits.place_id = moz_places.id
+                LEFT JOIN (
+                    SELECT place_id, MAX(visit_date) AS last_visit_date
+                    FROM moz_historyvisits GROUP BY place_id
+                ) AS visits ON visits.place_id = moz_places.id
                 WHERE moz_places.url IS NOT NULL AND moz_places.url != ''
-                GROUP BY moz_places.id, moz_places.url, moz_places.title, moz_places.visit_count
                 ORDER BY last_visit_date DESC, moz_places.url ASC
                 """
             ):
@@ -116,7 +118,7 @@ def extract_firefox_history_and_downloads(
                 place_id = row_number(row["source_row_id"])
                 if place_id is not None:
                     places[place_id] = (str(row["url"] or ""), str(row["title"] or ""), "")
-                if not _has_visit(row["visit_count"], row["place_last_visit"], bool(row["visit_rows"])):
+                if not _has_visit(row["visit_count"], row["place_last_visit"], bool(row["has_visit_row"])):
                     continue
                 history_rows.append(
                     {

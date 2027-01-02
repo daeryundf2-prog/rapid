@@ -437,6 +437,28 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
 
 
 class MissingVisitDictionaryTests(unittest.TestCase):
+    def test_visit_rows_are_evidence_even_when_their_dates_are_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "Users/sample/AppData/Roaming/Mozilla/Firefox/Profiles/a.default"
+            sqlite_file(
+                profile / "places.sqlite",
+                """
+                CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+                """,
+                {
+                    "moz_places": [(1, "https://www.google.com/search?q=kept", "", 0),
+                                   (2, "https://www.google.com/search?q=unused", "", 0)],
+                    "moz_historyvisits": [(11, 1, None), (12, 1, None)],
+                },
+            )
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        summary, = details_by_type(rows, "browser-history-downloads")
+        self.assertEqual([(r["source_row_id"], r["timestamp"]) for r in summary["unified_timeline"]], [(1, None)])
+        self.assertEqual([r["term"] for r in details_by_type(rows, "browser-search")], ["kept"])
+        self.assertEqual(len(details_by_type(rows, "browser-visit")), 2)
+
     def test_unvisited_bookmarks_are_neither_searches_nor_service_visits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
