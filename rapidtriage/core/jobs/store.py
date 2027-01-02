@@ -209,6 +209,7 @@ class RunJobStore:
         retry_of_run_id: str | None = None,
         retry_attempt: int = 0,
         owner: str | None = None,
+        prepare_output: Callable[[Path], None] | None = None,
     ) -> RunJob:
         run_id = uuid.uuid4().hex[:12]
         if not request.output_dir and request.root:
@@ -239,7 +240,8 @@ class RunJobStore:
                         raise ValueError(f"이 폴더를 이어받은 처리 작업({previous.superseded_by})이 목록에서 지워졌습니다. 새 폴더에서 다시 실행하세요.")
                     raise ValueError(SUPERSEDED_MESSAGE.format(previous.superseded_by))
             # The worker needs this lock before it can start. Publish the queue entry and both links together.
-            future = self._executor.submit(self._execute, run_id)
+            worker = functools.partial(self._execute, prepare_output=prepare_output) if prepare_output else self._execute
+            future = self._executor.submit(worker, run_id)
             if previous is not None:
                 prior_links = previous.retried_by, previous.superseded_by, previous.updated_at
                 append_job_transition(
@@ -884,7 +886,7 @@ class RunJobStore:
                     job.superseded_by = None
                 raise
 
-    def _execute(self, run_id: str) -> dict[str, object]:
+    def _execute(self, run_id: str, *, prepare_output: Callable[[Path], None] | None = None) -> dict[str, object]:
         with self._lock:
             job = self._jobs.get(run_id)
             if job is None or job.status != "queued":
@@ -906,6 +908,8 @@ class RunJobStore:
             nonlocal claimed
             self._claim_outputs(run_id, folder)
             claimed = True
+            if prepare_output is not None:
+                prepare_output(folder)
 
         try:
             self._mark_step(run_id, "prepare", "completed", message="Run request accepted")
