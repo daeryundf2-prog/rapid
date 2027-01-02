@@ -178,7 +178,7 @@ def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) 
     for part in parts:
         if part.get_content_type() == "multipart/alternative" and part.is_multipart():
             alternatives.update(id(child) for child in part.iter_parts())
-        if part is message and part.is_multipart():
+        if part is message and part.is_multipart() and not is_enclosed_message(part):
             continue
         maintype = part.get_content_maintype()
         if part.get_content_disposition() == "attachment" or is_enclosed_message(part):

@@ -182,6 +182,18 @@ class BodyTests(unittest.TestCase):
 
 
 class AttachmentTests(unittest.TestCase):
+    def test_forward_as_the_entire_message_belongs_to_one_attachment(self) -> None:
+        inner = b"Subject: inner\r\n\r\nhttps://drive.google.com/file/d/demo"
+        for kind in ("rfc822", "global"):
+            with self.subTest(kind=kind):
+                raw = f"Subject: outer\r\nContent-Type: message/{kind}\r\n\r\n".encode() + inner
+                message = parse(raw)
+                self.assertEqual(message_body_summary(message), ("", "", False))
+                attachment, = attachment_summaries(message, raw=raw)
+                self.assertEqual(attachment["sha256"], hashlib.sha256(inner).hexdigest())
+                self.assertEqual(attachment["enclosed_message"]["subject"], "inner")
+                self.assertEqual(attachment["source_byte_offset"], raw.index(inner))
+
     def test_a_named_part_is_an_attachment_whatever_its_disposition(self) -> None:
         """RFC 2183 2: Content-Disposition is optional; 2.3: the file name serves a part "detached and stored in a
         separate file", inline or not. RFC 2045 5.1 ``name`` is the older place for it."""

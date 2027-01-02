@@ -37,14 +37,12 @@ from .constants import (
 from .values import header_value, strip_html
 
 
-def own_message_parts(message: EmailMessage, *, _root: bool = True) -> Iterable[EmailMessage]:
-    """``message.walk()`` order, except that an enclosed message (a ``message/*`` part below the root) is
-    yielded without descending into it: its text and attachments belong to that enclosure, not to ``message``."""
+def own_message_parts(message: EmailMessage) -> Iterable[EmailMessage]:
+    """Walk this message, counting an enclosed mail as one part even when it is the root."""
     yield message
-    if not message.is_multipart() or (not _root and message.get_content_maintype() == "message"):
-        return
-    for child in message.iter_parts():
-        yield from own_message_parts(child, _root=False)
+    if message.is_multipart() and message.get_content_maintype() != "message":
+        for child in message.iter_parts():
+            yield from own_message_parts(child)
 
 
 def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
@@ -52,8 +50,6 @@ def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     an enclosed message (that text belongs to the enclosure's attachment entry)."""
     for part in own_message_parts(message):
         if part.get_content_disposition() == "attachment":
-            continue
-        if part is not message and part.get_content_maintype() == "message":
             continue
         if part.get_content_type() in {"text/plain", "text/html"}:
             yield part
