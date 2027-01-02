@@ -205,6 +205,9 @@ class Compiler:
                     return sql
                 sql, params = self._terms[key]
                 bindings.extend(params)
+                if clocks and key in self._text:
+                    # A cut row can also have an unknown clock. Neither missing value rules out the other.
+                    return f"CASE WHEN d.truncated = 0 THEN COALESCE(({sql}), 0) END"
                 return f"COALESCE(({sql}), 0)"
             if isinstance(node, Not):
                 return f"NOT ({expression(node.child)})"

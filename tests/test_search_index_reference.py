@@ -207,6 +207,28 @@ class HashLookupTests(IndexedRowsCase):
 
 
 class IncrementalTests(IndexedRowsCase):
+    def test_cut_text_and_uncertain_clock_cannot_rule_each_other_out(self) -> None:
+        self.build([{"details": {"message": "정상자료"}}])
+        analysis_id = "20251018T000000-aaaaaaaa"
+        write_analysis(self.run_dir, analysis_id, "ocr-batch", [
+            {"path": "통지.png", "details": {"text": "가" * 35000 + "끝표시", "timestamp": "2025-05-28"}},
+        ])
+        build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+        cases = [
+            ("in:analysis 끝표시 time:2025-05-28", False),
+            ("in:analysis NOT 끝표시 afterhours:true", False),
+            ("in:analysis 끝표시 time:2024-05-28", True),
+            ("in:files 끝표시 afterhours:true", True),
+        ]
+        counts = run_count(self.index, index_meta(self.index), [{"q": q} for q, _ in cases],
+                           SearchOptions(), offset=0, budget=Budget(15))
+        for (q, exact), item in zip(cases, counts["items"], strict=True):
+            with self.subTest(q=q):
+                page = self.query(q)["page"]
+                self.assertEqual((page["total"], page["total_exact"]), (0, exact))
+                self.assertEqual((item["count"], item["count_exact"]), (0, exact))
+                self.assertEqual(self.query(q, aggregates=False)["truncated"], not exact)
+
     def test_cut_ocr_does_not_lower_totals_outside_its_scope(self) -> None:
         self.build([{"details": {"message": "정상자료"}}])
         analysis_id = "20251018T000000-aaaaaaaa"
