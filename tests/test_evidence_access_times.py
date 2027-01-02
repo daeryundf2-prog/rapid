@@ -9,8 +9,11 @@ import struct
 import sys
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.artifacts import _shared
 from rapidtriage.artifacts._shared import BUFFER_BYTES
 from rapidtriage.artifacts.generic.ole import ole_document_profile
 from rapidtriage.artifacts.generic.pdf import pdf_document_profile
@@ -49,11 +52,13 @@ class EvidenceAccessTimeTests(unittest.TestCase):
 
     def test_a_large_file_is_read_without_a_new_access_time(self) -> None:
         readers = {"paper.pdf": pdf_document_profile, "old.doc": lambda path: ole_document_profile(path, ".doc"), "crash.dmp": parse_minidump}
-        for name, read in readers.items():
+        for (name, read), cloned in product(readers.items(), (True, False)):
             path = self.base / name
             path.write_bytes((MINIDUMP if name == "crash.dmp" else b"%PDF-1.4\n") + bytes(BUFFER_BYTES))
             os.utime(path, (ACCESSED, ACCESSED))
-            with self.subTest(name):
+            # WHY: provenance: a clone fails with -1 when the evidence is on another drive than the temporary folder.
+            no_clone = contextlib.nullcontext() if cloned else mock.patch.object(_shared, "_clone", return_value=-1)
+            with self.subTest(name, cloned=cloned), no_clone:
                 self.assertIsNotNone(read(path))
                 self.assertEqual(path.stat().st_atime, ACCESSED)
 
