@@ -284,11 +284,13 @@ def received_runs(package: Package, folder: Path, digest: str) -> list[ReceivedR
         (here / RECEIVED_NAME).write_text(json.dumps({"case_file_sha256": digest}), encoding="utf-8")
         own = {name.removeprefix(place + "/"): entry[1] for name, entry in package.entries.items() if name.startswith(place + "/") and name not in package.not_taken}
         (here / RECEIVED_FILES_NAME).write_text(json_text({"files": own}), encoding="utf-8")
-        listed = run.get("earlier")
+        listed = run.get("earlier", [])
+        if not isinstance(listed, list) or any(not isinstance(item, Mapping) or not item.get("run_id") for item in listed):
+            raise PackageError("이전 처리 작업의 목록이 올바르지 않습니다")
         earlier = [
             {key: _said(item.get(key), 64) for key in ("run_id", "status", "started_at", "completed_at")}
-            for item in (listed if isinstance(listed, list) else [])[:100] if isinstance(item, Mapping)
-        ]  # fmt: skip
+            for item in listed
+        ]
         found.append(ReceivedRun(here, _said(run.get("run_id"), 64), str(run.get("evidence") or ""), earlier))
     unnamed = {"/".join(name.split("/", 2)[:2]) for name in package.entries if name.startswith("runs/")} - {
         f"runs/{run.folder.name}" for run in found

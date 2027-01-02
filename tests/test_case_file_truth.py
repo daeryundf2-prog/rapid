@@ -250,6 +250,20 @@ def test_a_record_that_is_not_taken_is_named(given: Path, pc: Pc, tmp_path: Path
     assert _audit(there, result["case_id"], "case.received")["not_taken"] == ["runs/1/_e01/rapidtriage-lazy-tree.sqlite"]
 
 
+def test_all_earlier_runs_reach_the_audit_or_the_case_is_refused(given: Path, pc: Pc, tmp_path: Path) -> None:  # noqa: F811
+    there = pc("receiver")
+    earlier = [{"run_id": f"run-{i}", "status": "cancelled"} for i in range(103)]
+
+    def with_history(name: str, rows: list) -> Path:
+        return _changed(given, tmp_path / name, lambda _: None, manifest=lambda head: head["runs"][0].update(earlier=rows))
+
+    _import(there, with_history("broken.rapidcase", [earlier[0], None, earlier[2]]), "failed")
+    assert _nothing_left(there)
+    result = _import(there, with_history("complete.rapidcase", earlier))["result"]
+    received = _audit(there, result["case_id"], "run.received")
+    assert [row["run_id"] for row in received["earlier_runs_there"]] == [row["run_id"] for row in earlier]
+
+
 def test_a_run_that_went_on_after_a_stop_is_one_run_on_the_other_pc(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
     here, there = pc("sender"), pc("receiver")
     evidence = tmp_path / "evidence"
