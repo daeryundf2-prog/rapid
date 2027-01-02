@@ -204,6 +204,10 @@ class WindowsBrowserArtifactsProvider:
                 history_rows=history_rows,
                 download_rows=download_rows,
             )
+        elif places_path.is_file():
+            yield from build_browser_storage_only_artifacts(
+                provider=self.name, user=user_name, browser="firefox", profile=profile_dir.name, profile_dir=profile_dir
+            )
         yield from collect_firefox_profile_rows(
             provider=self.name, user=user_name, profile=profile_dir.name, places_path=places_path
         )

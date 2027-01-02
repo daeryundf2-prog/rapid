@@ -264,21 +264,9 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                 if has_history
                 else ([], [])
             )
-            if history_rows or download_rows:
-                yield from browser_records(
-                    user_root, browser_name, profile_dir.name, history_path, database_copy, history_rows, download_rows
-                )
-            else:
-                yield from build_browser_storage_only_artifacts(
-                    provider=MacOsSystemArtifactsProvider.name,
-                    user=user_root.name,
-                    browser=browser_name,
-                    profile=profile_dir.name,
-                    profile_dir=profile_dir,
-                    parser_version=PARSER_VERSION,
-                    ai_conversation_artifact_type="macos-browser-ai-conversation",
-                    storage_inventory_artifact_type="macos-browser-storage-inventory",
-                )
+            yield from browser_records(
+                user_root, browser_name, profile_dir.name, history_path, database_copy, history_rows, download_rows
+            )
             if has_history:
                 yield from history_rows_of(user_root, browser_name, profile_dir.name, history_path, chromium_history_row_reader, errors)
             yield from unreadable_history_records(user_root, browser_name, profile_dir.name, history_path, errors)
@@ -294,10 +282,9 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             history_rows, download_rows = extract_firefox_history_and_downloads(
                 places_path, errors=errors, database_copy=database_copy
             )
-            if history_rows or download_rows:
-                yield from browser_records(
-                    user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, download_rows
-                )
+            yield from browser_records(
+                user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, download_rows
+            )
             yield from history_rows_of(user_root, "firefox", profile_dir.name, places_path, firefox_places_reader, errors)
             yield from unreadable_history_records(user_root, "firefox", profile_dir.name, places_path, errors)
 
@@ -397,6 +384,17 @@ def browser_records(
     history_rows: list[dict[str, object]],
     download_rows: list[dict[str, object]],
 ) -> list[ArtifactRecord]:
+    if not history_rows and not download_rows:
+        return build_browser_storage_only_artifacts(
+            provider=MacOsSystemArtifactsProvider.name,
+            user=user_root.name,
+            browser=browser,
+            profile=profile,
+            profile_dir=path.parent,
+            parser_version=PARSER_VERSION,
+            ai_conversation_artifact_type="macos-browser-ai-conversation",
+            storage_inventory_artifact_type="macos-browser-storage-inventory",
+        )
     return build_browser_artifacts(
         provider=MacOsSystemArtifactsProvider.name,
         artifact_type="macos-browser-history-downloads",

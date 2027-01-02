@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.artifacts import knowledgec, macos
+from rapidtriage.artifacts.windows.browser import WindowsBrowserArtifactsProvider
 from tests.test_firefox_profile_rows import (
     DOWNLOAD_ADDED,
     DOWNLOAD_ENDED,
@@ -44,6 +45,27 @@ class _Temp(unittest.TestCase):
 
 
 class BrowserEpochTests(_Temp):
+    def test_bookmark_only_firefox_keeps_session_inventory_on_both_platforms(self) -> None:
+        for folder, prefix in ((f"{SUPPORT}/Firefox", "macos-"), ("AppData/Roaming/Mozilla/Firefox", "")):
+            with self.subTest(folder=folder):
+                places = self.sqlite(
+                    f"{folder}/Profiles/a.default/places.sqlite",
+                    """
+                    CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                    CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+                    CREATE TABLE moz_bookmarks(id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, title TEXT);
+                    INSERT INTO moz_places VALUES(1, 'https://www.google.com/search?q=bookmark', '', 0);
+                    INSERT INTO moz_bookmarks VALUES(1, 1, 1, '저장');
+                    """,
+                )
+                sessions = places.parent / "sessionstore-backups"
+                sessions.mkdir()
+                (sessions / "recovery.js").write_text("{}", encoding="utf-8")
+                rows = (macos.collect_macos_browsers(self.home) if prefix
+                        else WindowsBrowserArtifactsProvider().collect(self.home.parent.parent))
+                kinds = [r.artifact_type for r in rows if r.details.get("browser") == "firefox"]
+                self.assertCountEqual(kinds, [prefix + "browser-storage-inventory", "browser-history", "browser-bookmark"])
+
     def test_visits_survive_without_a_profile_summary(self) -> None:
         self.sqlite(
             f"{SUPPORT}/Google/Chrome/Default/History",
