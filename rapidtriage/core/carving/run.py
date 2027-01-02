@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import itertools
+import stat
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -119,6 +120,16 @@ def run_bounded_carving(
         output_dir / "rapidtriage-carve.audit.json",
         output_dir / CARVE_RESUME_AUDIT,
     }
+    # WHY: an output name in the evidence may be an original file. A linked journal or temporary file can also change it in place.
+    occupied_input = nested_output and not (resume and checkpoint_path.is_file())
+    for path in generated:
+        try:
+            existing = path.lstat()
+        except FileNotFoundError:
+            continue
+        if (occupied_input or stat.S_ISLNK(existing.st_mode) or existing.st_nlink > 1
+                or source_root.is_file() and source_root.samefile(path)):
+            raise CarvingError(f"carving output may overwrite input: {path}; use a new output directory")
     inventory = enumerate_sources(
         source_root,
         extensions=allowed_extensions,
@@ -333,7 +344,7 @@ def _prior_progress(
             for error in inventory.directory_errors.values():
                 error["allow_discovery"] = True
             return _Progress(restarted={"reason": str(exc), **exc.differences})
-        if resume:
+        if resume and not output_dir.is_relative_to(source_root):
             _audit_resume_refusal(output_dir, source_root, exc)
         raise
     return _Progress()
