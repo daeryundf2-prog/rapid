@@ -343,18 +343,20 @@ class HardeningEngineTests(unittest.TestCase):
         from rapidtriage.core.search_index.engine.budget import Interrupted
 
         term = "AnyDesk.exe AND NOT re:/AnyDesk/"
-        with mock.patch.object(GuardedRegex, "search", side_effect=RowTruncated(1)):
-            result = self.run_q(term)
-            self.assertEqual(result["page"]["total"], self.total("AnyDesk.exe"))
-            self.assertFalse(result["page"]["total_exact"])
-            self.assertTrue(all(row["flags"]["exclusion_unverified"] for row in result["rows"]))
-            self.assertTrue(self.run_q("AnyDesk OR -re:/AnyDesk/")["page"]["total_exact"])
-        for error in (RowTimeout(), Interrupted("시간 한도")):
+        for error, settled in ((RowTruncated(1), True), (RowTimeout(), False)):
             with self.subTest(error=error), mock.patch.object(GuardedRegex, "search", side_effect=error):
-                result = self.run_q(term)
-                self.assertEqual(result["page"]["total"], 0)
-                self.assertFalse(result["page"]["total_exact"])
-                self.assertEqual(self.total(f"({term}) OR eventid:4624"), self.total("eventid:4624"))
+                for aggregates in (True, False):
+                    result = self.run_q(term, aggregates=aggregates)
+                    self.assertEqual(len(result["rows"]), self.total("AnyDesk.exe"))
+                    self.assertFalse(result["page"]["total_exact"])
+                    self.assertTrue(all(row["flags"]["exclusion_unverified"] for row in result["rows"]))
+                    self.assertTrue(any("제외어" in note for note in result["query"]["parsed"]["warnings"]))
+                self.assertEqual(self.run_q("AnyDesk OR -re:/AnyDesk/")["page"]["total_exact"], settled)
+        with mock.patch.object(GuardedRegex, "search", side_effect=Interrupted("시간 한도")):
+            result = self.run_q(term)
+            self.assertEqual(result["page"]["total"], 0)
+            self.assertFalse(result["page"]["total_exact"])
+            self.assertEqual(self.total(f"({term}) OR eventid:4624"), self.total("eventid:4624"))
 
     # -- H2 ----------------------------------------------------------------
 

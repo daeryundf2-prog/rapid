@@ -299,11 +299,9 @@ class SearchIndex:
                             if isinstance(exc, RowTruncated):
                                 prepared.regex_long_rows += 1
                                 prepared.regex_row_cap = exc.limit
-                                self.connection.execute("INSERT INTO temp.rx_cut VALUES (?, ?)", (doc_id, job.table))
                             else:
                                 prepared.regex_unchecked += 1
-                                if not job.positive:
-                                    found.append((doc_id,))
+                            self.connection.execute("INSERT INTO temp.rx_cut VALUES (?, ?)", (doc_id, job.table))
                             continue
                         if span is not None:
                             found.append((doc_id,))

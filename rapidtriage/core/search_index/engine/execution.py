@@ -105,12 +105,13 @@ def _partial_text(
     if not isinstance(counts, Mapping):
         counts = truncated_by_domain(index.connection)
     by_domain = {str(k): n for k, n in counts.items() if isinstance(n, int) and n > 0}
-    if not by_domain and not prepared.regex_long_rows:
+    partial_regex = prepared.regex_long_rows or prepared.regex_unchecked
+    if not by_domain and not partial_regex:
         return False, set()
     ctx = prepared.ctx
     uncertain, bindings = scope
     candidates = "d.truncated = 1"
-    if prepared.regex_long_rows:
+    if partial_regex:
         candidates += " OR d.group_id IN (SELECT doc_id FROM temp.rx_cut)"
     if materialized:
         matched, params = "d.doc_id IN (SELECT doc_id FROM temp.m)", []

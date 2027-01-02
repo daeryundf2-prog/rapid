@@ -120,7 +120,10 @@ class IndexedTextTests(IndexedRowsCase):
         with mock.patch.object(GuardedRegex, "search", side_effect=outcomes):
             result = self.query("검토용 NOT re:/제./")
         self.assertFalse(result["page"]["total_exact"])
-        self.assertEqual([row["locator"] for row in result["rows"]], ["/artifacts/0", "/artifacts/3"])
+        self.assertEqual(
+            [(row["locator"], row["flags"]["exclusion_unverified"]) for row in result["rows"]],
+            [("/artifacts/0", False), ("/artifacts/2", True), ("/artifacts/3", False)],
+        )
 
     def test_text_behind_a_nul_character_is_searchable(self) -> None:
         self.build([{"details": {"message": "앞부분\x00숨은단어 뒤"}}, {"details": {"message": "무관"}}])
