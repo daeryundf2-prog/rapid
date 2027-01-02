@@ -55,6 +55,7 @@ from .extraction_failures.stage_files import (
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
     WINDOWS_MAX_DIR_PATH,
+    WINDOWS_MAX_PATH,
     windows_path_length,
 )
 from .local_paths import lexically_within, names_remote_or_device, path_within
@@ -348,7 +349,7 @@ def plan_entries(
     Windows without the long-path opt-in, a folder from 248 or a file from 260 characters is left out too: a full extraction
     cannot create it either.
     """
-    limited_root = extract_dir.absolute() if extract_dir is not None and _long_paths_blocked() else None
+    limited_root = Path(os.path.abspath(extract_dir)) if extract_dir is not None and _long_paths_blocked() else None
     if counts is None:
         counts = Counter()
     known = {""}
@@ -371,9 +372,13 @@ def plan_entries(
             counts["deleted_read_errors"] += deleted
             if not failed:
                 counts["long_path_skips"] += 1
-                if not deleted:
-                    units = windows_path_length(relpath)
-                    counts["shortest_skipped_path_units"] = min(units, counts.get("shortest_skipped_path_units", units))
+                if not deleted and limited_root is not None:
+                    # A parent can reach the mkdir limit while the file name still fits MAX_PATH.
+                    if windows_path_length(os.path.join(limited_root, relpath)) >= WINDOWS_MAX_PATH:
+                        key, units = "shortest_skipped_path_units", windows_path_length(relpath)
+                    else:
+                        key, units = "shortest_skipped_parent_units", windows_path_length(posixpath.dirname(relpath))
+                    counts[key] = min(units, counts.get(key, units))
             continue
         if "declared_size" in row:
             counts["short_files"] += 1

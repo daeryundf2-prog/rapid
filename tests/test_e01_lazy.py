@@ -17,6 +17,7 @@ import tempfile
 import threading
 import unittest
 import zlib
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -69,6 +70,27 @@ def _row(path: str, content: bytes, **fields: object) -> CatalogRow:
 
 
 class PlanEntryTests(unittest.TestCase):
+    def test_a_skipped_parent_does_not_hide_an_absent_file_in_a_shorter_folder(self) -> None:
+        from rapidtriage.artifacts.windows.evidence_presence import EvidenceTree
+        from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "fs"
+            tree.mkdir()
+            prefix = e01_lazy.windows_path_length(str(tree)) + 1
+            parent = "docs/" + "a" * (248 - prefix - len("docs/"))
+            skipped = parent + "/x"
+            absent = "docs/" + "a" * (240 - prefix - len("docs/")) + "/missing.txt"
+            stats = Counter()
+            with mock.patch.object(e01_lazy, "_long_paths_blocked", return_value=True):
+                catalog = [_row(skipped, b"data")]
+                self.assertEqual(list(plan_entries([], catalog, extract_dir=tree, counts=stats)), [])
+            manifest = {"native_extraction_stats": stats}
+            (tree.parent / E01_STAGE_CHECKPOINT_NAME).write_text(json.dumps({"recovered_root_manifest": manifest}))
+            volume = EvidenceTree(tree, system_volume=False)
+            self.assertIsNone(volume.recorded_path("C:\\" + skipped.replace("/", "\\")).state)
+            self.assertIs(volume.presence("C:\\" + absent.replace("/", "\\"), folder=False).state, False)
+
     def test_folders_come_before_their_files_and_unreadable_files_are_left_out(self) -> None:
         catalog = [
             _row("Windows/System32/config/SYSTEM", bytes(64), modified_ticks=_TICKS_2020, accessed_ticks=_TICKS_2020),

@@ -65,6 +65,7 @@ class EvidenceTree:
         self._lists_empty_folders = False
         self._profile_required = False
         self._shortest_skipped_path = 0
+        self._shortest_skipped_parent = 0
         if root is None:
             self.unknown_ko = NO_VOLUME_KO
             return
@@ -88,6 +89,7 @@ class EvidenceTree:
             elif failed := int(stats.get("errors") or 0) - int(stats.get("deleted_read_errors") or 0):
                 self.caveat_ko = f" 다만 이미지에서 추출하지 못한 항목이 {failed:,}개 있으니 원본 이미지에서 확인하십시오."
                 self._shortest_skipped_path = int(stats.get("shortest_skipped_path_units") or 0)
+                self._shortest_skipped_parent = int(stats.get("shortest_skipped_parent_units") or 0)
         elif os.path.ismount(root):
             self._lists_empty_folders = True
         else:
@@ -126,7 +128,10 @@ class EvidenceTree:
             if entry is None:
                 if folder and not self._lists_empty_folders:
                     return Presence(None, NO_EMPTY_FOLDERS_KO)
-                if self._shortest_skipped_path and windows_path_length("/".join(parts)) >= self._shortest_skipped_path:
+                if (
+                    self._shortest_skipped_path and windows_path_length("/".join(parts)) >= self._shortest_skipped_path
+                    or self._shortest_skipped_parent and windows_path_length("/".join(parts[:-1])) >= self._shortest_skipped_parent
+                ):
                     return Presence(None, "Windows 경로 길이 제한으로 추출하지 못한 파일이 있어 원본 이미지에서 확인해야 합니다.")
                 if depth <= PROFILE_DEPTH and depth < len(parts) and self._profile_required:
                     return Presence(None, NO_PROFILE_KO)
