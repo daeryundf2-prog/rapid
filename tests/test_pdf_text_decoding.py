@@ -614,6 +614,16 @@ class RichTextTests(unittest.TestCase):
             path.write_bytes(b"{\\rtf1" + head + body + b"}")
             return extract_text(path, "rtf")
 
+    def test_deleted_runs_cannot_change_a_live_amount(self) -> None:
+        from rapidtriage.core.docs import extract_redacted_text
+
+        body = rb" Amount {\deleted 9{\b 8}}1000\par Status \deleted APPROVED\deleted0 DENIED"
+        self.assertEqual(self.rtf(body), "Amount 1000 Status DENIED 98 APPROVED")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.rtf"
+            path.write_bytes(rb"{\rtf1" + body + b"}")
+            self.assertEqual(extract_redacted_text(path, "rtf", include_layout=True)[0], "Amount 1000 Status DENIED [추적 삭제: 98] [추적 삭제: APPROVED]")
+
     def test_bytes_in_the_ansi_code_page(self) -> None:
         """\\ansicpgN is the code page of the \\'hh bytes; the second byte of a pair may be written as a plain letter."""
         for page, codec, text in ((949, "cp949", "\uacc4\uc57d"), (932, "cp932", "\u898b\u7a4d"), (1251, "cp1251", "\u0414\u0430"), (65001, "utf-8", "\uacc4")):

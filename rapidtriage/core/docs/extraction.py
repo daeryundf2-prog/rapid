@@ -445,5 +445,5 @@ def _extract_text(
             return native.text, False
         return _extract_pdf_text(path, max_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes), False
     if kind == "rtf":
-        return _extract_rtf_text(path), False
+        return _extract_rtf_text(path, include_layout=include_layout), False
     return "", False
