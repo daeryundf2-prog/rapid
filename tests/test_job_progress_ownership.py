@@ -190,6 +190,35 @@ def test_a_fresh_retry_elsewhere_does_not_hide_the_removed_resume_parent(tmp_pat
     assert store.get_for_outputs("old").retried_by == "fresh"
 
 
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize("broken", ["", "link", "evidence", "writer", "stopped"])
+def test_two_removed_resumes_open_the_first_run_only_over_an_unbroken_line(tmp_path, newest_first, broken):
+    from rapidtriage.core.jobs import RunControlConflict
+
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+    fresh = RunRequest(str(tmp_path), "fraud", str(tmp_path), overwrite=True)
+    resumed = RunRequest(str(tmp_path), "fraud", str(tmp_path), resume=True)
+    summary = {"root": str(tmp_path), "evidence_state": {"digest": "same"}}
+    store._jobs = {
+        "a": RunJob("a", fresh, status="cancelled", superseded_by="b", retried_by="b", summary=summary),
+        "b": RunJob("b", resumed, status="cancelled", superseded_by="c", retried_by="c", retry_of_run_id="a", summary=summary),
+        "c": RunJob("c", fresh if broken == "link" else resumed, status="completed", retry_of_run_id="b", summary=summary),
+    }
+    progress = {"run_id": "another" if broken == "writer" else "c", "status": "running" if broken == "stopped" else "completed"}
+    (tmp_path / RUN_PROGRESS_FILE_NAME).write_text(json.dumps(progress), encoding="utf-8")
+    now = {**summary, "evidence_state": {"digest": "changed" if broken == "evidence" else "same"}}
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(now), encoding="utf-8")
+    for run in ("c", "b") if newest_first else ("b", "c"):
+        store.remove(run)
+    for opened in (store, RunJobStore(state_path=state)):
+        if not broken:
+            assert opened.get_for_outputs("a").superseded_by is None
+            continue
+        with pytest.raises(RunControlConflict, match="결과 폴더를 불러오거나 새 폴더에 처리하세요"):
+            opened.get_for_outputs("a")
+
+
 def test_a_run_whose_killed_resume_left_the_list_says_what_to_do(tmp_path):
     from fastapi.testclient import TestClient
 
