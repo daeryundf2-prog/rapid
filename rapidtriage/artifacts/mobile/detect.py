@@ -16,8 +16,10 @@ from .constants import (
     CHAT_KEYS,
     CONTACT_FIELDS,
     CONTACT_IDENTIFIERS,
+    CONTACT_KEYS,
     CONTACT_MOBILE_KEYS,
     CONTACT_NAME_KEYS,
+    CONTACT_PHONE_KEYS,
     FILE_KEYS,
     HEALTH_KEYS,
     LOCATION_KEYS,
@@ -104,11 +106,18 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
     call_hint = _hint_has(words, ("call",)) and bool(keys.intersection({"phone", "phonenumber", "number", "date", "timestamp"}))
-    if filled.intersection(CALL_KEYS) or (
-        call_hint and _hint_has(_hint_words(Path(path.name)), ("call",))
-        and (keys.intersection(CALL_KEYS) or call_side(optional_text(row.get("type"))))
-    ):
+    if filled.intersection(CALL_KEYS):
         return "mobile-call"
+    # A missed call can have no duration. Mixed contact/call exports share those empty columns.
+    call_columns = keys.intersection(CALL_KEYS)
+    if (call_hint or call_columns) and any(call_side(optional_text(row.get(key))) for key in ("type", "direction")):
+        return "mobile-call"
+    if call_columns:
+        if filled.intersection({"date", "timestamp", "datetime", "starttime"}):
+            return "mobile-call"
+        number_only = filled.intersection(CONTACT_PHONE_KEYS) and not filled.intersection(CONTACT_NAME_KEYS)
+        if (call_hint or number_only) and not _hint_has(_hint_words(Path(path.name)), ("contact", "addressbook")):
+            return "mobile-call"
     if filled.intersection(CONTACT_IDENTIFIERS):
         return "mobile-contact"
     if call_hint:
@@ -124,12 +133,14 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-file"
     # WHY: format: this rule comes last, because calls, accounts and files also have columns such as Number and Mail or
     # lie below Contacts. A column Cell alone can hold the number of a radio cell.
+    if present.intersection(CONTACT_IDENTIFIERS) and filled.intersection(CONTACT_KEYS):
+        return "mobile-contact"
     if filled.intersection(CONTACT_NAME_KEYS) and (
-        any(_may_be_phone_number(row[key]) for key in filled.intersection(CONTACT_MOBILE_KEYS) - {"cell"})
-        or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))
+        any(_may_be_phone_number(row[key]) for key in present.intersection(CONTACT_MOBILE_KEYS) - {"cell"})
+        or (_hint_has(words, ("contact", "addressbook")) and keys.intersection(CONTACT_FIELDS))
     ):
         return "mobile-contact"
-    return "mobile-call" if keys.intersection(CALL_KEYS) else ""
+    return "mobile-call" if call_columns else ""
 
 
 def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False) -> float | None:

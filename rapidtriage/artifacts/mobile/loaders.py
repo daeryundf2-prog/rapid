@@ -13,6 +13,7 @@ from ...core.doc_text import detect_and_decode_text
 from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, normalize_key
+from .constants import CONTACT_IDENTIFIERS
 from .detect import detect_artifact_type
 from .helpers import TelegramMessage, normalize_keys
 
@@ -213,4 +214,5 @@ def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[st
 
 def looks_like_row(value: Mapping[str, object]) -> bool:
     normalized = normalize_keys(value)
-    return bool(detect_artifact_type(normalized, Path("")))
+    # Keep a possible record until the collector can use the file name, e.g. SMS with a blank Phone field.
+    return any(normalized.get(key) is not None for key in CONTACT_IDENTIFIERS) or bool(detect_artifact_type(normalized, Path("")))

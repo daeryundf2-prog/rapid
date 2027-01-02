@@ -383,6 +383,25 @@ class ExportLoadingTests(_Temp):
         source = next(r.details for r in records if r.artifact_type == "mobile-export-source")
         self.assertIn("4, 5", source["source_read_errors"][0])
 
+    def test_single_json_records_keep_the_same_kind_as_list_entries(self) -> None:
+        for name, row, kind, field, value in (
+            ("contacts.json", {"name": "Kim", "phone": "", "email": ""}, "contact", "contact_name", "Kim"),
+            ("contacts.json", {"name": "Kim", "mobile": ""}, "contact", "contact_name", "Kim"),
+            ("contacts.json", {"phone": "", "mobile": "555"}, "contact", "phone_number", "555"),
+            ("contacts.json", {"email": "", "number": "555"}, "contact", "phone_number", "555"),
+            ("contacts.json", {"phone": "", "email_address": "a@example.test"}, "contact", "email", "a@example.test"),
+            ("export.json", {"phone": "555", "duration": None}, "call", "phone_number", "555"),
+            ("messages.json", {"body": "hi", "address": "555", "phone": "", "attachments": []}, "message", "message_text", "hi"),
+            ("contacts_calls.json", {"name": "Kim", "phone": "555", "email": "a@example.test", "duration": None}, "contact", "email", "a@example.test"),
+            ("messages.json", {"body": "hi", "address": "555", "phone": ""}, "message", "message_text", "hi"),
+            ("export.json", {"phone": "555", "duration": None, "type": "missed"}, "call", "call_type", "missed"),
+            ("export.json", {"phone": "555", "duration": "", "date": 1700000000}, "call", "phone_number", "555"),
+        ):
+            for payload in (row, [row]):
+                with self.subTest(name=name, payload=payload):
+                    records = collect_mobile_export(self.write(name, json.dumps(payload)))
+                    self.assertEqual([r.details[field] for r in records if r.artifact_type == "mobile-" + kind], [value])
+
     def test_csv_byte_damage_is_reported_without_losing_other_cells(self) -> None:
         text = "sender,text\n가,하나\n나,둘"
         for encoding in ("utf-8-sig", "utf-16", "cp949"):
