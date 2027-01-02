@@ -14,6 +14,10 @@ from rapidtriage.artifacts.windows import eventlog
 from rapidtriage.artifacts.windows.eventlog.detections import (
     build_builtin_detection_records,
 )
+from rapidtriage.artifacts.windows.eventlog.logon_sessions import (
+    build_logon_session_records,
+    logon_session_input_record,
+)
 from tests.test_parser_quality_eventlog import (
     BASE_TIME,
     SECURITY,
@@ -181,6 +185,68 @@ class EventFieldMeaningTests(unittest.TestCase):
         self.assertEqual((logon["user_name"], logon["user_sid"]), ("alice", ALICE))
         sessions = [row.details for row in rows if row.artifact_type == "eventlog-logon-session"]
         self.assertEqual([(row["user_name"], row["duration_seconds"]) for row in sessions], [("alice", 3600)])
+
+    def sessions(self, *events):
+        inputs = []
+        for index, fields in enumerate(events):
+            header = {
+                "Channel": "Security", "Computer": "PC1", "ProviderName": SECURITY, "EventRecordID": index + 1,
+                "TimeCreated": f"2025-05-01T01:0{index}:00Z",
+            }
+            details = exported(**(header | fields))
+            if fields.get("recovered"):
+                details["evtx_record_state"] = "slack-recovered"
+            record = eventlog.event_record(Path("Security.json"), "eventlog-event", details)
+            inputs.append(logon_session_input_record(record))
+        return [row.details for row in build_logon_session_records(Path("."), inputs)]
+
+    def test_same_logon_id_does_not_merge_accounts_or_transfer_privileges(self):
+        target = {"TargetUserName": "가상", "TargetLogonId": "0x41", "TargetUserSid": ALICE}
+        start = dict(target, EventID=4624, TargetDomainName="corp.example")
+        end = dict(target, EventID=4634, TargetDomainName="LAB")
+        other = "S-1-5-21-1-2-3-1002"
+        privilege = dict(EventID=4672, SubjectUserName="가상", SubjectLogonId="0x41", SubjectUserSid=other)
+        session, separate = self.sessions(start, privilege, end)
+        self.assertEqual((session["event_ids"], session["duration_seconds"]), (["4624", "4634"], 120))
+        self.assertNotIn("privileged-logon-session", session["risk_flags"])
+        self.assertEqual(separate["event_ids"], ["4672"])
+        self.assertNotEqual(separate["session_status"], "logoff-without-observed-logon")
+        conflict = self.sessions(start, dict(end, TargetUserSid=other))
+        self.assertEqual([row["duration_seconds"] for row in conflict], [None, None])
+
+    def test_unknown_sid_cannot_choose_between_two_accounts(self):
+        start = dict(EventID=4624, TargetUserName="가상", TargetLogonId="0x41", TargetDomainName="LAB",
+                     EventRecordID=1, TimeCreated="2025-05-01T01:00:00Z")
+        first = dict(start, TargetUserSid=ALICE)
+        second = dict(start, TargetUserSid="S-1-5-21-1-2-3-1002")
+        end = dict(start, EventID=4634, TargetUserSid="S-1-0-0", EventRecordID=2, TimeCreated="2025-05-01T01:02:00Z")
+        rows = self.sessions(first, second, end)
+        self.assertEqual([row["event_ids"] for row in rows], [["4624"], ["4624"], ["4634"]])
+        rows = self.sessions(first, dict(second, recovered=True), end)
+        self.assertEqual([row["session_status"] for row in rows], ["closed", "recovery-candidates-only"])
+        self.assertEqual(rows[0]["duration_seconds"], 120)
+
+    def test_session_domains_and_subject_domain_are_significant_without_sid(self):
+        start = dict(EventID=4624, TargetUserName="가상", TargetLogonId="0x41", TargetDomainName="DEV.A")
+        end = dict(start, EventID=4634, TargetDomainName="DEV.B")
+        privilege = dict(EventID=4672, SubjectUserName="가상", SubjectLogonId="0x41", SubjectDomainName="DEV.B")
+        fields = [{"@Name": key, "#text": value} for key, value in privilege.items() if key.startswith("Subject")]
+        nested = dict(EventID=4672, Payload=json.dumps({"EventData": {"Data": fields}}))
+        for event in (privilege, nested):
+            rows = self.sessions(start, event, end)
+            self.assertEqual([row["event_ids"] for row in rows], [["4624"], ["4672", "4634"]])
+        self.assertEqual(self.sessions(start, dict(end, TargetDomainName="DEV"))[0]["duration_seconds"], 60)
+
+    def test_logon_type_and_subject_id_cannot_substitute_for_target_id(self):
+        target = dict(TargetUserName="가상", LogonType="3")
+        start = dict(target, EventID=4624, TargetLogonId="3")
+        end = dict(target, EventID=4634)
+        for pair in ((start, end), (dict(start, TargetLogonId="", SubjectLogonId="3"), dict(end, TargetLogonId="3")),
+                     (dict(start, TargetLogonId="-"), dict(end, TargetLogonId="-", LogonType="2"))):
+            with self.subTest(pair=pair):
+                rows = self.sessions(*pair)
+                self.assertEqual([row["event_ids"] for row in rows], [["4624"], ["4634"]])
+                self.assertEqual(len({(row["session_key"], row["session_occurrence"]) for row in rows}), 2)
 
     def test_evtxecmd_rows_use_the_payload_and_not_the_subject_column(self) -> None:
         payload = {"EventData": {"Data": [
