@@ -206,3 +206,17 @@ def test_open_document_keeps_words_after_inline_formatting(tmp_path: Path, kind:
             '<t:p>정산<t:s/>완료</t:p></o:text></o:body></o:document-content>',
         )
     assert extract_document_text(path, kind).text == "계좌이체 취소 미승인 정산 완료"
+
+
+def test_unresolved_shared_string_cannot_create_a_false_phrase(tmp_path: Path) -> None:
+    path = tmp_path / "상태.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/sharedStrings.xml", "<sst><si><t>담당</t></si><si><t>지급</t></si></sst>")
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<worksheet><sheetData><row><c t="s"><v>0</v></c><c t="s"><v>77</v></c><c t="s"><v>1</v></c></row></sheetData></worksheet>',
+        )
+    row = run_docs_search(tmp_path, ["담당 지급", "지급"], manifest={})["candidates"][0]
+    assert row["matched_keywords"] == ["지급"]
+    assert "공유 문자열" in row["text_reason"]
+    assert extract_document_text(path, "xlsx").text == "담당 … 지급"

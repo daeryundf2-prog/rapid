@@ -12,7 +12,7 @@ from .. import collection_index
 from ..client_waiting import raise_if_client_gone
 from ..docs.cell_formats import read_cell_formats
 from ..docs.formats import TextExtractionTooLarge
-from ..docs.office_text import part_of, worksheet_entries
+from ..docs.office_text import part_of, shared_string_index, worksheet_entries
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .sheet import (
     MAX_COLUMNS,
@@ -133,6 +133,8 @@ class _Strings(_Target):
             self._at += 1
             if self._at > self._last:
                 raise _Enough
+            if self._at in self._wanted:
+                self.found[self._at] = ""
         self._phonetic = self._phonetic or name == "rPh"
         self._reading = name == "t" and not self._phonetic and self._at in self._wanted
 
@@ -153,8 +155,8 @@ def xlsx_sheet(path: Path, *, rows: int, columns: int, wanted: int | None = None
         reader = _Rows(sheet, rows=rows, columns=columns)
         deadline = time.monotonic() + MAX_SECONDS
         _feed(archive, part, reader, deadline)
-        wanted = {int(cell["v"]) for _row, _column, cell in reader.cells if cell["t"] == "s" and cell.get("v", "").isascii() and cell.get("v", "").isdigit()}
-        strings = _Strings(wanted) if wanted else None
+        refs = {ref for _, _, cell in reader.cells if cell["t"] == "s" and (ref := shared_string_index(cell.get("v", ""))) is not None}
+        strings = _Strings(refs) if refs else None
         if strings is not None and _STRINGS in members:
             _feed(archive, _STRINGS, strings, deadline)
         formats = read_cell_formats(archive, members)
@@ -163,7 +165,8 @@ def xlsx_sheet(path: Path, *, rows: int, columns: int, wanted: int | None = None
         value = cell.get("v", "")
         match cell["t"]:
             case "s":
-                value = strings.found.get(int(value), "") if strings is not None and value.isascii() and value.isdigit() else ""
+                ref = shared_string_index(value)
+                value = strings.found.get(ref, "…") if strings is not None and ref is not None else "…"
             case "b":
                 value = {"1": "TRUE", "0": "FALSE"}.get(value, value)
             case "n":

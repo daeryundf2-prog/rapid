@@ -372,7 +372,7 @@ def _office_layout(
         # WHY: search text carries no headings, so charging them would make the guard depend on the ZIP part order.
         charge = len(heading) + 2 if include_layout else 0
         rows, sheet_budget = _xlsx_rows(
-            root, shared, used_shared, formats, max_chars=remaining - charge, include_layout=include_layout
+            root, shared, used_shared, formats, max_chars=remaining - charge, include_layout=include_layout, warnings=warnings
         )
         phonetics.extend(_xlsx_phonetics(root))
         cells = [cell for row in rows for cell in row]
@@ -614,8 +614,14 @@ def _xlsx_search_values(
     return values, as_shown, room
 
 
+def shared_string_index(value: str) -> int | None:
+    value = value.strip()
+    return int(value) if re.fullmatch(r"[0-9]{1,12}", value) else None
+
+
 def _xlsx_rows(
     sheet: ET.Element, shared: list[tuple[str, ...]], used_shared: set[int], formats: CellFormats, *, max_chars: int, include_layout: bool,
+    warnings: list[str] | None,
 ) -> tuple[list[list[_XlsxCell]], int]:
     """``(rows of cells with a value, remaining budget)``; the budget is charged for the text ``include_layout`` renders."""
     rows: list[list[_XlsxCell]] = []
@@ -629,15 +635,17 @@ def _xlsx_rows(
             shown = ""
             match cell.get("t"):
                 case "s":
-                    if not re.fullmatch(r"[0-9]{1,12}", value):
-                        continue
-                    index = int(value)
-                    if index >= len(shared):
-                        continue
-                    repeated = index in used_shared
-                    used_shared.add(index)
-                    nodes = shared[index]
-                    value = "".join(nodes)
+                    index = shared_string_index(value)
+                    if index is None or index >= len(shared):
+                        note = "참조한 공유 문자열을 읽지 못한 셀은 …로 표시함"
+                        if warnings is not None and note not in warnings:
+                            warnings.append(note)
+                        index, value, nodes = None, "…", ("…",)
+                    else:
+                        repeated = index in used_shared
+                        used_shared.add(index)
+                        nodes = shared[index]
+                        value = "".join(nodes)
                 case "inlineStr":
                     nodes = _xlsx_nodes(cell.find("{*}is"))
                     value = "".join(nodes)
