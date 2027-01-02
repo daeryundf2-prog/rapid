@@ -8,7 +8,6 @@ import time
 import unittest
 from array import array
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -21,7 +20,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
-from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "artifact-sort-test-token"
@@ -641,9 +640,8 @@ class UnknownArtifactKindRuleTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         store = RunJobStore()
-        store._jobs["livecase"] = SimpleNamespace(
-            summary=None, status="running", run_id="livecase", output_dir=Path(temp.name),
-            origin="local", transition_log=[],
+        store._jobs["livecase"] = RunJob(
+            "livecase", RunRequest(root=temp.name, mode="fraud", output_dir=temp.name), status="running",
         )
         store.provisional_outputs = lambda run_id: {}
         live_block = {
