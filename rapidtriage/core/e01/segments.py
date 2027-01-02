@@ -13,6 +13,8 @@ from ..image_parts import (
     ewf_image_parts,
     ewf_segment_end,
     ewf_segment_number,
+    same_segment,
+    segment_siblings,
 )
 from .contract import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
@@ -37,8 +39,8 @@ def discover_e01_segments(source_path: Path) -> list[Path]:
     # WHY: EWF: .E01 and .Ex01 sets can share a folder; the length of the extension tells the two schemes apart.
     suffix_length = len(source_path.suffix)
     candidates: dict[Path, int] = {}
-    for candidate in source_path.parent.iterdir():
-        if candidate.stem != source_path.stem or len(candidate.suffix) != suffix_length:
+    for candidate in segment_siblings(source_path):
+        if len(candidate.suffix) != suffix_length:
             continue
         number = ewf_segment_number(candidate)
         if number is None or (number > 99 and not is_ewf_file(candidate)):
@@ -53,7 +55,8 @@ def build_e01_segment_set_profile(source_path: Path, *, max_sections: int | None
     checked = ewf_image_parts(segments, max_sections=max_sections)
     warnings = [note for note in (checked.problem, checked.doubt) if note]
     acquisition_errors = acquisition_error_facts(checked.acquisition, max_sections=max_sections)
-    if source_path.resolve() != segments[0].resolve():
+    selected_first = same_segment(source_path.resolve(), segments[0].resolve())
+    if not selected_first:
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
     return {
         "profile_version": "ewf-segment-set-v1",
@@ -63,7 +66,7 @@ def build_e01_segment_set_profile(source_path: Path, *, max_sections: int | None
         "contiguous": not checked.problem,
         "trailing_segment_count": checked.trailing,
         "readable_segment_count": len(checked.readable),
-        "selected_is_first_segment": source_path.resolve() == segments[0].resolve(),
+        "selected_is_first_segment": selected_first,
         "total_size_bytes": sum(path.stat().st_size for path in segments if path.is_file()),
         "segments": [
             {

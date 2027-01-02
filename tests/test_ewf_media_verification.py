@@ -6,6 +6,7 @@ import hashlib
 import random
 import struct
 import tempfile
+import unicodedata
 import unittest
 import zlib
 from pathlib import Path
@@ -90,6 +91,23 @@ class MediaHashTests(SegmentSetCase):
 
 
 class SegmentSetProfileTests(SegmentSetCase):
+    def test_segment_discovery_follows_the_filesystems_spelling_of_the_selected_file(self) -> None:
+        parts = ewf_segments(MEDIA, chunks_per_segment=5)
+        first = self.root / "한글Disk.E01"
+        first.write_bytes(parts[0])
+        first.with_suffix(".E02").write_bytes(parts[1])
+        for name in ("한글disk.e01", unicodedata.normalize("NFD", first.name)):
+            alias = self.root / name
+            with self.subTest(name=name):
+                if alias.exists():
+                    profile = build_e01_segment_set_profile(alias)
+                    self.assertTrue(profile["selected_is_first_segment"])
+                    self.assertEqual(profile["segment_numbers"], [1, 2])
+                    self.assertEqual(profile["validation_status"], "sequence-contiguous")
+                else:
+                    alias.write_bytes(ewf_segments(MEDIA)[0])
+                    self.assertEqual(discover_e01_segments(alias), [alias.resolve()])
+
     def test_preflight_hash_covers_only_the_selected_file_even_when_the_next_one_is_missing(self) -> None:
         parts = ewf_segments(MEDIA, chunks_per_segment=5)
         for missing in ((2,), ()):

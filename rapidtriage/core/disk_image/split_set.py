@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..e01.contract import ToolResolver
-from ..image_parts import is_numbered, raw_image_parts
+from ..image_parts import is_numbered, raw_image_parts, same_segment, segment_siblings
 from .contract import RAW_IMAGE_REQUIRED_TOOLS, RAW_IMAGE_SUFFIXES
 
 
@@ -29,8 +29,8 @@ def discover_split_image_parts(source_path: Path) -> list[Path]:
     own_number = re.compile(rf"\.(\d{{{width}}}|[1-9]\d{{{width},}})", flags=re.ASCII)
     candidates = [
         candidate.resolve()
-        for candidate in source_path.parent.iterdir()
-        if candidate.stem == source_path.stem and own_number.fullmatch(candidate.suffix)
+        for candidate in segment_siblings(source_path)
+        if own_number.fullmatch(candidate.suffix)
     ]
     return sorted(candidates or [source_path], key=lambda path: int(path.suffix[1:]))
 
@@ -46,14 +46,15 @@ def build_split_set_profile(
     numbers = [int(path.suffix[1:]) for path in parts if is_numbered(path)]
     selected = selected_path.resolve() if selected_path else (parts[0].resolve() if parts else None)
     first = parts[0].resolve() if parts else None
-    if selected and first and selected != first:
+    selected_first = bool(selected and first and same_segment(selected, first))
+    if selected and first and not selected_first:
         warnings.append(f"Selected split image segment is not the first discovered segment: first={parts[0].name}")
     expected = list(range(min(numbers), max(numbers) + 1)) if numbers else []
     missing = sorted(set(expected) - set(numbers)) if expected else []
     return {
         "profile_version": "raw-split-set-v1",
         "selected_segment": str(selected) if selected else "",
-        "selected_is_first_segment": bool(selected and first and selected == first),
+        "selected_is_first_segment": selected_first,
         "part_count": len(parts),
         "segment_numbers": numbers,
         "missing_segment_numbers": missing,

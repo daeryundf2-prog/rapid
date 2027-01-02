@@ -75,6 +75,18 @@ class NativeNtfsMetadataTests(unittest.TestCase):
             dump_boot_sector(first, last)
         self.assertEqual(first.read_bytes() + last.read_bytes(), data)
 
+    def test_a_case_alias_of_the_first_part_still_protects_the_last(self) -> None:
+        data = _JournalBuilder().build_volume()
+        first, last = self.base / "Disk.001", self.base / "Disk.002"
+        first.write_bytes(data[:len(data) // 2])
+        last.write_bytes(data[len(data) // 2:])
+        alias = self.base / "disk.001"
+        if not alias.exists():
+            self.skipTest("requires case-insensitive storage")
+        with self.assertRaises(NativeImageError):
+            dump_boot_sector(alias, last)
+        self.assertEqual(first.read_bytes() + last.read_bytes(), data)
+
     def test_split_journal_without_its_leading_hole(self) -> None:
         for split in (True, False):
             with self.subTest(split=split):
