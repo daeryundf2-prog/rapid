@@ -121,6 +121,14 @@ class BodyTests(unittest.TestCase):
             self.assertEqual(first["body_preview"], "한글 web part")
             self.assertNotIn("mime_warnings", second)
 
+    def test_the_sentence_of_a_mail_program_above_the_parts_is_no_omission(self) -> None:
+        for preamble, told in (("This is a multi-part message in MIME format.", False), ("This is a multi-part message in MIME format. 송금", True)):
+            raw = f"Content-Type: multipart/mixed; boundary=B\n\n{preamble}\n--B\nContent-Type: text/plain\n\nhi\n--B--\n".encode()
+            with self.subTest(preamble), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "mail.eml"
+                path.write_bytes(raw)
+                self.assertEqual("mime_warnings" in next(iter(sources.collect_eml(path))).details, told)
+
     def test_korean_charsets(self) -> None:
         """KS X 1001: 한 is C7D1, 글 is B1DB. RFC 1557 (ISO-2022-KR): ESC $ ) C, then SO, the same codes without
         their high bits (47 51 31 5B) and SI."""

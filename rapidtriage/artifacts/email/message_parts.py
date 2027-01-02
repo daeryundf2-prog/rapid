@@ -134,6 +134,14 @@ _UNSHOWN_MESSAGE_PARTS = {
 }
 
 
+# WHY: format: mail programs write one of these fixed sentences above the parts of almost every mail (RFC 2046 5.1.1).
+_STANDARD_PREAMBLE = re.compile(
+    r"This is (?:a multi-?part message in MIME format|a cryptographically signed message in MIME format|a MIME-(?:encapsulated|encoded) message|"
+    r"an OpenPGP/MIME (?:signed|encrypted) message(?: \(RFC 4880 and 3156\))?)\.?",
+    re.IGNORECASE,
+)
+
+
 def mime_warning_fields(message: EmailMessage) -> dict[str, list[str]]:
     """What this mail's body and attachment list omit. An enclosed mail has its own warnings."""
     warnings: list[str] = []
@@ -146,7 +154,8 @@ def mime_warning_fields(message: EmailMessage) -> dict[str, list[str]]:
                 warnings.append("메일의 구분선 값(multipart boundary)이 없어 본문과 첨부를 나누지 못했습니다.")
             elif not part.is_multipart():
                 warnings.append("메일의 구분선(multipart boundary)을 찾지 못해 본문과 첨부를 나누지 못했습니다.")
-            if (part.preamble or "").strip():
+            preamble = (part.preamble or "").strip()
+            if preamble and not _STANDARD_PREAMBLE.fullmatch(preamble):
                 warnings.append("첫 구분선 앞의 글(preamble)을 표시하지 않았습니다.")
             if (part.epilogue or "").strip():
                 warnings.append("마지막 구분선 뒤의 글(epilogue)을 표시하지 않았습니다.")
