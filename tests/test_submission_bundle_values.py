@@ -128,3 +128,29 @@ def test_a_deleted_file_without_content_does_not_count_as_hashed(tmp_path: Path)
     checks = index["core_accuracy_gates"][0]["satisfied_checks"]
     assert "selected evidence hashes preserved" not in checks
     assert "source references preserved" not in checks
+
+
+def test_output_records_hash_the_current_bytes_after_a_same_size_edit(tmp_path: Path) -> None:
+    import os
+
+    from rapidtriage.core.bundle.court_exhibit import build_court_exhibit_index
+    from rapidtriage.core.bundle.readiness import (
+        build_submission_report_reproducibility_profile,
+    )
+    from rapidtriage.core.bundle.tamper_evident import build_tamper_evident_audit_bundle
+
+    report = tmp_path / "report.md"
+    paths = [("md", report)]
+    for content in (b"first", b"later"):
+        report.write_bytes(content)
+        os.utime(report, (1700000000, 1700000000))
+        exhibit = build_court_exhibit_index(manifest={}, selected={}, output_paths=paths)
+        audit = build_tamper_evident_audit_bundle(output_paths=paths)
+        replay = build_submission_report_reproducibility_profile(
+            manifest={}, selected={}, report_exports={"md": str(report)}, bundle_manifest_path=tmp_path / "manifest.json"
+        )
+        for row in (exhibit["output_hashes"][0], audit["entries"][0], replay["output_hashes"][0]):
+            assert row["hashes"]["sha256"] == hashlib.sha256(content).hexdigest()
+            assert row["size_bytes"] == len(content)
+    with pytest.raises(FileNotFoundError):
+        build_tamper_evident_audit_bundle(output_paths=[*paths, ("pdf", report.with_suffix(".pdf"))])

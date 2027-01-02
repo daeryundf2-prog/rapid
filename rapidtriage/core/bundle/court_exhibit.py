@@ -11,7 +11,6 @@ from pathlib import Path
 from ..compare import stable_payload_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..report_run_record import mapping
-from ..submission import compute_hashes
 from ..validation_state import move_unrecorded_slots
 from .constants import (
     COURT_EXHIBIT_EXPORT_GAP_ID,
@@ -20,6 +19,7 @@ from .constants import (
     COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
     COURT_EXHIBIT_TRUSTED_TOOLS,
 )
+from .output import output_record
 
 
 def build_court_exhibit_index(
@@ -50,18 +50,7 @@ def build_court_exhibit_index(
             json.dumps(exhibit_row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
         ).hexdigest()
         exhibit_items.append(exhibit_row)
-    output_hashes = []
-    for label, path in output_paths:
-        if not path.exists() or not path.is_file():
-            continue
-        output_hashes.append(
-            {
-                "label": label,
-                "path": str(path),
-                "hashes": compute_hashes(path),
-                "size_bytes": path.stat().st_size,
-            }
-        )
+    output_hashes = [output_record(label, path) for label, path in output_paths]
     blockers = []
     if not trusted_diff or trusted_diff.get("status") != "pass":
         blockers.append(COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94)
