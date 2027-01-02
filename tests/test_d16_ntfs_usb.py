@@ -97,6 +97,31 @@ class RecycleBinTests(unittest.TestCase):
         self.assertEqual(rows["$IABC123.𐐀"]["paired_payload_hashes"], {})
         self.assertEqual(rows["$IABC124.TxT"]["recycle_body_status"], "present")
 
+    def test_damaged_path_does_not_identify_a_different_file(self) -> None:
+        for make in (recycle_v1, recycle_v2):
+            (self.base / f"$I{make.__name__}").write_bytes(make(r"C:\x.txt").replace(b"x\0", b"\0\xd8"))
+        (self.base / "$INUL").write_bytes(recycle_v2("C:\\x\0other.txt"))
+        rows = self.rows()
+        for name in ("$Irecycle_v1", "$Irecycle_v2", "$INUL"):
+            with self.subTest(name=name):
+                row = rows[name]
+                self.assertEqual((row["metadata_status"], row["original_path"]), ("partial", ""))
+                self.assertEqual(row["deleted_at_filetime"], BASE_FILETIME)
+                self.assertEqual(row["recovery"]["confidence"], "low")
+                self.assertTrue(row["metadata_issue"])
+
+    def test_out_of_range_deletion_time_keeps_the_path_and_raw_ticks(self) -> None:
+        path = r"C:\계약.txt"
+        raw = bytearray(recycle_v2(path))
+        struct.pack_into("<Q", raw, 16, 2**64 - 1)
+        (self.base / "$ITIME").write_bytes(raw)
+        row = self.rows()["$ITIME"]
+        self.assertEqual((row["metadata_status"], row["original_path"]), ("partial", path))
+        self.assertEqual((row["deleted_at"], row["deleted_at_100ns"]), ("", ""))
+        self.assertEqual(row["deleted_at_filetime"], 2**64 - 1)
+        self.assertEqual(row["recovery"]["deletion_state"], "unknown")
+        self.assertIn("deleted-at", row["metadata_issue"])
+
     def test_empty_and_truncated_metadata_withhold_recycled_state(self) -> None:
         path = "C:\\docs\\unit.txt"
         (self.base / "$IA.txt").write_bytes(recycle_v1(path))
