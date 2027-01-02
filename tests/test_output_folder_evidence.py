@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import tempfile
@@ -121,6 +122,27 @@ class SecondEvidenceTests(OutputFolderCase):
             path.write_bytes(path.read_bytes()[::-1])
             os.utime(path, ns=(written + shift, written + shift))
             self.assertEqual(check_run_output(self.first, self.output).level, "block")
+
+    def test_an_unverified_volume_change_cannot_overwrite_results(self) -> None:
+        run = partial(run_triage_mode, self.first, mode="fraud", output_dir=self.output, case_db=False)
+        with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
+            run()
+        fingerprint = self.output / "rapidtriage-run-fingerprint.json"
+        summary = self.output / "rapidtriage-run-summary.json"
+        before = summary.read_bytes()
+        with mock.patch("rapidtriage.core.run.output_claim.volume_serial", return_value="BBBB0002"):
+            with mock.patch("rapidtriage.core.run.output_claim._HASHED_BYTES_MAX", 1):
+                preview = check_run_output(self.first, self.output)
+                self.assertFalse(preview.writable)
+                self.assertNotIn("저장합니다", preview.message)
+                with self.assertRaisesRegex(RunModeError, "비교하지 못했습니다"):
+                    run(resume=True)
+            record = json.loads(fingerprint.read_bytes())
+            record["summary"]["truncated"] = True
+            fingerprint.write_text(json.dumps(record), encoding="utf-8")
+            with self.assertRaisesRegex(RunModeError, "일부"):
+                run()
+        self.assertEqual(summary.read_bytes(), before)
 
     def test_files_with_another_time_are_compared_by_content(self) -> None:
         serial = "rapidtriage.core.run.output_claim.volume_serial"

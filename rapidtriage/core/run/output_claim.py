@@ -109,18 +109,18 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
         return False
     try:
         with open_json(record) as root:
-            members = {key: node.materialize() for key, node in root.members() if key in ("files", "volume_serial", "root")}
+            members = {key: node.materialize() for key, node in root.members() if key in ("files", "volume_serial", "root", "summary")}
     except (OSError, ValueError) as exc:
         LOGGER.warning("file listing %s of an output folder could not be read: %s", record, exc)
         return False
     if not _same_path(str(members.get("root") or ""), str(source)):
         return False
     files = [row for row in members.get("files") or [] if not str(row["relative_path"]).lower().startswith(_SYSTEM_FOLDERS)]
-    if not files:
-        return False
     serial, recorded_serial = volume_serial(source), members.get("volume_serial")
     known = serial is not None and recorded_serial is not None
     if serial == recorded_serial if known else not os.path.ismount(source):
+        return False
+    if not known and not files:
         return False
     other_times: list[tuple[int, Path, str]] = []
     same_times: list[tuple[int, Path, str]] = []
@@ -148,11 +148,13 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
     if not_compared is None:
         return True
     without_hash = len(files) - len(other_times) - len(same_times)
-    if not_compared or without_hash:
-        notes.append(
-            f"볼륨 번호가 이전 처리 때와 다르고, 기록한 파일 {len(files):,}개 중 "
-            f"{not_compared + without_hash:,}개는 내용을 비교하지 못했습니다. 같은 증거인지 확인하세요."
+    summary = members.get("summary") or {}
+    if not_compared or without_hash or not files or summary.get("truncated") or summary.get("unopened_folder_count"):
+        reason = (
+            f"기록한 파일 {len(files):,}개 중 {not_compared + without_hash:,}개는 내용을 비교하지 못했습니다."
+            if not_compared or without_hash else "앞서 기록한 파일 목록이 비었거나 일부만 있습니다."
         )
+        notes.append(f"볼륨 번호가 이전 처리 때와 다릅니다. {reason} 결과가 섞이지 않게 새 출력 폴더를 지정하세요.")
         LOGGER.warning("evidence %s: %s", source, notes[-1])
     return False
 
