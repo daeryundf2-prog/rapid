@@ -68,7 +68,18 @@ ArtifactSignature = tuple[tuple[str, Path, Revision], ...]
 
 @lru_cache(maxsize=1024)
 def _records_reference(path: Path, revision: Revision) -> dict[str, object]:
-    head = read_output_json(path) if revision[2] <= PARSED_MAX_BYTES else read_artifact_output_head(path)
+    if revision[2] <= PARSED_MAX_BYTES:
+        head = read_output_json(path)
+    else:
+        # Large inline arrays are already read by the view. Skip a second JSON pass
+        # when neither a rows key nor a Unicode escape spelling one can be present.
+        try:
+            with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                if data.find(b'"records_') < 0 and data.find(br'\u') < 0:
+                    return {}
+        except (OSError, ValueError, OverflowError):
+            pass  # A file that cannot be mapped may still be readable as a stream.
+        head = read_artifact_output_head(path)
     if not isinstance(head, Mapping):
         raise ValueError(CUT_OFF)
     return {key: head[key] for key in ("records_file", "records_path") if key in head}

@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -114,6 +115,19 @@ class JoinedViewTests(unittest.TestCase):
         self.check(0, 0, "행 파일이 없습니다")
         self.records.write_bytes(whole)
         self.check(2, 1, None)
+
+    def test_large_inline_rows_need_no_header_pass_but_escaped_rows_keys_still_count(self) -> None:
+        from rapidtriage.api.app import unread_outputs
+
+        padding = "x" * unread_outputs.PARSED_MAX_BYTES
+        self.output.write_text(json.dumps({"artifacts": [*ROWS, {"text": padding}]}, ensure_ascii=False), encoding="utf-8")
+        with patch.object(unread_outputs, "read_artifact_output_head", side_effect=AssertionError("extra JSON pass")):
+            self.assertEqual(self.get("/installed-programs")["total"], 2)
+        header = json.dumps({"artifacts": [{"text": padding}], "records_file": self.records.name, "record_count": len(ROWS)})
+        self.output.write_text(header.replace("records_file", r"reco\u0072ds_file"), encoding="utf-8")
+        self.assertEqual(self.get("/installed-programs")["total"], 2)
+        self.records.unlink()
+        self.assertEqual(self.get("/installed-programs")["unreadable_outputs"][0]["kind"], KIND)
 
     def test_the_registry_explorer_does_not_call_an_unread_output_empty(self) -> None:
         self.assertIn("없습니다", self.get("/registry-tree")["reason"])
