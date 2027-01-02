@@ -252,6 +252,33 @@ def storage(hive: Key, control_set: int, name: str, instance: str, container_num
 
 
 class UsbJoinConflictTests(unittest.TestCase):
+    def test_instance_prefixes_cannot_distinguish_two_drives_of_one_model(self) -> None:
+        hive = Key("ROOT")
+        hive.path("Select").value("Current", 4, (1).to_bytes(4, "little"))
+        prefix = "0123456789ABCDEF"
+        enum = r"ControlSet001\Enum"
+        for i in (1, 2):
+            usb(hive, 1, "AAAA", f"{prefix}{i}", i)
+            parent = hive.path(f"{enum}\\USB\\VID_1234&PID_AAAA\\{prefix}{i}")
+            parent.value("ParentIdPrefix", REG_SZ, sz("7&abc&0"))
+        for name, serial in (("Clipped", prefix), ("Parent", "7&abc&0")):
+            hive.path(f"{enum}\\USBSTOR\\Disk&Ven_Test&Prod_{name}\\{serial}&0")
+        storage(hive, 1, "Resolved", prefix, 2)
+        storage(hive, 1, "Conflict", prefix + "1", 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_hive(root, "Windows/System32/config/SYSTEM", HiveWriter().build(hive))
+            rows = {
+                row.details["product"]: row.details
+                for row in registry.WindowsRegistryProvider().collect(root)
+                if row.artifact_type == "windows-usb-device"
+            }
+        self.assertEqual(rows["Resolved"]["usb_instance_id"], prefix + "2")
+        for name in ("Clipped", "Parent", "Conflict"):
+            self.assertEqual(rows[name]["usb_instance_id"], "")
+            self.assertEqual(rows[name]["usb_key_last_written_at"], "")
+            self.assertEqual(len(rows[name]["usb_join_ambiguous_candidates"]), 2)
+
     def test_serial_and_container_conflict_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             # Rows carry resolved paths; on Windows the temp dir may be an 8.3 short name.
