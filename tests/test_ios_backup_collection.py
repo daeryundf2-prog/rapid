@@ -30,6 +30,13 @@ class BackupCollectionTests(unittest.TestCase):
         self.assertEqual([r.details['row_count'] for r in rows if r.artifact_type == 'ios-backup-source'], [1])
         return rows
 
+    def test_manifest_takes_precedence_over_folder_name(self):
+        root = self.backup("keychain-review")
+        with closing(sqlite3.connect(root / "keychain-2.db")) as db:
+            db.execute("CREATE TABLE genp(id INTEGER)")
+        rows = self.check_manifest(root)
+        self.assertEqual([Path(r.path).name for r in rows if r.artifact_type == "ios-keychain-inventory"], ["keychain-2.db"])
+
     def test_backup_rows_cite_the_discovered_spelling(self):
         root = self.backup("B")
         for path in root.iterdir():
