@@ -29,7 +29,7 @@ from ..extraction_failures.fat_listing import (
 )
 from .damaged_files import FOLDER, TABLE, TABLE_COPY, DamagedContent
 from .disc_sessions import open_udf_disc
-from .disc_volume import DiscVolume
+from .disc_volume import DiscNode, DiscVolume
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
     BROKEN_CHAIN,
@@ -404,6 +404,9 @@ class _FatWalk:
         return f"{node.segment}-{_safe_component(node.name)}"
 
     def _deleted_file(self, node: FatNode, source: str, *, orphan: bool) -> None:
+        if isinstance(node, DiscNode) and node.content_error:
+            self._skip(node.content_error, source, node)
+            return
         content: Iterable[bytes] = ()
         size, method = 0, "empty"
         if node.size and not node.first_cluster:

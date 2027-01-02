@@ -81,6 +81,13 @@ class IsoVolume(DiscVolume):
         self._sessions = own or [session for _number, session in found]
         if not self._sessions:
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
+        # A later session rules out a session-relative size that would run into it.
+        # Keep both interpretations when the shorter one cannot even hold the root.
+        for (_, root, _), (_, following, _) in zip(self._sessions, self._sessions[1:]):
+            start = self._written[following.first_cluster][0] * SECTOR
+            stated, latest = self._stated_ends.get(root.first_cluster, (0, 0))
+            if root.first_cluster * SECTOR + root.size <= stated <= start < latest:
+                self._stated_ends[root.first_cluster] = stated, stated
         self.volume_name, self._root, self._joliet = self._sessions[-1]
 
     def _find_sessions(self) -> Iterator[tuple[int, tuple[str, DiscNode, bool]]]:
@@ -216,6 +223,7 @@ class IsoVolume(DiscVolume):
         limit = min(self._size, latest_end) if stated else self._size
         error = BROKEN_CHAIN if flags & _MORE_EXTENTS else ""
         extents: list[Extent] = []
+        interleaved = False
         size = 0
         for record in parts:
             first, length = struct.unpack_from("<I4xI", record, 2)
@@ -226,16 +234,10 @@ class IsoVolume(DiscVolume):
                 error = INVALID_ENTRY
                 continue
             count = (length - 1) // (unit * SECTOR) if length and gap else 0
-            if first * SECTOR + length + count * gap * SECTOR > limit:
+            if length and first * SECTOR + length + count * gap * SECTOR > limit:
                 error = OUT_OF_VOLUME
                 continue
-            if count + len(extents) >= 1 << 20:
-                error = INVALID_ENTRY
-                continue
-            for _ in range(count):
-                extents.append((first, unit * SECTOR))
-                first += unit + gap
-                length -= unit * SECTOR
+            interleaved |= count > 0
             extents.append((first, length))
         return DiscNode(
             name=name or "_",
@@ -246,6 +248,7 @@ class IsoVolume(DiscVolume):
             attributes=(flags & _HIDDEN) << 1 | (ATTR_DIRECTORY if flags & _DIRECTORY else 0),
             modified=_time(parts[-1][18:25]),
             extents=tuple(extents),
+            interleave=tuple((part[26], part[27]) for part in parts) if interleaved and not error else (),
             content_error=error,
         )
 

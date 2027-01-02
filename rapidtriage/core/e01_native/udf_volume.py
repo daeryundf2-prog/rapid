@@ -427,6 +427,7 @@ class UdfVolume(DiscVolume):
         if (former := self._content_of.get(place)) is not None:
             node.size, node.extents, node.inline, node.inline_offset = former.size, former.extents, former.inline, former.inline_offset
             node.content_error = former.content_error
+            node.interleave = former.interleave
         return node
 
     def fill_from(self, earlier: Iterable[UdfVolume], listed: Mapping[str, DiscNode]) -> None:
