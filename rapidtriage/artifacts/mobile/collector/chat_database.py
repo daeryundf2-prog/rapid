@@ -39,29 +39,23 @@ _MEDIA_COLUMN = re.compile("media|attach|file|path|thumb")
 
 
 def _inventory_names(connection: sqlite3.Connection, tables: list[str], profile: tuple[str, ...]) -> list[str]:
-    """Make room for late message tables without dropping earlier matches found by their columns."""
+    """Prefer exact service tables, then message candidates in schema order, then other tables."""
     if len(tables) <= MAX_SQLITE_TABLES:
         return tables
 
-    def priority(name: str) -> int:
-        if name.lower() in profile:
-            return 0
-        return 1 if chat_table_is_message_candidate(name, (), profile) else 2
-
-    selected = sorted(tables[:MAX_SQLITE_TABLES], key=priority)
-    late = sorted(tables[MAX_SQLITE_TABLES:], key=priority)
-    # Only probe a schema when it would otherwise be displaced. Count rows for at most the selected tables.
-    added = 0
-    for index in reversed(range(len(selected))):
-        name = selected[index]
-        if added == len(late) or priority(name) <= priority(late[added]):
+    exact = [name for name in tables if name.lower() in profile]
+    candidates = []
+    others = []
+    for name in tables:
+        if len(exact) + len(candidates) >= MAX_SQLITE_TABLES:
             break
-        columns = sqlite_columns(connection, name)
-        if not columns or chat_table_is_message_candidate(name, columns, ()):
+        if name.lower() in profile:
             continue
-        selected[index] = late[added]
-        added += 1
-    return sorted(selected, key=priority)
+        if chat_table_is_message_candidate(name, (), profile) or chat_table_is_message_candidate(name, sqlite_columns(connection, name), ()):
+            candidates.append(name)
+        elif len(others) < MAX_SQLITE_TABLES:
+            others.append(name)
+    return (exact + candidates + others)[:MAX_SQLITE_TABLES]
 
 
 def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None) -> ArtifactRecord:

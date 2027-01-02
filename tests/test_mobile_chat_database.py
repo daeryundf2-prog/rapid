@@ -53,6 +53,29 @@ class MobileChatDatabaseTests(unittest.TestCase):
         self.assertEqual(rows, {"history": 1, "message": 0})
         self.assertEqual(len(details["table_summaries"]), MAX_SQLITE_TABLES)
 
+    def test_late_table_identified_only_by_columns_precedes_auxiliary_tables(self) -> None:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            for i in range(MAX_SQLITE_TABLES):
+                db.execute(f"CREATE TABLE aux{i:03d} (id)")
+            db.execute("CREATE TABLE history (chat_id, body)")
+            db.execute("INSERT INTO history VALUES (1, 'a')")
+        details = collect_chat_app_database_inventory(self.path).details
+        candidates = [(t["table"], t["row_count"]) for t in details["table_summaries"] if t["message_table_candidate"]]
+        self.assertEqual(candidates, [("history", 1)])
+        self.assertEqual(details["tables_skipped"], 1)
+
+    def test_exact_name_leads_even_when_all_tables_have_message_columns(self) -> None:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            for i in range(MAX_SQLITE_TABLES + 2):
+                db.execute(f"CREATE TABLE aux{i:03d} (chat_id, body)")
+            db.execute("CREATE TABLE message (chat_id, body)")
+        details = collect_chat_app_database_inventory(self.path).details
+        names = [t["table"] for t in details["table_summaries"]]
+        self.assertEqual(names, ["message", *(f"aux{i:03d}" for i in range(MAX_SQLITE_TABLES - 1))])
+        self.assertEqual(details["tables_skipped"], 3)
+
     def test_exact_message_name_stays_ahead_of_similar_table_names(self) -> None:
         with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("BEGIN")
