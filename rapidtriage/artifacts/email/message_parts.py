@@ -55,10 +55,17 @@ def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
             if named_body or not part.get_filename():
                 yield part
         elif kind.startswith("multipart/") and part.is_multipart():
-            start = part.get_param("start") if kind == "multipart/related" else None
-            for index, child in enumerate(part.iter_parts()):
-                root = kind == "multipart/related" and (child.get("Content-ID") == start if start else index == 0)
-                yield from visit(child, kind == "multipart/alternative" or root)
+            if kind == "multipart/related":
+                # Only the root is the body. A related resource can be unnamed text containing its own links.
+                start = part.get_param("start")
+                root = next(part.iter_parts(), None)
+                if start:
+                    root = next((child for child in part.iter_parts() if child.get("Content-ID") == start), root)
+                if root is not None:
+                    yield from visit(root, True)
+                return
+            for child in part.iter_parts():
+                yield from visit(child, kind == "multipart/alternative")
 
     yield from visit(message, True)
 

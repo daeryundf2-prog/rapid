@@ -392,6 +392,10 @@ class EmailClientTests(unittest.TestCase):
                 connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 32)
             rows = [{"id": i} for i in range(1001, 0, -1)]
             texts = email_clients_module.readers._gloda_texts(connection, "texts", rows)
+            if hasattr(connection, "setlimit"):
+                connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 1)
+                pair = email_clients_module.readers._gloda_texts(connection, "texts", rows[:2])
+                self.assertEqual(pair, {key: texts[key] for key in ("1001", "1000")})
         self.assertEqual({key: row["c0body"] for key, row in texts.items()}, {str(i): str(i) for i in range(1, 1002)})
 
     def test_windows_mail_and_live_mail(self) -> None:

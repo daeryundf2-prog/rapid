@@ -67,6 +67,22 @@ class MailboxIdentityTests(unittest.TestCase):
                 self.path.write_bytes(b"From a@x.org\nSubject: A\n\none\n\n" + envelope + b"Subject: B\n\ntwo\n\n" + envelope + b"and so on\n")
                 self.assertEqual([m["Subject"] for m in iter_mail_messages(self.path, "mbox")], ["A", "B"])
 
+    def test_time_range_in_body_keeps_the_next_attachment_at_ordinal_two(self):
+        from rapidtriage.artifacts.email_clients.mail_stores import iter_mbox_messages
+        from rapidtriage.artifacts.email_external import parse_external_email_export
+
+        first = b"Subject: A\n\nAgenda\nFrom 09:00 to 10:00 in 2024\nSubject: tea\n\nSee you\n"
+        second = b"Subject: B\nContent-Type: application/octet-stream; name=b.bin\n\nsecond"
+        envelope = b"From - Mon Jan 15 10:30:00 2024\n"
+        raw = envelope + first + b"\n" + envelope + second
+        self.path.write_bytes(raw)
+        self.assertEqual([m.raw for m in iter_mbox_messages(self.path, read_limit=len(raw))], [first, second])
+        self.assertEqual(split_mbox(raw), [first, second])
+        self.assertEqual([m["Subject"] for m in iter_mail_messages(self.path, "mbox")], ["A", "B"])
+        self.assertEqual([m["headers"]["subject"] for m in parse_external_email_export(self.path, {})], ["A", "B"])
+        self.assertEqual([m.raw for m in parse_mbox_messages_with_diagnostics(self.path)[0]], [first, second])
+        self.assertEqual(b"".join(file_attachment(self.path, 2, 1).blocks()), b"second")
+
     def test_a_message_covered_by_a_declared_length_is_named(self):
         hidden = b"one\n\nFrom b@x.org Mon Jan  1 00:00:00 2024\nSubject: B\n\ntwo\n\n"
         last = b"From c@x.org Mon Jan  1 00:00:00 2024\nSubject: C\n\nthree\n"

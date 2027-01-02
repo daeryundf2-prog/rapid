@@ -176,6 +176,22 @@ class BodyTests(unittest.TestCase):
                     self.assertIn("meeting", body)
                     self.assertNotIn("private", body)
 
+    def test_related_text_resource_does_not_supply_a_senders_link(self) -> None:
+        main = b"Content-Type: text/html; name=body.html\nContent-ID: <main>\n\n<p>meeting</p>"
+        resource = b"Content-Type: text/plain\nContent-ID: <extra>\n\nhttps://drive.google.com/file/d/demo"
+        for start, parts in ((b"", (main, resource)), (b'; start="<main>"', (resource, main)), (b'; start="<missing>"', (main, resource))):
+            with self.subTest(start=start), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "mail.eml"
+                raw = b"Content-Type: multipart/related; boundary=M" + start + b"\n\n--M\n" + b"\n--M\n".join(parts) + b"\n--M--\n"
+                path.write_bytes(raw)
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                preview = summarize_email_message(source, 1, source_path=path)
+                self.assertEqual(preview["share_links"], [])
+                self.assertEqual(message_body_summary(source.message)[0], "meeting")
+                self.assertEqual(extract_email_text_body(source.message).strip(), "meeting")
+                self.assertEqual(external_email_body_preview(source.message), "<p>meeting</p>")
+                self.assertIn("drive.google.com", extract_text(path, "eml"))
+
     def test_cloud_body_of_an_html_mail(self) -> None:
         """RFC 2046 5.1.4: a sender may offer HTML alone, or beside an empty plain part."""
         head = b"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=X\n\n"

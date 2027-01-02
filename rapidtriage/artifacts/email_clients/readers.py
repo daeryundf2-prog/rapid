@@ -142,12 +142,12 @@ def _gloda_texts(connection: sqlite3.Connection, table: str, messages: list[dict
     select = ", ".join(["docid", *wanted]) + body
     ids = [row["id"] for row in messages if row.get("id") is not None]
     texts = {}
-    # Each batch scans the entire text table when docid has no index. Leave one parameter for LIMIT.
-    batch_size = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 1 if sys.version_info >= (3, 11) else 998
+    # Each batch scans the entire text table when docid has no index. Only the ids need placeholders.
+    batch_size = max(1, connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)) if sys.version_info >= (3, 11) else 999
     for start in range(0, len(ids), batch_size):
         batch = ids[start : start + batch_size]
         markers = ", ".join("?" for _ in batch)
-        cursor = connection.execute(f'SELECT {select} FROM "{table}" WHERE docid IN ({markers}) LIMIT ?', (*batch, len(batch)))
+        cursor = connection.execute(f'SELECT {select} FROM "{table}" WHERE docid IN ({markers}) LIMIT {len(batch)}', batch)
         names = [str(item[0]).lower() for item in cursor.description or ()]
         texts.update({str(row[0]): dict(zip(names, row, strict=False)) for row in cursor})
     return texts

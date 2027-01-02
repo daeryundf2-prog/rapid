@@ -46,6 +46,9 @@ def mbox_separator(line: bytes, following: bytes = b"") -> bool:
     if len(parts) == 2 or parts[1:2] == [b"-"] or b"@" in b"".join(parts[1:2]):
         return True
     clock, year = _CLOCK.search(line), _YEAR.search(line)
+    # A time range in the body can include a year and be followed by a literal "Subject:" line.
+    if clock and line[clock.end():].lstrip().lower().startswith(b"to "):
+        return False
     # WHY: an older envelope format has a two-digit year or no clock ("From joe Sat Jan  3 01:05:34 96"); the mail header after it decides.
     return bool(clock and year or (clock or year) and _MAIL_HEADER.match(following))
 
