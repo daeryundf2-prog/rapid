@@ -437,6 +437,37 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
 
 
 class MissingVisitDictionaryTests(unittest.TestCase):
+    def test_unvisited_bookmarks_are_neither_searches_nor_service_visits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "Users/sample/AppData/Roaming/Mozilla/Firefox/Profiles/a.default"
+            sqlite_file(
+                profile / "places.sqlite",
+                """
+                CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_date INTEGER);
+                CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+                CREATE TABLE moz_bookmarks(id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, title TEXT);
+                """,
+                {
+                    "moz_places": [
+                        (1, "https://www.google.com/search?q=bookmark", "", 0, None),
+                        (2, "https://chatgpt.com/", "", 0, None),
+                        (3, "https://www.google.com/search?q=visit", "", 0, None),
+                        (4, "https://www.google.com/search?q=count", "", 1, None),
+                        (5, "https://www.google.com/search?q=date", "", 0, micros(BOOKMARK_ADDED)),
+                    ],
+                    "moz_historyvisits": [(11, 3, micros(BOOKMARK_ADDED))],
+                    "moz_bookmarks": [(1, 1, 1, "검색"), (2, 1, 2, "도움말"), (3, 1, 3, "방문")],
+                },
+            )
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        summary, = details_by_type(rows, "browser-history-downloads")
+        self.assertEqual({r["source_row_id"] for r in summary["unified_timeline"]}, {3, 4, 5})
+        self.assertEqual(summary["ai_usage_count"], 0)
+        self.assertEqual([r["term"] for r in details_by_type(rows, "browser-search")], ["visit", "count", "date"])
+        self.assertEqual(len(details_by_type(rows, "browser-history")), 5)
+        self.assertEqual([r["name"] for r in details_by_type(rows, "browser-bookmark")], ["검색", "도움말", "방문"])
+
     def test_visits_survive_a_missing_url_table_in_either_browser(self) -> None:
         for path, table, columns, dictionary in (
             ("Local/Google/Chrome/User Data/Default/History", "visits", "url, visit_time, transition", "urls"),
