@@ -165,12 +165,17 @@ def edge_autofill_rows(context: BrowserRowContext, connection: sqlite3.Connectio
     if sqlite_table_exists(connection, "autofill_edge_field_client_info"):
         info_select = select_columns(connection, "autofill_edge_field_client_info", ("field_id", "label", "domain_value"))
         for row in _web_rows(context, connection, source, records, "autofill_edge_field_client_info", info_select):
-            labels[str(row["field_id"] or "")] = (str(row["label"] or ""), str(row["domain_value"] or ""))
+            if row["field_id"] in (None, ""):
+                continue
+            key = str(row["field_id"])
+            label = (str(row["label"] or ""), str(row["domain_value"] or ""))
+            if labels.setdefault(key, label) != label:
+                labels[key] = ("", "")
     select = select_columns(
         connection, "autofill_edge_field_values", ("field_id", "value", "count", "date_created", "date_last_used", "is_masked")
     )
     for row in _web_rows(context, connection, source, records, "autofill_edge_field_values", f"rowid AS source_rowid, {select}", "date_created, rowid"):
-        field_id = str(row["field_id"] or "")
+        field_id = "" if row["field_id"] is None else str(row["field_id"])
         label, domain = labels.get(field_id, ("", ""))
         created_at = unix_seconds_to_iso(row["date_created"])
         value = browser_pii_value(label or field_id, row["value"], default_mask=True)

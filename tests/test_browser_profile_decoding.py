@@ -518,6 +518,20 @@ class WebDataTests(unittest.TestCase):
                 self.assertNotIn("Sample Person", json.dumps(first, ensure_ascii=False))
                 self.assertEqual((second["guid"], second["card_number_masked"], second["use_count"], second["use_date"]), ("server-2", "****", None, None))
 
+    def test_edge_fields_need_an_unambiguous_id_before_attaching_a_site(self) -> None:
+        rows = self.rows(
+            """CREATE TABLE autofill_edge_field_values(field_id, count);
+               CREATE TABLE autofill_edge_field_client_info(field_id, label, domain_value);
+               INSERT INTO autofill_edge_field_values VALUES(0, 3), (NULL, 1), (2, 4);
+               INSERT INTO autofill_edge_field_client_info VALUES
+                   (0, 'zero', 'first.test'), (NULL, 'missing', 'other.test'), (2, 'one', 'a.test'), (2, 'two', 'b.test');""",
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertEqual(
+            [(r["field_id"], r["field_name"], r["domain"]) for r in rows],
+            [("0", "zero", "first.test"), ("", "", ""), ("2", "", "")],
+        )
+
     def test_edge_flagged_value_never_reaches_the_row(self) -> None:
         """``is_masked`` marks a value Edge itself hides; the row may say it exists, not what it is."""
         (row,) = self.rows(
