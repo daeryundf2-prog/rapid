@@ -7,7 +7,12 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from ..files.recorded_times import is_copy_time
-from ..filetime import event_timestamp_utc_ticks, filetime_to_iso_7, precise_time_value
+from ..filetime import (
+    event_timestamp_utc_ticks,
+    filetime_to_iso_7,
+    is_date_only,
+    precise_time_value,
+)
 from .context import (
     TIMESTAMP_LIKE_KEY_RE,
     collect_scalar_context,
@@ -85,7 +90,7 @@ def _time_identity(value: object, timezone: object) -> tuple[str, str] | None:
     if normalized is None:
         return None
     text, label, _source_timezone = normalized
-    return _time_basis(label), _instant_key(text)
+    return _time_basis(label, date_only=is_date_only(value)), _instant_key(text)
 
 
 def _same_instant(events: Sequence[dict[str, object]], value: object, timezone: object) -> dict[str, object] | None:

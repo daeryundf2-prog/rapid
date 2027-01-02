@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from ..evidence_json import decimal_number
 from ..extraction_failures import is_extraction_root
@@ -53,12 +54,24 @@ class ListedMftRecords:
 # --- files / docs ------------------------------------------------------------
 
 
+class FileDate(NamedTuple):
+    timestamp: str
+    timezone: str
+
+
+def _document_time(value: str | FileDate) -> tuple[str, str, bool]:
+    if isinstance(value, FileDate):
+        return value.timestamp, value.timezone, True
+    zone = "UTC" if _has_explicit_offset(value) else UNDECLARED_WALL_CLOCK_TIMEZONE
+    return value, zone, False
+
+
 def extract_file_events(
     payload: Mapping[str, object],
     input_path: Path,
     *,
     stats: TimelineStats | None = None,
-    file_times: dict[str, str] | None = None,
+    file_times: dict[str, str | FileDate] | None = None,
     deleted_files: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
     return list(iter_file_events(payload, input_path, stats=stats, file_times=file_times, deleted_files=deleted_files))
@@ -69,7 +82,7 @@ def iter_file_events(
     input_path: Path,
     *,
     stats: TimelineStats | None = None,
-    file_times: dict[str, str] | None = None,
+    file_times: dict[str, str | FileDate] | None = None,
     deleted_files: dict[str, str] | None = None,
     mft_records: ListedMftRecords | None = None,
 ) -> Iterator[dict[str, object]]:
@@ -123,7 +136,7 @@ def iter_file_events(
             # WHY: FAT stores the day of the last access only; midnight here is not a recorded time.
             date_only = is_date_only(raw)
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
-                file_times[path] = timestamp
+                file_times[path] = FileDate(timestamp, timezone) if date_only else timestamp
             if timezone == "UTC" and not date_only:
                 listed.append(timestamp)
             yield {
@@ -167,16 +180,11 @@ def _document_deletion(path: str, deleted_files: Mapping[str, str] | None) -> di
     return {} if original is None else {"is_deleted": True, **({"original_path": original} if original else {})}
 
 
-def _zone_label(timestamp: str) -> str:
-    """Zone of a time ``iter_file_events`` put in ``file_times``: only a wall clock has no offset there."""
-    return "UTC" if _has_explicit_offset(timestamp) else UNDECLARED_WALL_CLOCK_TIMEZONE
-
-
 def extract_document_candidate_events(
     candidates: Sequence[object],
     input_path: Path,
     *,
-    file_times: Mapping[str, str] | None = None,
+    file_times: Mapping[str, str | FileDate] | None = None,
     deleted_files: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Document candidates have no evidence time of their own; only a known
@@ -184,21 +192,23 @@ def extract_document_candidate_events(
     events: list[dict[str, object]] = []
     for candidate in candidates:
         path = str(getattr(candidate, "path", "") or "")
-        timestamp = (file_times or {}).get(path)
-        if not path or not timestamp:
+        modified = (file_times or {}).get(path)
+        if not path or not modified:
             continue
+        timestamp, timezone, date_only = _document_time(modified)
         deleted = _document_deletion(path, deleted_files)
         events.append(
             {
                 "timestamp": timestamp,
                 "timestamp_kind": "modified",
-                "timezone": _zone_label(timestamp),
+                "timezone": timezone,
                 "source": "docs",
                 "event_type": "document-modified",
                 "path": path,
                 "input_file": str(input_path),
-                "summary": f"{'삭제된 ' if deleted else ''}문서 수정: {Path(path).name}",
+                "summary": f"{'삭제된 ' if deleted else ''}문서 수정: {Path(path).name}" + (DATE_ONLY_NOTE if date_only else ""),
                 "details": {
+                    **({"time_precision": "date"} if date_only else {}),
                     "kind": str(getattr(candidate, "kind", "")),
                     "size": getattr(candidate, "size", None),
                     **deleted,
@@ -213,7 +223,7 @@ def extract_docs_events(
     payload: Mapping[str, object],
     input_path: Path,
     *,
-    file_times: Mapping[str, str] | None = None,
+    file_times: Mapping[str, str | FileDate] | None = None,
     deleted_files: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Keyword hits placed at the document's filesystem modified time (when known)."""
@@ -227,9 +237,10 @@ def extract_docs_events(
         if not isinstance(result, dict):
             continue
         path = str(result.get("path", ""))
-        timestamp = (file_times or {}).get(path)
-        if timestamp is None:
+        modified = (file_times or {}).get(path)
+        if modified is None:
             continue
+        timestamp, timezone, date_only = _document_time(modified)
         candidate = candidates_by_path.get(path, {})
         matched_keywords = [str(keyword) for keyword in result.get("matched_keywords", [])]
         kind = str(result.get("kind", candidate.get("kind", "")))
@@ -237,13 +248,14 @@ def extract_docs_events(
             {
                 "timestamp": timestamp,
                 "timestamp_kind": "modified",
-                "timezone": _zone_label(timestamp),
+                "timezone": timezone,
                 "source": "docs",
                 "event_type": "document-keyword-hit",
                 "path": path,
                 "input_file": str(input_path),
-                "summary": build_document_summary(path, matched_keywords),
+                "summary": build_document_summary(path, matched_keywords) + (DATE_ONLY_NOTE if date_only else ""),
                 "details": {
+                    **({"time_precision": "date"} if date_only else {}),
                     "kind": kind,
                     "matched_keywords": matched_keywords,
                     "preview": result.get("preview"),

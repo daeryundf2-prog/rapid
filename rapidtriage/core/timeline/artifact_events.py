@@ -133,8 +133,9 @@ def _artifact_events(
             if normalized is None:
                 continue
             timestamp, timezone, source_timezone = normalized
+            date_only = is_date_only(detail_event["timestamp"])
             listed = None
-            if mft_records is not None and artifact_type == "mft-record" and timezone == "UTC":
+            if mft_records is not None and artifact_type == "mft-record" and timezone == "UTC" and not date_only:
                 listed = mft_records.same_event(artifact_path, details, timestamp)
             if detail_event.get("scope") == "inventory":
                 inventory.add(
@@ -167,14 +168,13 @@ def _artifact_events(
             }
             if element_identity:
                 event_details["element"] = _short(element_identity, MAX_CONTEXT_VALUE_LENGTH)
-            date_only = is_date_only(detail_event["timestamp"])
             if date_only:
                 event_details["time_precision"] = "date"
             if source_timezone:
                 event_details["source_timezone"] = source_timezone
             if timezone in LOCAL_TIMEZONE_LABELS and not declared_timezone:
                 event_details["timezone_declared"] = False
-            elif timezone not in LOCAL_TIMEZONE_LABELS:
+            elif not date_only and timezone not in LOCAL_TIMEZONE_LABELS:
                 # Exact UTC instant as decimal 100 ns ticks (a string: JSON
                 # readers that use doubles would round an 18-digit integer).
                 ticks = event_timestamp_utc_ticks(timestamp)[0]

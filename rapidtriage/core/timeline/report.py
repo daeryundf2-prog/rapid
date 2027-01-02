@@ -15,7 +15,7 @@ from ..report_grade import as_mapping
 from ..report_markdown import markdown_code, markdown_line
 from ..report_text import TIME_ORIGIN_LABELS, event_text, label, row_limits
 from .spool import EventSpool, encode_event
-from .times import _is_wall_clock
+from .times import _is_wall_clock, has_day_precision
 from .timezones import TimeBasisCounts, time_basis_header
 
 
@@ -146,8 +146,11 @@ def _event_line(event: Mapping[str, object]) -> str:
     if isinstance(labels, list) and len(labels) > 1:
         kind = "/".join(str(label) for label in labels)
     kind_text = f" [{kind}]" if kind else ""
+    timestamp = str(event.get("timestamp") or "")
+    if has_day_precision(event):
+        timestamp = timestamp[:10]
     return (
-        f"- `{event.get('timestamp')}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
+        f"- `{timestamp}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
         f"{markdown_code(event.get('path'))}: {markdown_line(mask_shown_text(Path(), event_text(event.get('summary'))))}{suffix}"
     )
 

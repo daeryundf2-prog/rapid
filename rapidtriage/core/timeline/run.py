@@ -19,6 +19,7 @@ from .artifact_events import iter_artifact_events
 from .builder import TimelineBuilder, event_types
 from .field_map import BUILD_STAMP_NOTE
 from .file_events import (
+    FileDate,
     ListedMftRecords,
     extract_docs_events,
     extract_document_candidate_events,
@@ -27,7 +28,7 @@ from .file_events import (
 from .inputs import TimelineError, load_input_payload, normalize_input_paths
 from .spool import EventSpool
 from .stats import TimelineStats
-from .times import _is_zone_undetermined
+from .times import _is_zone_undetermined, has_day_precision
 from .timezones import TimeBasisCounts, build_timezone_disclosure
 
 
@@ -75,7 +76,7 @@ def run_timeline(
     stats = TimelineStats(now=reference_time, reference_basis="run-start")
     store = EventSpool() if spool is None else spool
     builder = TimelineBuilder(stats, store)
-    file_times: dict[str, str] = {}
+    file_times: dict[str, str | FileDate] = {}
     deleted_files: dict[str, str] = {}
     mft_records = ListedMftRecords()
     file_time_origin = ""
@@ -132,7 +133,7 @@ def run_timeline(
         basis.add(event)
         # WHY: wall clocks of undetermined zone sort after every UTC instant (event_sort_key), so the evidence
         # time range is read from the instants alone; the wall-clock span is disclosed under ``timezone``.
-        if not _is_zone_undetermined(event):
+        if not _is_zone_undetermined(event) and not has_day_precision(event):
             latest = str(event["timestamp"])
             earliest = latest if earliest is None else earliest
 
