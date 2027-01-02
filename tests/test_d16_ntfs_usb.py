@@ -79,6 +79,14 @@ class RecycleBinTests(unittest.TestCase):
         self.assertEqual(orphan["paired_payload_hashes"], {})
         self.assertEqual(orphan["coverage_status"], "i-file-only")
 
+    def test_different_unicode_suffixes_never_share_content(self) -> None:
+        (self.base / "$IABC123.ß").write_bytes(recycle_v2(r"C:\서류.ß"))
+        (self.base / "$RABC123.ss").write_bytes(b"12345678")
+        row = self.rows()["$IABC123.ß"]
+        self.assertEqual(row["recycle_body_status"], "missing")
+        self.assertEqual(row["paired_payload_path"], "")
+        self.assertEqual(row["paired_payload_hashes"], {})
+
     def test_empty_and_truncated_metadata_withhold_recycled_state(self) -> None:
         path = "C:\\docs\\unit.txt"
         (self.base / "$IA.txt").write_bytes(recycle_v1(path))

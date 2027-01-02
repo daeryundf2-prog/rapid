@@ -58,6 +58,11 @@ _MEMBER_STATES_KO = {
 _File = TypeVar("_File", Path, RecycledFile)
 
 
+def _bin_name_key(name: str) -> str:
+    # A Windows file name comparison cannot expand one character into several.
+    return "".join(upper if len(upper := char.upper()) == 1 else char for char in name)
+
+
 class _Index(NamedTuple):
     """One ``$I`` file: its name in the bin, the SID of its folder (empty when not known), and the volume folder it belongs to."""
 
@@ -98,7 +103,7 @@ class _DeletedFiles:
         for file in self._recycled.values():
             sid, name, in_folder = file.bin_entry()
             if in_folder:
-                self._members.setdefault(name.casefold(), {}).setdefault((file.record, file.parts), (sid, file))
+                self._members.setdefault(_bin_name_key(name), {}).setdefault((file.record, file.parts), (sid, file))
 
     def sid_of(self, path: Path) -> str:
         """SID of the bin folder a file of the deleted-file folder was in, as far as its folders are still known."""
@@ -109,10 +114,10 @@ class _DeletedFiles:
         """The recovered ``$R`` file, or the recovered files of the ``$R`` folder, that belongs to ``index`` and to no other ``$I``.
 
         WHY: two users, or two deletions of one user, can have used one name; the SID in the evidence tells the users apart."""
-        name = f"$R{index.name[2:]}".casefold()
+        name = _bin_name_key(f"$R{index.name[2:]}")
         bodies = [(self.sid_of(path), path) for path in self._siblings.get(name, [])]
         members = list(self._members.get(name, {}).values())
-        rivals = [(self.sid_of(path), path) for path in self._siblings.get(index.name.casefold(), []) if path.name.partition("-")[0] != str(index.record)]
+        rivals = [(self.sid_of(path), path) for path in self._siblings.get(_bin_name_key(index.name), []) if path.name.partition("-")[0] != str(index.record)]
         exact = bool(index.sid) and any(sid == index.sid for sid, _path in (*bodies, *members))
 
         def belonging(files: list[tuple[str, _File]]) -> tuple[_File, ...]:
@@ -336,7 +341,7 @@ def _body_note(payload: _Payload) -> str:
 
 
 def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
-    """Entries of one SID directory (or of the deleted-record folder, without their record number) by case-folded name, each list in name order."""
+    """Group entries of a SID or deleted-record folder by name without their record number."""
     swept = directory.name == DELETED_SWEEP_DIR
     index: dict[str, list[Path]] = {}
     try:
@@ -345,7 +350,7 @@ def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
         return index
     for entry in entries:
         name = entry.name.partition("-")[2] if swept else entry.name
-        index.setdefault(name.casefold(), []).append(entry)
+        index.setdefault(_bin_name_key(name), []).append(entry)
     return index
 
 
@@ -361,7 +366,7 @@ def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]])
     folder's ``$R`` is a directory.
     """
     expected = f"$R{index_name[2:]}"
-    candidates = siblings.get(expected.casefold(), [])
+    candidates = siblings.get(_bin_name_key(expected), [])
     ordered = sorted(candidates, key=lambda item: item.name != expected)
     return next((_Payload(item, kind) for item in ordered if (kind := _payload_kind(item))), _Payload())
 
