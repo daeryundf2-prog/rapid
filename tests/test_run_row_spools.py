@@ -65,6 +65,7 @@ class RowFileTests(unittest.TestCase):
         path = self.root / "rapidtriage-timeline-events.tmp.sqlite3"
         path.write_bytes(b"previous")
         with EventSpool(path) as first:
+            self.assertLessEqual(len(first.path.name), len(path.name))
             with EventSpool(path) as second:
                 self.assertNotEqual(first.path, second.path)
             self.assertTrue(first.path.is_file())
