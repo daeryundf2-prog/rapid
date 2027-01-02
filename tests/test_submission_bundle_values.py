@@ -36,13 +36,16 @@ def test_reviewer_page_lists_every_item() -> None:
     assert all(f">4.{index}</td>" in page and f"n-{index}.txt" in page for index in range(1, 31))
 
 
-@pytest.mark.parametrize("collision", ["archive", "hardlink", "history"])
+@pytest.mark.parametrize("collision", ["archive", "hardlink", "history", "output-file"])
 def test_bundle_keeps_original_evidence_in_place(tmp_path: Path, collision: str) -> None:
     case_json = _case(tmp_path)
     folder = tmp_path / "제출"
     evidence = folder.with_suffix(".zip") if collision == "archive" else tmp_path / "원본.zip"
     history = None
-    if collision != "archive":
+    if collision == "output-file":
+        folder = evidence
+        history = tmp_path / "history"
+    elif collision != "archive":
         folder.mkdir()
     if collision == "history":
         history = tmp_path / "history"
@@ -62,6 +65,30 @@ def test_bundle_keeps_original_evidence_in_place(tmp_path: Path, collision: str)
 
     assert evidence.read_bytes() == original
     assert not (folder / "rapidtriage-submission-manifest.json").exists()
+
+
+@pytest.mark.parametrize("collision", ["archive-folder", "sidecar-folder", "linked-csv"])
+def test_bundle_does_not_move_or_write_into_a_selected_folder(tmp_path: Path, collision: str) -> None:
+    case_json = _case(tmp_path)
+    output = tmp_path / "bundle"
+    evidence = tmp_path / "evidence"
+    history = None
+    if collision == "linked-csv":
+        output.mkdir()
+        (output / "rapidtriage-case-report.csv").hardlink_to(evidence / "a.txt")
+    else:
+        history = tmp_path / "history"
+        parent = tmp_path / ("bundle.zip" if collision == "archive-folder" else "bundle.zip.sha256")
+        parent.mkdir()
+        evidence = evidence.rename(parent / "evidence")
+    payload = json.loads(case_json.read_text(encoding="utf-8"))
+    payload["bookmarks"][0]["snapshot"]["path"] = str(evidence)
+    with pytest.raises(BundleError, match="출력 폴더"):
+        build_submission_bundle(
+            case_json=case_json, case_payload=payload, output_dir=output, allowed_roots=[tmp_path], history_dir=history
+        )
+    assert (evidence / "a.txt").read_bytes() == b"evidence"
+    assert not (tmp_path / "history").exists()
 
 
 def test_bundle_folders_that_differ_after_a_dot_keep_their_own_archive(tmp_path: Path) -> None:

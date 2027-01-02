@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import os
+import stat
 import zipfile
 from collections.abc import Mapping, Sequence
 from functools import partial
@@ -119,9 +120,22 @@ def recorded_archive_sha256(archive: Path) -> str | None:
 def _check_bundle_paths(
     manifest: Mapping[str, object], case_json: Path, output_dir: Path, zip_path: Path, sidecar_path: Path, history_dir: Path | None
 ) -> None:
+    if output_dir.exists() and not output_dir.is_dir():
+        raise BundleError("번들 폴더 자리에 파일이 있습니다. 다른 출력 폴더를 지정하세요.")
+    if zip_path.is_dir() or sidecar_path.is_dir():
+        raise BundleError("번들 파일 자리에 폴더가 있습니다. 다른 출력 폴더를 지정하세요.")
     targets = {zip_path, sidecar_path, *(output_dir / name for name, _ in BUNDLE_MEMBERS)}
-    existing = [target.stat() for target in targets if target.exists()]
-    moving = history_dir is not None and output_dir.exists()
+    # Writing through a link can change a file anywhere inside a selected evidence folder.
+    # With history, the old links themselves are moved away before writing.
+    existing = []
+    for target in targets:
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            continue
+        if history_dir is None and (stat.S_ISLNK(info.st_mode) or info.st_nlink > 1):
+            raise BundleError("번들 파일이 다른 파일과 연결되어 있습니다. 다른 출력 폴더를 지정하세요.")
+        existing.append(target.stat() if stat.S_ISLNK(info.st_mode) and target.exists() else info)
     sources = {case_json}
     for item in rows(manifest.get("items")):
         evidence = mapping(item.get("evidence"))
@@ -131,8 +145,12 @@ def _check_bundle_paths(
             path_within(str(folder), str(source)) for folder in (output_dir, history_dir) if folder
         ):
             raise BundleError("증거 폴더 안에 번들을 저장할 수 없습니다. 다른 출력 폴더를 지정하세요.")
+    if history_dir is not None and output_dir.exists():
+        # The move takes every file below the old folder, including files outside the bundle.
+        if any(path_within(str(parent), str(output_dir)) for parent in {source.parent for source in sources}):
+            raise BundleError("이전 번들을 옮기면 사건 기록이나 증거도 이동합니다. 다른 출력 폴더를 지정하세요.")
     for source in sources:
-        if source in targets or (moving and path_within(str(source), str(output_dir))):
+        if source in targets:
             raise BundleError("번들 저장 위치가 사건 기록이나 증거와 겹칩니다. 다른 출력 폴더를 지정하세요.")
         if existing and source.exists():
             info = source.stat()
