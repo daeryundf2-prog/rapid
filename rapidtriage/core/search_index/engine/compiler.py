@@ -136,6 +136,8 @@ class CompileContext:
     time_range: tuple[int | None, int | None] | None = None
     uses_time: bool = False
     """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
+    uses_text: bool = False
+    domains: set[str] | None = None
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)
@@ -328,16 +330,16 @@ class Compiler:
     def term(self, term: Term, negated: bool, top: bool) -> tuple[str, list[object]]:
         name = term.field
         value = term.value
-        if name in {"kw", "word", "re", "near"}:
-            return self.text_term(term, value, negated, top)
-        if name.startswith("data."):
-            return self.data_field(term, negated, top)
+        if name in {"kw", "word", "re", "near"} or name.startswith("data."):
+            self.ctx.uses_text = True
+            sql, params = self.data_field(term, negated, top) if name.startswith("data.") else self.text_term(term, value, negated, top)
+            return (f"(d.truncated = 1 OR {sql})" if negated else sql), params
         if name in REVIEW_FIELDS:
             self.ctx.uses_review = True
         handler = getattr(self, "field_" + name, None)
         if handler is None:
             raise QueryError(f"알 수 없는 필드입니다: {name}", term.pos)
-        if name in {"time", "around"}:
+        if name in {"time", "around", "in"}:
             return handler(term, value, negated, top)
         return handler(term, value, negated)
 
@@ -475,7 +477,7 @@ class Compiler:
             params.extend([family, label, f"%,{like_escape(label)},%"])
         return " OR ".join(f"({clause})" for clause in clauses), params
 
-    def field_in(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+    def field_in(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         names: list[str] = []
         for item in _items(value):
             name = fold(_scalar(item, "in"))
@@ -483,6 +485,10 @@ class Compiler:
             if name not in DOMAINS and name not in COLLECTIONS:
                 raise QueryError(f"알 수 없는 도메인입니다: {name}", item.pos or term.pos)
             names.append(name)
+        if top and not negated and not {"artifacts", "analysis"}.intersection(names):
+            by_collection = {"files": "filesystem", "docs": "media", "indicators": "incident"}
+            domains = {by_collection.get(name, name) for name in names}
+            self.ctx.domains = domains if self.ctx.domains is None else self.ctx.domains & domains
         marks = ", ".join("?" for _ in names)
         return f"d.domain IN ({marks}) OR d.collection IN ({marks})", [*names, *names]
 

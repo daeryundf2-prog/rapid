@@ -565,6 +565,18 @@ class PayloadFieldTests(unittest.TestCase):
         flagged = self.run_q("eventid:4104 Junk")
         self.assertTrue(all(row["truncated"] for row in flagged["rows"]))
 
+    def test_text_caps_affect_search_and_count_even_without_hits(self) -> None:
+        terms = ["TAILMARKER", "eventid:4104 NOT TAILMARKER", "eventid:4104", "in:files TAILMARKER"]
+        counts = engine.run_count(self.index, self.meta, [{"q": q} for q in terms], SearchOptions(), offset=0, budget=Budget(15))
+        for term, item, exact in zip(terms, counts["items"], [False, False, True, True], strict=True):
+            result = self.run_q(term)
+            self.assertEqual(item["count_exact"], exact)
+            self.assertEqual(result["page"]["total_exact"], exact)
+            self.assertEqual(result["facets"]["exact"], exact)
+            self.assertEqual(item["count"], result["page"]["total"])
+            self.assertEqual(any("잘린 행" in text for text in item["warnings"]), not exact)
+        self.assertEqual(counts["items"][1]["count"], counts["items"][2]["count"] - 1)
+
 
 class IndexSwapTests(unittest.TestCase):
     def setUp(self) -> None:
