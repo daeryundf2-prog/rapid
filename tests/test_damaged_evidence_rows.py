@@ -233,6 +233,28 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
                 details = message_details({"type": kind, "text": "t"}, result=result, source_sha256="")
                 self.assertEqual((details["message_type"], details["deleted_state"]), expected)
 
+    def test_damage_to_one_web_data_table_leaves_other_profile_rows(self) -> None:
+        for broken in ("autofill", "credit_cards", "masked_credit_cards", "address_type_tokens", "server_card_metadata"):
+            with self.subTest(table=broken):
+                path = (self.root / CHROME).with_name("Web Data")
+                path.unlink(missing_ok=True)
+                database(
+                    path,
+                    "CREATE TABLE autofill(name, count)", "INSERT INTO autofill VALUES('q', 3)",
+                    "CREATE TABLE credit_cards(guid)", "INSERT INTO credit_cards VALUES('local')",
+                    "CREATE TABLE masked_credit_cards(id)", "INSERT INTO masked_credit_cards VALUES('server')",
+                    "CREATE TABLE server_card_metadata(id, use_count)", "INSERT INTO server_card_metadata VALUES('server', 2)",
+                    "CREATE TABLE addresses(guid)", "INSERT INTO addresses VALUES('home')",
+                    "CREATE TABLE address_type_tokens(guid, type, value)", "INSERT INTO address_type_tokens VALUES('home', 33, 'test')",
+                )
+                damage_root_page(path, broken)
+                rows = list(WindowsBrowserArtifactsProvider().collect(self.root))
+                expected = {"autofill", "credit_cards", "masked_credit_cards", "addresses"} - {broken}
+                self.assertCountEqual([r.details["source_table"] for r in rows if r.details.get("source_table")], expected)
+                error, = [r.details for r in rows if r.artifact_type == "browser-parse-error"]
+                self.assertIn(broken, error["reason"])
+                self.assertEqual(error["reason_code"], "corrupt")
+
     def test_damaged_url_chains_leave_the_download_and_report_the_missing_addresses(self) -> None:
         chrome_history(
             self.root,

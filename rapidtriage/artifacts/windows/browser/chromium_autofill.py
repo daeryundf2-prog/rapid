@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
-from contextlib import suppress
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from .form_values import BROWSER_MASKED_PREVIEW, browser_pii_value
-from .row_records import BrowserRowContext, browser_row_record
+from .row_records import (
+    BrowserRowContext,
+    browser_parse_error_record,
+    browser_row_record,
+)
 from .values import (
     browser_flag,
     browser_int,
@@ -101,6 +104,16 @@ def chromium_login_reader(context: BrowserRowContext):
     return reader
 
 
+def _web_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, records: list[ArtifactRecord],
+    table: str, select: str, order: str = "",
+) -> Iterator[sqlite3.Row]:
+    try:
+        yield from connection.execute(f"SELECT {select} FROM {table}" + (f" ORDER BY {order}" if order else ""))
+    except sqlite3.DatabaseError as exc:
+        records.append(browser_parse_error_record(context, source, reason=f"{table} 표를 읽지 못함", error=exc))
+
+
 def chromium_web_data_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
         return [
@@ -118,7 +131,7 @@ def chromium_autofill_rows(context: BrowserRowContext, connection: sqlite3.Conne
         return []
     records: list[ArtifactRecord] = []
     select = select_columns(connection, "autofill", ("name", "value", "count", "date_created", "date_last_used"))
-    for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM autofill ORDER BY date_created, rowid"):
+    for row in _web_rows(context, connection, source, records, "autofill", f"rowid AS source_rowid, {select}", "date_created, rowid"):
         created_at = unix_seconds_to_iso(row["date_created"])
         name = str(row["name"] or "")
         records.append(
@@ -147,16 +160,16 @@ def edge_autofill_rows(context: BrowserRowContext, connection: sqlite3.Connectio
         return []
     # Edge keeps per-form-field autofill values in its own tables; the
     # human label comes from autofill_edge_field_client_info.
+    records: list[ArtifactRecord] = []
     labels: dict[str, tuple[str, str]] = {}
     if sqlite_table_exists(connection, "autofill_edge_field_client_info"):
         info_select = select_columns(connection, "autofill_edge_field_client_info", ("field_id", "label", "domain_value"))
-        for row in connection.execute(f"SELECT {info_select} FROM autofill_edge_field_client_info"):
+        for row in _web_rows(context, connection, source, records, "autofill_edge_field_client_info", info_select):
             labels[str(row["field_id"] or "")] = (str(row["label"] or ""), str(row["domain_value"] or ""))
     select = select_columns(
         connection, "autofill_edge_field_values", ("field_id", "value", "count", "date_created", "date_last_used", "is_masked")
     )
-    records: list[ArtifactRecord] = []
-    for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM autofill_edge_field_values ORDER BY date_created, rowid"):
+    for row in _web_rows(context, connection, source, records, "autofill_edge_field_values", f"rowid AS source_rowid, {select}", "date_created, rowid"):
         field_id = str(row["field_id"] or "")
         label, domain = labels.get(field_id, ("", ""))
         created_at = unix_seconds_to_iso(row["date_created"])
@@ -188,18 +201,15 @@ def edge_autofill_rows(context: BrowserRowContext, connection: sqlite3.Connectio
 
 
 def chromium_credit_card_rows(context: BrowserRowContext, connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
-    last_four_by_id: dict[str, str] = {}
-    if sqlite_table_exists(connection, "masked_credit_cards"):
-        columns = sqlite_table_columns(connection, "masked_credit_cards")
-        if "id" in columns and "last_four" in columns:
-            for row in connection.execute("SELECT id, last_four FROM masked_credit_cards"):
-                last_four_by_id[str(row["id"])] = str(row["last_four"] or "")
-    records = chromium_local_card_rows(context, connection, source, last_four_by_id)
-    return [*records, *chromium_server_card_rows(context, connection, source, {str(record.details["guid"]) for record in records})]
+    server = chromium_server_card_rows(context, connection, source)
+    masks = {str(r.details["guid"]): str(r.details["card_number_masked"]) for r in server if r.details.get("guid")}
+    local = chromium_local_card_rows(context, connection, source, masks)
+    local_ids = {r.details["guid"] for r in local if r.details.get("guid")}
+    return [*local, *(r for r in server if r.details.get("guid") not in local_ids)]
 
 
 def chromium_local_card_rows(
-    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, last_four_by_id: Mapping[str, str]
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, masks: Mapping[str, str]
 ) -> list[ArtifactRecord]:
     if not sqlite_table_exists(connection, "credit_cards"):
         return []
@@ -208,8 +218,7 @@ def chromium_local_card_rows(
     select = ", ".join(column_or_null(columns, name) for name in wanted)
     number = column_presence(columns, "card_number_encrypted")
     records: list[ArtifactRecord] = []
-    for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {number} AS number_stored FROM credit_cards ORDER BY rowid"):
-        last_four = last_four_by_id.get(str(row["guid"]), "")
+    for row in _web_rows(context, connection, source, records, "credit_cards", f"rowid AS source_rowid, {select}, {number} AS number_stored", "rowid"):
         modified_at = unix_seconds_to_iso(row["date_modified"])
         records.append(
             browser_row_record(
@@ -226,7 +235,7 @@ def chromium_local_card_rows(
                     "nickname": str(row["nickname"] or ""),
                     "expiration_month": browser_int(row["expiration_month"]),
                     "expiration_year": browser_int(row["expiration_year"]),
-                    "card_number_masked": f"**** **** **** {last_four}" if last_four else "****",
+                    "card_number_masked": masks.get(str(row["guid"] or ""), "****"),
                     "card_number_stored": browser_flag(row["number_stored"]),
                     "card_number_policy": "카드 번호는 수집·복호화하지 않음(마스킹)",
                     "origin": str(row["origin"] or ""),
@@ -240,7 +249,7 @@ def chromium_local_card_rows(
 
 
 def chromium_server_card_rows(
-    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, local_guids: set[str]
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path
 ) -> list[ArtifactRecord]:
     """Cards kept in the Google account (``masked_credit_cards``); no ``credit_cards`` row exists for them.
 
@@ -249,19 +258,15 @@ def chromium_server_card_rows(
     """
     if not sqlite_table_exists(connection, "masked_credit_cards"):
         return []
+    records: list[ArtifactRecord] = []
     usage: dict[str, tuple[object, object]] = {}
     if sqlite_table_exists(connection, "server_card_metadata"):
-        # WHY: a damaged page of the usage table leaves the use of a card unknown; the evidence rows stay.
-        with suppress(sqlite3.DatabaseError):
-            select = select_columns(connection, "server_card_metadata", ("id", "use_count", "use_date"))
-            for row in connection.execute(f"SELECT {select} FROM server_card_metadata"):
-                usage[str(row["id"])] = (row["use_count"], row["use_date"])
+        select = select_columns(connection, "server_card_metadata", ("id", "use_count", "use_date"))
+        for row in _web_rows(context, connection, source, records, "server_card_metadata", select):
+            usage[str(row["id"])] = (row["use_count"], row["use_date"])
     select = select_columns(connection, "masked_credit_cards", ("id", "name_on_card", "last_four", "exp_month", "exp_year", "nickname"))
-    records: list[ArtifactRecord] = []
-    for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM masked_credit_cards ORDER BY rowid"):
+    for row in _web_rows(context, connection, source, records, "masked_credit_cards", f"rowid AS source_rowid, {select}", "rowid"):
         server_id = str(row["id"] or "")
-        if server_id and server_id in local_guids:
-            continue
         use_count, use_date = usage.get(server_id, (None, None))
         records.append(
             browser_row_record(
@@ -296,7 +301,7 @@ def chromium_address_rows(context: BrowserRowContext, connection: sqlite3.Connec
     if sqlite_table_exists(connection, "addresses"):
         tokens: dict[str, list[dict[str, object]]] = {}
         if sqlite_table_exists(connection, "address_type_tokens"):
-            for row in connection.execute("SELECT guid, type, value FROM address_type_tokens ORDER BY guid, type"):
+            for row in _web_rows(context, connection, source, records, "address_type_tokens", "guid, type, value", "guid, type"):
                 if row["value"] in (None, ""):
                     continue
                 type_id = browser_int(row["type"]) or 0
@@ -305,7 +310,7 @@ def chromium_address_rows(context: BrowserRowContext, connection: sqlite3.Connec
                     {"type": type_id, "field_name": name, **browser_pii_value(name, row["value"], default_mask=True)}
                 )
         select = select_columns(connection, "addresses", ("guid", "use_count", "use_date", "date_modified", "label", "record_type"))
-        for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM addresses ORDER BY rowid"):
+        for row in _web_rows(context, connection, source, records, "addresses", f"rowid AS source_rowid, {select}", "rowid"):
             guid = str(row["guid"] or "")
             records.append(
                 browser_row_record(
@@ -330,7 +335,7 @@ def chromium_address_rows(context: BrowserRowContext, connection: sqlite3.Connec
     elif sqlite_table_exists(connection, "autofill_profiles"):
         wanted = ("guid", "company_name", "street_address", "dependent_locality", "city", "state", "zipcode", "country_code", "date_modified", "use_count", "use_date")
         select = select_columns(connection, "autofill_profiles", wanted)
-        for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM autofill_profiles ORDER BY rowid"):
+        for row in _web_rows(context, connection, source, records, "autofill_profiles", f"rowid AS source_rowid, {select}", "rowid"):
             fields = [
                 {"field_name": name, **browser_pii_value(name, row[name], default_mask=True)}
                 for name in wanted[1:8]
