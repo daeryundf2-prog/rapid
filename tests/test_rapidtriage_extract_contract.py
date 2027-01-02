@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.cli import main
 from rapidtriage.core.extract import ExtractError, run_extract
@@ -53,6 +54,57 @@ class RapidTriageExtractContractTests(unittest.TestCase):
                         self.assertIn("추출한 파일", stderr.getvalue())
                         self.assertEqual((out / name).read_bytes(), source.read_bytes())
                         self.assertEqual(list(out.iterdir()), [out / name])
+
+    def test_interrupted_copy_leaves_the_previous_export_or_a_clean_retry(self) -> None:
+        def interrupted(source: Path, target: Path) -> None:
+            target.write_bytes(source.read_bytes()[:4096])
+            error = PermissionError(13, "sharing violation")
+            error.winerror = 32
+            raise error
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "기록.txt"
+            source.write_bytes(b"content" * 1024)
+            payload = {"command": "files", "root": str(root), "candidates": [{"path": source.name}]}
+            for overwrite in (False, True):
+                with self.subTest(overwrite=overwrite):
+                    out = root / str(overwrite)
+                    out.mkdir()
+                    target = out / source.name
+                    if overwrite:
+                        target.write_bytes(b"previous")
+                    with patch("rapidtriage.core.extract.shutil.copy2", interrupted), self.assertRaises(PermissionError):
+                        run_extract(root / "files.json", out, payload=payload, overwrite=overwrite)
+                    self.assertEqual(list(out.iterdir()), [target] if overwrite else [])
+                    if overwrite:
+                        self.assertEqual(target.read_bytes(), b"previous")
+                    result = run_extract(root / "files.json", out, payload=payload, overwrite=overwrite)
+                    self.assertEqual(result["summary"]["extracted_count"], 1)
+                    self.assertEqual(target.read_bytes(), source.read_bytes())
+
+    def test_overwrite_replaces_only_the_export_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "내역.TXT"
+            source.write_bytes(b"new export")
+            other = root / "other.txt"
+            other.write_bytes(b"original")
+            payload = {"command": "files", "root": str(root), "candidates": [{"path": source.name}]}
+            out = root / "out"
+            out.mkdir()
+            target = out / source.name
+            target.hardlink_to(other)
+            run_extract(root / "files.json", out, payload=payload, overwrite=True)
+            self.assertEqual(other.read_bytes(), b"original")
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            target.unlink()
+            target.mkdir()
+            nested = target / source.name
+            nested.write_bytes(b"untouched")
+            with self.assertRaises((OSError, ExtractError)):
+                run_extract(root / "files.json", out, payload=payload, overwrite=True)
+            self.assertEqual(nested.read_bytes(), b"untouched")
 
     def test_extract_rejects_absolute_source_outside_declared_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

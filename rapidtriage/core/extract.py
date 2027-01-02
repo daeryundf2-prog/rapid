@@ -5,12 +5,14 @@ import errno
 import json
 import os
 import shutil
+import stat
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ..artifacts.windows.antiforensics import file_holds_recovery_secret
 from ..artifacts.windows.system_extras import file_holds_store_secret
-from .audit import compute_sha256
+from .audit import compute_sha256, replace_path
 from .docs.archive_members import split_member_path
 from .e01_lazy import left_without_content
 from .files import (
@@ -167,8 +169,7 @@ def run_extract(
             )
             continue
 
-        shutil.copy2(source_path, destination_path)
-        entry = _extracted_entry(item, source_path, source_stat, destination_path, destination_relative, source_command)
+        entry = _copy_entry(item, source_path, source_stat, destination_path, destination_relative, source_command, overwrite)
         extracted_entries.append(entry)
         copied_bytes += entry["size"]
 
@@ -220,23 +221,65 @@ def holds_secret(path: Path) -> bool:
     return file_holds_recovery_secret(path) or file_holds_store_secret(path)
 
 
-def _extracted_entry(
+def _publish_copy(staged: Path, destination: Path, overwrite: bool) -> None:
+    if overwrite:
+        replace_path(staged, destination)
+        return
+    if os.name != "nt":
+        # A POSIX rename replaces a concurrent export. Use a link where supported.
+        try:
+            os.link(staged, destination)
+            return
+        except FileExistsError:
+            raise
+        except OSError:
+            if os.path.lexists(destination):
+                raise FileExistsError(destination) from None
+    os.rename(staged, destination)
+
+
+def _copy_entry(
     item: Mapping[str, object],
     source_path: Path,
     source_stat: os.stat_result,
     destination_path: Path,
     destination_relative: Path,
     source_command: str,
+    overwrite: bool,
 ) -> dict[str, object]:
-    """Manifest row of one copied file."""
+    """Copy and hash privately so a failed export cannot replace a file or look complete on retry."""
+    if destination_path.exists() and destination_path.samefile(source_path):
+        raise ExtractError(f"원본과 추출 위치가 같은 파일입니다. {source_path}")
+    descriptor, name = tempfile.mkstemp(dir=destination_path.parent, prefix=".", suffix=".part")
+    os.close(descriptor)
+    staged = Path(name)
+    try:
+        shutil.copy2(source_path, staged)
+        info = staged.stat()
+        # Windows needs a writable handle to flush even a copy of a read-only file.
+        if not info.st_mode & stat.S_IWUSR:
+            staged.chmod(info.st_mode | stat.S_IWUSR)
+        with staged.open("r+b") as stream:
+            os.fsync(stream.fileno())
+        digest = compute_sha256(staged)
+        if not info.st_mode & stat.S_IWUSR:
+            staged.chmod(info.st_mode)
+        _publish_copy(staged, destination_path, overwrite)
+    finally:
+        try:
+            staged.unlink(missing_ok=True)
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            staged.chmod(stat.S_IWRITE)
+            staged.unlink()
     entry: dict[str, object] = {
         "original_path": str(source_path),
         "extracted_path": str(destination_path),
         "relative_path": destination_relative.as_posix(),
-        # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
-        "sha256": compute_sha256(destination_path),
+        "sha256": digest,
         **file_modified(source_path, source_stat).fields("modified_at"),
-        "size": destination_path.stat().st_size,
+        "size": info.st_size,
     }
     if isinstance(item.get("recovery"), dict):
         entry["recovery"] = dict(item["recovery"])
