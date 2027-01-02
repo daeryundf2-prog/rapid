@@ -55,3 +55,19 @@ class ThunderbirdMboxTests(unittest.TestCase):
         self.assertFalse(any(r.artifact_type == "collection-error" for r in rows))
         self.assertEqual(rows[0].details["caps_hit"], ["message-byte-cap"])
         self.assertFalse(rows[0].details["mail_folders"][0]["complete"])
+
+    def test_dated_envelope_with_headers_after_a_single_line_break(self) -> None:
+        for sender, newline in ((b"-", b"\r\n"), (b"mail@example.org", b"\n")):
+            with self.subTest(sender=sender):
+                envelope = b"From " + sender + b" Mon Jan 15 10:30:00 2024\n"
+                first = envelope + fx._message("first", "a@example.org", body="one\nFrom inside\nSubject: quoted")
+                second = envelope + fx._message("deleted", "b@example.org", status="0008", attachment=True)
+                self.box.write_bytes((first + second).replace(b"\n", newline))
+                rows = list(EmailClientsProvider().collect(self.root))
+                messages = [r.details for r in rows if r.artifact_type == "email-message"]
+                self.assertEqual([m["subject"] for m in messages], ["first", "deleted"])
+                self.assertEqual(messages[0]["body_preview"], "one From inside Subject: quoted")
+                self.assertEqual(messages[1]["source_offset"], len(first.replace(b"\n", newline)))
+                self.assertEqual(messages[1]["deleted_state"], "deleted-or-recovered-candidate")
+                attachment, = [r.details for r in rows if r.artifact_type == "email-attachment"]
+                self.assertEqual((attachment["message_subject"], attachment["source_index"]), ("deleted", 1))

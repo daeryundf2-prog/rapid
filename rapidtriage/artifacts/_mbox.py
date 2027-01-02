@@ -24,6 +24,8 @@ _MAIL_HEADER = re.compile(
     rb"(?:return-path|received|delivered-to|from|to|cc|subject|date|message-id|mime-version|content-type|reply-to|sender|status|x-[\w-]+):",
     re.IGNORECASE,
 )
+_CLOCK = re.compile(rb"\b\d{1,2}:\d{2}(?::\d{2})?\b")
+_YEAR = re.compile(rb"\b\d{4}\b")
 
 
 def mbox_separator(line: bytes, following: bytes = b"") -> bool:
@@ -35,7 +37,7 @@ def mbox_separator(line: bytes, following: bytes = b"") -> bool:
     parts = line.split()
     if len(parts) == 2 or parts[1:2] == [b"-"] or b"@" in b"".join(parts[1:2]):
         return True
-    clock, year = re.search(rb"\b\d{1,2}:\d{2}(?::\d{2})?\b", line), re.search(rb"\b\d{4}\b", line)
+    clock, year = _CLOCK.search(line), _YEAR.search(line)
     # WHY: an older envelope format has a two-digit year or no clock ("From joe Sat Jan  3 01:05:34 96"); the mail header after it decides.
     return bool(clock and year or (clock or year) and _MAIL_HEADER.match(following))
 
@@ -88,12 +90,16 @@ class MboxBoundaries:
         self.enclosed = 0
         """Lines inside the declared lengths that start a message with its own header."""
 
-    def separator(self, line: bytes, offset: int, following: bytes = b"", *, allowed: bool = True) -> bool:
+    def separator(self, line: bytes, offset: int, following: bytes = b"", *, require_dated_header: bool = False) -> bool:
         if offset < self.body_end:
             if mbox_separator(line, following) and _MAIL_HEADER.match(following):
                 self.enclosed += 1
             return False
-        if allowed and mbox_separator(line, following):
+        if mbox_separator(line, following):
+            if require_dated_header:
+                parts = line.split(maxsplit=2)
+                if len(parts) < 3 or not _CLOCK.search(parts[2]) or not _YEAR.search(parts[2]) or not _MAIL_HEADER.match(following):
+                    return False
             self.in_headers = True
             self.length = None
             return True

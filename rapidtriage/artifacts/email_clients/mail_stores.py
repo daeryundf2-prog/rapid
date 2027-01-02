@@ -200,7 +200,7 @@ def _account_row(account_key: str, server_key: str, server: Mapping[str, object]
 
 def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_MESSAGE_BYTES,
                        digest: hashlib._Hash | None = None) -> Iterator[MboxMessage]:
-    """Messages of an mbox, streaming; a separator after a blank line starts one. ``offset`` is that of its separator."""
+    """Messages of an mbox, with offsets at the start of their envelope lines."""
     offset = size = 0
     start = -1
     buffer = bytearray()
@@ -208,7 +208,8 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
     with path.open("rb") as handle:
         boundaries = MboxBoundaries(handle, read_limit=read_limit)
         for line, following in lines_with_next(handle):
-            separator = line_start and boundaries.separator(line, offset, following, allowed=previous_blank)
+            # A Thunderbird envelope may directly follow the body, where a bare "From ..." can also be prose.
+            separator = line_start and boundaries.separator(line, offset, following, require_dated_header=not previous_blank)
             if offset >= read_limit:
                 # WHY: evidence: this unread line belongs to the open message unless it is the ``From `` line of the next one (mbox, RFC 4155).
                 if start >= 0 and not separator:
