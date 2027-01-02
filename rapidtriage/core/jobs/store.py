@@ -158,7 +158,7 @@ class RunJobStore:
         # ``runs-removed.jsonl`` beside ``runs.json`` (``runs.json`` stays bounded); an in-memory
         # store keeps them here.
         self._removed: list[dict[str, object]] = []
-        self._retired_imports: dict[str, str] | None = None
+        self._removed_successors: dict[str, str | None] | None = None
         # Summaries a changed re-import replaced (``runs-import-revisions.jsonl`` when persisted).
         self._import_revisions: list[dict[str, object]] = []
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rapidtriage-run")
@@ -438,14 +438,23 @@ class RunJobStore:
         """Append-only log of superseded imported summaries beside ``runs.json`` (``None`` = in-memory store)."""
         return self._state_path.with_name(IMPORT_REVISIONS_LOG_NAME) if self._state_path is not None else None
 
-    def _retired_import_locked(self, run_id: str) -> str | None:
-        if self._retired_imports is None:
+    def _import_id_locked(self, summary_path: str) -> str:
+        if self._removed_successors is None:
             path = self.removed_runs_log_path
             records = read_jsonl(path) if path is not None else self._removed
-            self._retired_imports = {
-                str(row["run_id"]): str(row["superseded_by"]) for row in records if row.get("run_id") and row.get("superseded_by")
+            self._removed_successors = {
+                str(row["run_id"]): str(row["superseded_by"]) if row.get("superseded_by") else None for row in records if row.get("run_id")
             }
-        return self._retired_imports.get(run_id)
+        run_id = imported_run_id(summary_path)
+        while True:
+            existing = self._jobs.get(run_id)
+            replacement = existing.superseded_by if existing else self._removed_successors.get(run_id)
+            if not replacement:
+                return run_id
+            if replacement in self._jobs or replacement not in self._removed_successors:
+                raise RunControlConflict(SUPERSEDED_MESSAGE.format(replacement))
+            # WHY: Old case links still name the retired import. Give the replacement evidence its own stable ID.
+            run_id = imported_run_id(f"{run_id}\0{replacement}")
 
     def import_completed_run(self, output_dir_or_summary: str | Path, *, owner: str | None = None) -> RunJob:
         """Register a finished run folder; ``owner`` is who imports it (the server actor).
@@ -458,11 +467,12 @@ class RunJobStore:
         :meth:`import_revisions` before the new one is registered.
         """
         summary_path = resolve_run_summary_path(Path(output_dir_or_summary).expanduser())
-        run_id = imported_run_id(str(summary_path.resolve()))
+        resolved = str(summary_path.resolve())
         with self._lock:
             busy = self._busy_output_dir_job_locked(summary_path.parent)
             if busy:
                 raise RunOutputDirBusy(busy)
+            run_id = self._import_id_locked(resolved)
             at_start = self._jobs.get(run_id)
         revision = file_revision(summary_path.stat())
         data = read_run_summary_bytes(summary_path)
@@ -513,11 +523,8 @@ class RunJobStore:
         with self._lock:
             self._raise_if_output_dir_busy_locked(job)
             existing = self._jobs.get(run_id)
-            replacement = existing.superseded_by if existing is not None else self._retired_import_locked(run_id)
-            if replacement:
-                raise RunControlConflict(SUPERSEDED_MESSAGE.format(replacement))
             # WHY: A same-size rewrite can preserve the timestamp on a coarse clock.
-            if file_revision(summary_path.stat()) != revision or (
+            if self._import_id_locked(resolved) != run_id or file_revision(summary_path.stat()) != revision or (
                 existing is not at_start and (existing is None or imported_summary_sha256(existing) != digest)
             ):
                 raise RunControlConflict("가져오는 동안 처리 요약이 바뀌었습니다. 다시 가져오세요.")
@@ -642,8 +649,8 @@ class RunJobStore:
                 record["superseded_by"] = job.superseded_by
             # The record is on disk before the run leaves runs.json.
             self._append_jsonl_locked(self.removed_runs_log_path, self._removed, [record])
-            if self._retired_imports is not None and "superseded_by" in record:
-                self._retired_imports[run_id] = str(record["superseded_by"])
+            if self._removed_successors is not None:
+                self._removed_successors[run_id] = job.superseded_by if job.origin == "imported" else None
             del self._jobs[run_id]
             try:
                 self._write_state_locked()

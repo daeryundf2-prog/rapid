@@ -116,6 +116,37 @@ def test_removing_an_import_releases_only_ids_that_were_not_taken_over(tmp_path)
             reopened.get(run_id)
 
 
+@pytest.mark.parametrize("writer_first", [True, False])
+def test_reimport_after_both_removals_has_a_new_stable_id(tmp_path, writer_first):
+    from rapidtriage.core.jobs import RunControlConflict
+
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+    summary = tmp_path / "rapidtriage-run-summary.json"
+    summary.write_text('{"mode":"fraud","outputs":{}}', encoding="utf-8")
+    original = store.import_completed_run(tmp_path)
+    store._jobs["writer"] = RunJob("writer", original.request, status="completed")
+    store._claim_outputs("writer", tmp_path)
+    summary.write_text('{"mode":"fraud","outputs":{},"file_count":2}', encoding="utf-8")
+    if writer_first:
+        store.remove("writer")
+        with pytest.raises(RunControlConflict):
+            store.get_for_outputs(original.run_id)
+        store.remove(original.run_id)
+    else:
+        store.remove(original.run_id)
+        with pytest.raises(RunControlConflict):
+            store.import_completed_run(tmp_path)
+        store.remove("writer")
+    again = store.import_completed_run(tmp_path)
+    assert again.run_id != original.run_id
+    assert again.summary["file_count"] == 2
+    reopened = RunJobStore(state_path=state)
+    assert reopened.import_completed_run(tmp_path).run_id == again.run_id
+    with pytest.raises(KeyError):
+        reopened.get_for_outputs(original.run_id)
+
+
 def test_claim_matches_folder_aliases_and_leaves_other_folders_alone(tmp_path):
     store = RunJobStore()
     out = tmp_path / "결과"
