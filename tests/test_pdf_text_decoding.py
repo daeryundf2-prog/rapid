@@ -397,6 +397,28 @@ class IncrementalUpdateTests(unittest.TestCase):
         self.assertIn("페이지 1개의 텍스트", found.reason)
         self.assertEqual(extract(self.file(first, {2: b"<< /Type /Pages /Kids [3 0 R 99 0 R] /Count 2 >>"})).reason, "")
 
+    def test_reordered_pages_follow_the_latest_tree_before_unlisted_pages(self) -> None:
+        first = {
+            1: b"<< /Type /Catalog /Pages 2 0 R >>",
+            2: b"<< /Type /Pages /Kids [3 0 R 7 0 R 9 0 R] /Count 3 >>",
+            3: self.PAGE % 4, 4: self.show(b"END"),
+            7: self.PAGE % 8, 8: self.show(b"draft"),
+            9: self.PAGE % 10, 10: self.show(b"START"),
+        }
+        update = {
+            2: b"<< /Type /Pages /Kids 11 0 R /Count 2 >>",
+            11: b"[12 0 R 3 0 R]",
+            12: b"<< /Type /Pages /Parent 2 0 R /Kids [9 0 R] /Count 1 >>",
+        }
+        found = extract(self.file(first, update))
+        self.assertEqual(found.text, "START\nEND\ndraft")
+        self.assertIn("페이지 1개의 텍스트", found.reason)
+        update[11] = b"[12 0 R 99 0 R 3 0 R]"
+        damaged = extract(self.file(first, update))
+        self.assertEqual(damaged.text, found.text)
+        self.assertNotIn("지운 페이지", damaged.reason)
+        self.assertTrue(damaged.warnings)
+
 
 PADDING = bytes.fromhex("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a")
 

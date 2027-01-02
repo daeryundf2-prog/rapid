@@ -321,7 +321,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
             encrypted=True,
             empty_reason=f"암호화된 PDF(/Encrypt): {doc.security_reason or '본문 복호화 미지원'}",
         )
-    if displaced and not doc.pages():
+    pages, first_unlisted = doc.pages()
+    if displaced and not pages:
         return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 앞에 다른 바이트가 있고 페이지 객체가 없음")
     if doc.encrypted():
         # Owner-password-only (permissions) PDF: opened with the empty user password.
@@ -329,14 +330,12 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     default_font = _PdfFont(doc, b"")
     global_fonts = _pdf_global_font_map(doc)
     texts: list[str] = []
-    pages = doc.pages()
-    removed_pages = {id(page) for page in doc.removed_pages()}
     removed_with_text = 0
     image_only_pages = 0
     unread_streams: set[int] = set()
     missing: set[int] = set()
     forms = _Forms()
-    for page in pages:
+    for index, page in enumerate(pages):
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
         refs = _pdf_content_refs(doc, page.dictionary)
@@ -345,7 +344,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         text = _draw_content(doc, streams, resources, fonts, default_font, unread_streams, forms)
         if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(refs) and missing.isdisjoint(refs):
             image_only_pages += 1
-        if text.strip() and id(page) in removed_pages:
+        if text.strip() and index >= first_unlisted:
             removed_with_text += 1
         texts.append(text)
     if not pages:
