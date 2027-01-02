@@ -118,6 +118,19 @@ class NtfsMetaCommandTests(_CliCase):
         ):
             return self.run_cli("ntfs-meta", self.image, "--output-dir", self.out, *args)
 
+    def test_an_input_with_an_output_name_is_refused_before_any_writes(self) -> None:
+        for name in ("LogFile.bin", "LogFile-transactions.jsonl", "rapidtriage-ntfs-meta.audit.json"):
+            with self.subTest(name=name):
+                self.out = self.dir / name.replace(".", "-")
+                self.out.mkdir()
+                self.image = self.out / name
+                original = b"RSTR" + bytes(4092) if name != "LogFile.bin" else bytes(4096)
+                self.image.write_bytes(original)
+                self.assertEqual(self.extract("--parse", streams={"2": b"written"})[0], 2)
+                self.assertEqual(self.image.read_bytes(), original)
+                self.assertEqual(list(self.out.iterdir()), [self.image])
+                self.assertEqual(self.commands, [])
+
     def test_manifest_and_audit_describe_the_extracted_streams(self) -> None:
         code, _, err = self.extract("--parse", streams={"0": build_minimal_mft(), "90-128-7": self.journal})
         self.assertEqual(code, 0, err)

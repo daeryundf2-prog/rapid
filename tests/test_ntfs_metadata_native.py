@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.core.e01_native import NativeImageError, dump_boot_sector
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata_native
 from tests import ntfs_volume_gen as gen
 
@@ -58,6 +59,21 @@ class NativeNtfsMetadataTests(unittest.TestCase):
         image = self.base / "disk.raw"
         gen.build_disk_image(image, bulk_files=5, bulk_dirs=1, builder=builder)
         return extract_ntfs_metadata_native(image, self.base / "meta", **options)
+
+    def test_metadata_outputs_cannot_replace_the_image_or_one_of_its_parts(self) -> None:
+        data = _JournalBuilder().build_volume()
+        image = self.base / "MFT.bin"
+        image.write_bytes(data)
+        with self.assertRaises(NativeImageError):
+            extract_ntfs_metadata_native(image, self.base)
+        self.assertEqual(image.read_bytes(), data)
+        self.assertFalse((self.base / "$Boot").exists())
+        first, last = self.base / "disk.001", self.base / "disk.002"
+        first.write_bytes(data[:len(data) // 2])
+        last.write_bytes(data[len(data) // 2:])
+        with self.assertRaises(NativeImageError):
+            dump_boot_sector(first, last)
+        self.assertEqual(first.read_bytes() + last.read_bytes(), data)
 
     def test_split_journal_without_its_leading_hole(self) -> None:
         for split in (True, False):

@@ -17,6 +17,7 @@ from .media import (
     EwfSectorReader,
     NativeImageError,
     RawMediaHandle,
+    check_image_outputs,
     ewf_sector_size,
     open_image_media,
 )
@@ -234,6 +235,7 @@ def dump_boot_sector(image: Path, out_path: Path, *, partition_start_sector: int
         boot = reader.read(512)
     if len(boot) < 512:
         raise NativeImageError("NTFS 부트 섹터를 끝까지 읽지 못했습니다(이미지가 잘림)")
+    check_image_outputs(image, [out_path])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(boot)
     return {
