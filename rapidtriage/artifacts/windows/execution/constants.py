@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-PARSER_VERSION = "windows-execution-v19"
+PARSER_VERSION = "windows-execution-v20"
 PROVIDER_NAME = "windows-execution"
 STRING_CANDIDATE_LIMIT = 100
 SRUM_IMPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}

@@ -34,7 +34,7 @@ from .system import (
     unique_strings,
 )
 
-PARSER_VERSION = "windows-remote-access-v5"
+PARSER_VERSION = "windows-remote-access-v6"
 RDP_CACHE_ROOT = ("AppData", "Local", "Microsoft", "Terminal Server Client", "Cache")
 RDP_DESTINATION_RE = re.compile(r"(?i)\\terminal server client\\(?:default|servers)\\(?P<destination>[^\\\]\"]+)")
 RDP_CACHE_SCAN_LIMIT = 4 * 1024 * 1024

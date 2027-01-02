@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PROVIDER_NAME = "windows-os-account"
-PARSER_VERSION = "windows-os-account-v12"
+PARSER_VERSION = "windows-os-account-v13"
 USER_PROFILE_ROOT = "Users"
 PROFILE_LIST_KEY = re.compile(
     r"\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\(.*)\Z",

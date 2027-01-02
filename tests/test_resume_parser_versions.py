@@ -316,17 +316,19 @@ class ParserVersionReuseTests(unittest.TestCase):
         """The readers of this list were complete in their older version and gave another result for the same evidence."""
         older = {
             "browser": ("browser.constants.PARSER_VERSION", "windows-browser-v11"),
-            "eventlog": ("eventlog.constants.PARSER_VERSION", "eventlog-normalized-v23"),
-            "windows-execution": ("execution.constants.PARSER_VERSION", "windows-execution-v18"),
-            "windows-filesystem": ("filesystem.constants.PARSER_VERSION", "windows-filesystem-v12"),
+            "eventlog": ("eventlog.constants.PARSER_VERSION", "eventlog-normalized-v24"),
+            "windows-execution": ("execution.constants.PARSER_VERSION", "windows-execution-v19"),
+            "windows-filesystem": ("filesystem.constants.PARSER_VERSION", "windows-filesystem-v13"),
             "windows-messenger": ("messenger.app_run.PARSER_VERSION", "windows-messenger-v3"),
             "windows-phone-link": ("phone_link.PARSER_VERSION", "windows-phone-link-v2"),
-            "windows-prefetch": ("prefetch.constants.PARSER_VERSION", "prefetch-inventory-v13"),
-            "recent-files": ("recent_files.constants.PARSER_VERSION", "windows-recent-files-v11"),
-            "windows-registry": ("registry.constants.PARSER_VERSION", "registry-native-walk-v16"),
+            "windows-os-account": ("os_account.constants.PARSER_VERSION", "windows-os-account-v12"),
+            "windows-prefetch": ("prefetch.constants.PARSER_VERSION", "prefetch-inventory-v14"),
+            "recent-files": ("recent_files.constants.PARSER_VERSION", "windows-recent-files-v12"),
+            "windows-registry": ("registry.constants.PARSER_VERSION", "registry-native-walk-v17"),
+            "windows-remote-access": ("remote_access.PARSER_VERSION", "windows-remote-access-v5"),
             "windows-search-index": ("search_index.index_rows.ROWS_PARSER_VERSION", "windows-search-index-rows-v4"),
-            "windows-shellbags": ("shellbags.constants.PARSER_VERSION", "windows-shellbags-native-v5"),
-            "windows-system": ("system.constants.PARSER_VERSION", "windows-system-v9"),
+            "windows-shellbags": ("shellbags.constants.PARSER_VERSION", "windows-shellbags-native-v6"),
+            "windows-system": ("system.constants.PARSER_VERSION", "windows-system-v10"),
         }
         current = bindings(list(older))
         for kind, (constant, version) in older.items():
