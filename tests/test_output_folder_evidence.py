@@ -43,6 +43,45 @@ class OutputFolderCase(unittest.TestCase):
 
 
 class SecondEvidenceTests(OutputFolderCase):
+    def test_missing_serial_allows_a_large_legacy_file_but_checks_recorded_edges(self) -> None:
+        from rapidtriage.core.run.incremental_indexing import (
+            build_run_input_fingerprint,
+        )
+
+        path = self.first / "large.bin"
+        with path.open("wb") as stream:
+            stream.truncate(16 * 1024**2 + 1)
+        stamp = path.stat().st_mtime_ns
+        self.output.mkdir()
+        record = self.output / "rapidtriage-run-fingerprint.json"
+        listing = build_run_input_fingerprint(self.first, evidence_identity={"source_path": str(self.first)})
+        listing.pop("volume_serial", None)
+        large = next(row for row in listing["files"] if row["relative_path"] == path.name)
+        self.assertIsNone(large["sha256"])
+        edges = large.pop("edges_sha256")
+        with mock.patch("rapidtriage.core.run.output_claim.volume_serial", return_value="BBBB0002"):
+            record.write_text(json.dumps(listing), encoding="utf-8")
+            self.assertTrue(check_run_output(self.first, self.output, measure_space=False).writable)
+            os.utime(path, ns=(stamp, stamp + 5_000_000_000))
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+            os.utime(path, ns=(stamp, stamp))
+            large["edges_sha256"] = edges
+            record.write_text(json.dumps(listing), encoding="utf-8")
+            self.assertTrue(check_run_output(self.first, self.output).writable)
+            for offset in (0, path.stat().st_size - 1):
+                with path.open("r+b") as stream:
+                    stream.seek(offset)
+                    stream.write(b"x")
+                os.utime(path, ns=(stamp, stamp))
+                self.assertEqual(check_run_output(self.first, self.output).level, "block")
+                with path.open("r+b") as stream:
+                    stream.seek(offset)
+                    stream.write(b"\0")
+                os.utime(path, ns=(stamp, stamp))
+            listing["volume_serial"] = "AAAA0001"
+            record.write_text(json.dumps(listing), encoding="utf-8")
+            self.assertFalse(check_run_output(self.first, self.output, measure_space=False).writable)
+
     def test_a_derived_input_can_resume_only_with_the_same_child_folder(self) -> None:
         parent = resolve_input_root(self.first)
         child = derive_child_input_root(parent, self.first / "one")

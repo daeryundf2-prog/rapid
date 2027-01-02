@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..audit import lock_unsupported, try_lock_file
+from ..collection_index import FINGERPRINT_HASH_LIMIT, open_content
 from ..json_stream import open_json, read_member
 from ..run_summary_file import RUN_SUMMARY_NAME
 from ..stream_digest import update_digests
@@ -98,6 +99,19 @@ def volume_serial(folder: Path) -> str | None:
         return None
 
 
+def file_edges_sha256(path: Path, size: int) -> str | None:
+    """A mismatch at either end rules out the file, a match cannot authorize stage reuse."""
+    length = min(4096, size)
+    try:
+        with open_content(path) as stream:
+            start = stream.read(length)
+            stream.seek(size - length)
+            end = stream.read(length)
+    except OSError:
+        return None
+    return hashlib.sha256(start + end).hexdigest() if len(start) == len(end) == length else None
+
+
 def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> bool:
     """Whether other evidence now lies at the path the results in ``output_dir`` were made from (another stick at ``E:\\``).
 
@@ -120,14 +134,16 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
             raise ValueError("이전 파일 목록의 경로를 확인할 수 없습니다.")
         if not row["relative_path"].lower().startswith(_SYSTEM_FOLDERS):
             files.append(row)
-    serial, recorded_serial = volume_serial(source), members.get("volume_serial")
-    compare_content = serial is not None or recorded_serial is not None
-    if compare_content and serial == recorded_serial:
+    serial, recorded_serial = volume_serial(source), members.get("volume_serial") or None
+    if serial and serial == recorded_serial:
         return False
+    compare_content = serial is not None or recorded_serial is not None
+    missing_serial = None in (serial, recorded_serial)
     if not compare_content and (not files or not os.path.ismount(source)):
         return False
     other_times: list[tuple[int, Path, str]] = []
     same_times: list[tuple[int, Path, str]] = []
+    legacy_matches = 0
     for row in files:
         path = source / str(row.get("relative_path_exact") or row["relative_path"])
         try:
@@ -146,6 +162,11 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
         if row.get("sha256"):
             group = other_times if difference else same_times
             group.append((found.st_size, path, str(row["sha256"])))
+        elif missing_serial and found.st_size > FINGERPRINT_HASH_LIMIT and row.get("hash_status") in (None, "size-excluded"):
+            # WHY: Earlier fingerprints recorded only size and timestamp above the hash limit.
+            if difference or ("edges_sha256" in row and file_edges_sha256(path, found.st_size) != row["edges_sha256"]):
+                return True
+            legacy_matches += 1
         elif difference > _COARSEST_FILE_TIME_NS:
             return True
     if not compare_content:
@@ -153,13 +174,13 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
     not_compared = _files_not_compared(other_times, same_times)
     if not_compared is None:
         return True
-    without_hash = len(files) - len(other_times) - len(same_times)
+    without_hash = len(files) - len(other_times) - len(same_times) - legacy_matches
     if not_compared or without_hash or not files or summary.get("truncated") or summary.get("unopened_folder_count"):
         reason = (
             f"기록한 파일 {len(files):,}개 중 {not_compared + without_hash:,}개는 내용을 비교하지 못했습니다."
             if not_compared or without_hash else "앞서 기록한 파일 목록이 비었거나 일부만 있습니다."
         )
-        volume = "볼륨 번호를 확인할 수 없습니다." if None in (serial, recorded_serial) else "볼륨 번호가 이전 처리 때와 다릅니다."
+        volume = "볼륨 번호를 확인할 수 없습니다." if missing_serial else "볼륨 번호가 이전 처리 때와 다릅니다."
         notes.append(f"{volume} {reason} 결과가 섞이지 않게 새 출력 폴더를 지정하세요.")
         LOGGER.warning("evidence %s: %s", source, notes[-1])
     return False
