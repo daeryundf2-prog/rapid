@@ -4,7 +4,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from rapidtriage.cli import build_parser, main
@@ -23,6 +23,27 @@ def run_cli(*args: str) -> tuple[int, str]:
 
 
 class RapidTriageCompareTests(unittest.TestCase):
+    def test_compare_preserves_inputs_when_result_or_audit_would_overwrite_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            left, right, extra = root / "기준.txt", root / "비교.txt", root / "결과.audit.json"
+            for source in (left, right, extra):
+                source.write_text(source.stem, encoding="utf-8")
+            alias = root / "alias.json"
+            alias.hardlink_to(right)
+            before = {path: path.read_bytes() for path in root.iterdir()}
+            for inputs, target in (
+                ((left, right), left),
+                ((left, right), alias),
+                ((left, right, extra), root / "결과.json"),
+            ):
+                with self.subTest(target=target), redirect_stderr(io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit) as stopped:
+                        run_cli("compare", *map(str, inputs), "--output", str(target))
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn("입력 파일", errors.getvalue())
+                    self.assertEqual({path: path.read_bytes() for path in root.iterdir()}, before)
+
     def test_parser_exposes_compare_command(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
