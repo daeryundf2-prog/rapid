@@ -98,7 +98,7 @@ def extract_windows_paths(data: bytes) -> list[str]:
     return sorted(item for item in paths if item)
 
 
-def read_c_string(data: bytes, offset: int, encoding: str) -> str:
+def read_c_string(data: bytes, offset: int, encoding: str, *, strict: bool = False) -> str:
     if offset <= 0 or offset >= len(data):
         return ""
     step = 2 if encoding == "utf-16le" else 1
@@ -108,9 +108,12 @@ def read_c_string(data: bytes, offset: int, encoding: str) -> str:
         if data[end : end + step] == terminator:
             break
         end += step
+    else:
+        if strict:
+            raise ValueError("unterminated string")
     if encoding == "lnk-ansi":
         return decode_lnk_ansi_exact(data[offset:end])
-    return data[offset:end].decode(encoding, errors="replace")
+    return data[offset:end].decode(encoding, errors="strict" if strict else "replace")
 
 
 def decode_lnk_ansi(data: bytes) -> str:

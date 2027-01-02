@@ -419,6 +419,35 @@ TARGET_TIMES = {
 
 
 class ShellLinkParserQualityTests(unittest.TestCase):
+    def test_invalid_share_offset_does_not_make_the_suffix_a_target(self) -> None:
+        block = bytearray(link_info_network(r"\\srv\share", r"folder\x.txt"))
+        for offset in (0, 4, len(block) + 1):
+            with self.subTest(offset=offset):
+                struct.pack_into("<I", block, 0x1C + 8, offset)
+                row = parse_lnk_metadata_from_bytes(build_lnk(bytes(block), **TARGET_TIMES))
+                self.assertEqual(row["common_path_suffix"], r"folder\x.txt")
+                self.assertEqual(row["target_path"], "")
+                self.assertTrue(row["lnk_incomplete"])
+
+    def test_broken_link_info_strings_do_not_supply_the_target(self) -> None:
+        info = link_info_local(1, "Lab", "C:\\Docs\\", "plan.docx")
+        outside = bytearray(info)
+        struct.pack_into("<I", outside, 32, len(info) + 2)
+        short = bytearray(info[:-2])
+        struct.pack_into("<I", short, 0, len(short))
+        for name, block in (
+            ("surrogate", info[:-4] + b"\0\xd8\0\0"),
+            ("offset", bytes(outside)),
+            ("terminator", bytes(short)),
+        ):
+            with self.subTest(name=name):
+                row = parse_lnk_metadata_from_bytes(build_lnk(block, **TARGET_TIMES))
+                self.assertFalse(row["target_path"])
+                self.assertTrue(row["lnk_incomplete"])
+                self.assertNotEqual(row["link_info"]["parse_status"], "parsed")
+                self.assertEqual(row["volume_label"], "Lab")
+                self.assertEqual(row["local_base_path"], "C:\\Docs\\")
+
     def test_volume_id_unicode_paths_tracker_property_store_known_folder(self) -> None:
         data = build_lnk(
             link_info_local(0xA8F6F975, "로컬 디스크", "C:\\Users\\user\\Downloads\\", "출고 내역.jpg"),

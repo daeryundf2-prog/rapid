@@ -6,6 +6,18 @@ from .constants import LNK_HEADER_SIZE
 from .values import read_c_string, read_u16, read_u32
 
 
+def _path_string(block: bytes, offset: int, header_size: int, encoding: str, invalid: list[int]) -> str:
+    if not offset:
+        return ""
+    if header_size <= offset < len(block):
+        try:
+            return read_c_string(block, offset, encoding, strict=True)
+        except ValueError:
+            pass
+    invalid.append(offset)
+    return ""
+
+
 def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
     """MS-SHLLINK 2.3 LinkInfo: VolumeID, LocalBasePath, network link, suffix."""
     if not (link_flags & 0x00000002):
@@ -18,6 +30,8 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
         return {"parse_status": "invalid-link-info", "offset": offset, "size": size}
     block = data[offset : offset + size]
     header_size = read_u32(block, 4)
+    if not 0x1C <= header_size <= size:
+        return {"parse_status": "invalid-link-info", "offset": offset, "size": size, "header_size": header_size}
     link_info_flags = read_u32(block, 8)
     volume_id_offset = read_u32(block, 12)
     local_base_path_offset = read_u32(block, 16)
@@ -25,6 +39,7 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
     common_path_suffix_offset = read_u32(block, 24)
     has_volume = bool(link_info_flags & 0x1)
     has_network = bool(link_info_flags & 0x2)
+    invalid: list[int] = []
     result: dict[str, object] = {
         "parse_status": "parsed",
         "offset": offset,
@@ -35,8 +50,8 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
         "has_common_network_relative_link": has_network,
         "local_base_path_offset": local_base_path_offset,
         "common_path_suffix_offset": common_path_suffix_offset,
-        "local_base_path": read_c_string(block, local_base_path_offset, "lnk-ansi") if has_volume else "",
-        "common_path_suffix": read_c_string(block, common_path_suffix_offset, "lnk-ansi"),
+        "local_base_path": _path_string(block, local_base_path_offset, header_size, "lnk-ansi", invalid) if has_volume else "",
+        "common_path_suffix": _path_string(block, common_path_suffix_offset, header_size, "lnk-ansi", invalid),
     }
     if has_volume and volume_id_offset:
         result.update(parse_lnk_volume_id(block, volume_id_offset))
@@ -45,14 +60,19 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
         unicode_suffix_offset = read_u32(block, 32)
         result["local_base_path_unicode_offset"] = unicode_base_offset
         result["common_path_suffix_unicode_offset"] = unicode_suffix_offset
-        result["local_base_path_unicode"] = read_c_string(block, unicode_base_offset, "utf-16le") if has_volume else ""
-        result["common_path_suffix_unicode"] = read_c_string(block, unicode_suffix_offset, "utf-16le")
+        result["local_base_path_unicode"] = _path_string(block, unicode_base_offset, header_size, "utf-16le", invalid) if has_volume else ""
+        result["common_path_suffix_unicode"] = _path_string(block, unicode_suffix_offset, header_size, "utf-16le", invalid)
         if result["local_base_path_unicode"]:
             result["local_base_path"] = result["local_base_path_unicode"]
         if result["common_path_suffix_unicode"]:
             result["common_path_suffix"] = result["common_path_suffix_unicode"]
-    if has_network and network_link_offset:
+    if has_network and network_link_offset >= header_size:
         result.update(parse_lnk_network_link(block, network_link_offset))
+    if invalid or ((has_volume or has_network) and not (result["local_base_path"] or result.get("net_name"))):
+        result["parse_status"] = "invalid-link-info-path"
+        if invalid:
+            result["invalid_path_offsets"] = invalid
+        return result
     # MS-SHLLINK: the target's full path is LocalBasePath + CommonPathSuffix,
     # or NetName (\\server\share) + "\" + CommonPathSuffix for network links.
     # Writers that already embed the complete path are handled by the component check.
@@ -103,12 +123,16 @@ def parse_lnk_network_link(block: bytes, offset: int) -> dict[str, object]:
     net_name_offset = read_u32(link, 8)
     device_name_offset = read_u32(link, 12)
     provider_type = read_u32(link, 16)
-    net_name = read_c_string(link, net_name_offset, "lnk-ansi")
+    invalid: list[int] = []
+    header_size = 0x1C if net_name_offset > 0x14 else 0x14
+    net_name = _path_string(link, net_name_offset, header_size, "lnk-ansi", invalid)
     device_name = read_c_string(link, device_name_offset, "lnk-ansi") if flags & 0x1 else ""
     if net_name_offset > 0x14 and size >= 0x1C:
-        net_name = read_c_string(link, read_u32(link, 20), "utf-16le") or net_name
+        net_name = _path_string(link, read_u32(link, 20), header_size, "utf-16le", invalid) or net_name
         if flags & 0x1:
             device_name = read_c_string(link, read_u32(link, 24), "utf-16le") or device_name
+    if invalid or not net_name:
+        return {"network_link_parse_status": "invalid-common-network-relative-link"}
     return {
         "network_link_parse_status": "parsed",
         "network_link_flags": flags,

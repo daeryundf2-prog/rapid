@@ -214,7 +214,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         # WHY: evidence completeness: a string cut by the file end is not the stored path or argument list.
         "string_data_truncated_fields": truncated_strings,
         **({"string_data_invalid_fields": invalid_strings} if invalid_strings else {}),
-        **({"lnk_incomplete": True} if invalid_strings or truncated_strings else {}),
+        **({"lnk_incomplete": True} if invalid_strings or truncated_strings or link_info.get("parse_status", "parsed") != "parsed" else {}),
         "validation_checks": validation_checks,
         "core_accuracy_gates": lnk_core_accuracy_gates(
             {
