@@ -76,6 +76,7 @@ def run_extract(
     max_file_count: int = 0,
     overwrite: bool = False,
     payload: Mapping[str, object] | None = None,
+    manifest_name: str | None = None,
 ) -> dict[str, object]:
     listing = input_json if payload is None else None
     if payload is None:
@@ -108,6 +109,7 @@ def run_extract(
     resolved_output_dir = output_dir.resolve()
     extracted_entries: list[dict[str, object]] = []
     skipped_entries: list[dict[str, object]] = []
+    renamed: dict[str, str] = {}
     copied_bytes = 0
     for item, source_path in selected_items:
         if split_member_path(source_path) is not None:
@@ -123,6 +125,16 @@ def run_extract(
             continue
 
         destination_relative = build_destination_relative_path(source_path, root)
+        if manifest_name and root and destination_relative.parts:
+            top, *rest = destination_relative.parts
+            if top.casefold() == manifest_name.casefold():
+                # The run writes its manifest here after copying. Keep a whole same-named folder together too.
+                if top not in renamed:
+                    number = len(renamed) + 1
+                    while (name := f"copy-{number}.json") in renamed.values() or (root.root_path / name).exists():
+                        number += 1
+                    renamed[top] = name
+                destination_relative = Path(renamed[top], *rest)
         destination_path = output_dir / destination_relative
         if destination_path.is_symlink() or not destination_path.resolve().is_relative_to(resolved_output_dir):
             skipped_entries.append(

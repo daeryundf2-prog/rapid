@@ -102,6 +102,12 @@ def load_reusable_json(
         return None
     if stage_payload_incomplete(payload):
         return None
+    # An older extract could overwrite its own evidence copy with this manifest.
+    if expected_command == "extract" and any(
+        isinstance(row, Mapping) and str(row.get("relative_path")).casefold() == path.name.casefold()
+        for row in payload.get("entries") or ()
+    ):
+        return None
     if reuse_binding is not None and not stage_reuse_binding_matches(
         payload, reuse_binding, same_producer=same_producer
     ):
