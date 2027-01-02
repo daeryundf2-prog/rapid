@@ -100,6 +100,7 @@ class _RtfGroup(NamedTuple):
     """What a closing brace restores: where text goes, whether its parts are items, the ``\\uc`` count, the font and how it is drawn."""
 
     out: list[str]
+    live: list[str] | None = None
     items: bool = False
     skip_count: int = 1
     font: int | None = None
@@ -115,6 +116,7 @@ class _RtfReader:
     def __init__(self, data: bytes) -> None:
         self.data = data
         self.destinations: list[list[str]] = [[]]
+        self.deleted: list[list[str]] = []
         self.pending = bytearray()
         self.codec = "cp1252"
         self.font_codecs: dict[int | None, str] = {}
@@ -133,7 +135,7 @@ class _RtfReader:
             self.group.out.append(self.pending.decode(self.font_codecs.get(self.group.font, self.codec), errors="replace"))
             self.pending.clear()
 
-    def text(self) -> str:
+    def text(self, *, include_layout: bool = False) -> str:
         position = 0
         opened = False
         while match := _RTF_TOKEN_RE.search(self.data, position):
@@ -180,14 +182,18 @@ class _RtfReader:
                 self.group.out.append(_RTF_CHARACTER_WORDS.get(word, " " if self.group.items else ""))
                 self._property(word, int((number or b"-1")[:12]))
         self.flush()
-        text = " ".join("".join(out) for out in self.destinations)
+        parts = ["".join(out) for out in self.destinations]
+        for group in self.deleted:
+            if removed := "".join(group).strip():
+                parts.append(f"[추적 삭제: {removed}]" if include_layout else removed)
+        text = " ".join(parts)
         # WHY: \uN is a signed 16-bit value (RTF specification, Unicode RTF), so a character above U+FFFF comes as two of them.
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
     def _destination(self, *, items: bool) -> None:
         self.flush()
         self.destinations.append([])
-        self.group = self.group._replace(out=self.destinations[-1], items=items)
+        self.group = self.group._replace(out=self.destinations[-1], items=items, live=None)
 
     def _raw(self, raw: bytes) -> None:
         """Add plain text after the skipped fallback characters."""
@@ -220,6 +226,13 @@ class _RtfReader:
             self.group.out.append("\ufffd")
 
     def _property(self, word: bytes, value: int) -> None:
+        if word in (b"deleted", b"plain"):
+            if word == b"deleted" and value != 0:
+                if self.group.live is None:
+                    self.deleted.append([])
+                    self.group = self.group._replace(live=self.group.out, out=self.deleted[-1])
+            elif self.group.live is not None:
+                self.group = self.group._replace(out=self.group.live, live=None)
         if word == b"ansicpg" and value > 0:
             self.codec = code_page_codec(value)
         elif word in _RTF_CHARACTER_SET_CODE_PAGES:
@@ -239,5 +252,5 @@ class _RtfReader:
             self.font_codecs[self.group.font] = code_page_codec(value)
 
 
-def _extract_rtf_text(path: Path) -> str:
-    return re.sub(r"\s+", " ", _RtfReader(read_document_bytes(path)).text()).strip()
+def _extract_rtf_text(path: Path, *, include_layout: bool) -> str:
+    return re.sub(r"\s+", " ", _RtfReader(read_document_bytes(path)).text(include_layout=include_layout)).strip()

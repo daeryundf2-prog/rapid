@@ -246,12 +246,13 @@ def _log_files(
     guard: ExtractSpaceGuard,
     *,
     include_deleted: bool,
+    walked: _OutputNames | None,
 ) -> dict[str, dict[str, object]]:
     """Record what the existing and the deleted files are and copy the change journal; a volume too damaged for
     it keeps its extracted files."""
     try:
         existing, deleted, journal = write_ntfs_file_logs(
-            volume, mft_path, extract_dir, collisions, include_deleted=include_deleted
+            volume, mft_path, extract_dir, collisions, include_deleted=include_deleted, walked=walked
         )
     except (NativeImageError, OSError, ValueError) as exc:
         error: dict[str, object] = {"error": str(exc)}
@@ -457,6 +458,7 @@ def extract_e01_native(
                 on_progress=on_progress,
             )
             lazy = "catalog" in materialization
+        names = None
         if not lazy and not (
             extract_engine["active"] == "rust"
             and _run_rust_engine(
@@ -490,7 +492,7 @@ def extract_e01_native(
             if _dump_mft(volume, mft_path, stats, guard, written_bytes=cast("int | None", materialization.get("mft_bytes"))):
                 system_artifacts["mft"] = str(mft_path)
                 file_logs = _log_files(
-                    volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted
+                    volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted, walked=names
                 )
         if system_dir is not None:
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))

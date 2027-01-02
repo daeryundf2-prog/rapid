@@ -50,7 +50,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
     def test_identifies_e01_and_reports_external_tool_readiness(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             image_path = Path(tmp_dir) / "case.E01"
-            write_e01(image_path, bytes(512))
+            write_e01(image_path, bytes(32768))
 
             result = identify_evidence(image_path).to_dict()
 
@@ -181,6 +181,21 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
                 "#22-native-commercial-parser",
                 e01_uplift["reportability_decision"]["failed_validation_matrix_ids"],
             )
+
+    def test_a_cut_e01_needs_the_native_reader_even_with_all_external_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source = Path(tmp_dir) / "case.E01"
+            source.write_bytes(b"EVF\t\r\n\xff\x00")
+            with patch("rapidtriage.core.evidence.ewf.missing_e01_tools", return_value=[]), patch(
+                "rapidtriage.core.e01_native.native_e01_available", return_value=False
+            ):
+                result = identify_evidence(source).to_dict()
+            self.assertFalse(result["supported"])
+            self.assertFalse(result["can_extract"])
+            self.assertFalse(result["segment_set_profile"]["contiguous"])
+            facts = result["e01_intake_profile"]["hash_feasibility"]
+            self.assertFalse(facts["full_hash_feasible_in_preflight"])
+            self.assertEqual(facts["preflight_hash_status"], "selected-segment-only")
 
     def test_e01_partition_browser_marks_recommendation_and_manual_override(self) -> None:
         browser = build_e01_partition_browser_contract(

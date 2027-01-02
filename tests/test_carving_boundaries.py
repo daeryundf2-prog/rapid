@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import random
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from rapidtriage.core.carving import SIGNATURES, _scan_source
+from rapidtriage.core.carving import (
+    SIGNATURES,
+    CarvingError,
+    _scan_source,
+    run_bounded_carving,
+)
 
 try:
     from PIL import Image
@@ -162,6 +169,57 @@ class SqliteTests(unittest.TestCase):
     def test_declared_size(self) -> None:
         data = self.database()
         self.assertEqual(carve(data + SLACK, "sqlite"), [(0, len(data), "length-field")])
+
+    def test_wal_page_one_frames_are_not_standalone_databases(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "x.db"
+            with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as connection:
+                connection.execute("PRAGMA page_size=1024")
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("CREATE TABLE t(a)")
+                connection.execute("INSERT INTO t VALUES ('한글')")
+                connection.execute("PRAGMA user_version=2")
+                wal = Path(f"{path}-wal").read_bytes()
+            database = path.read_bytes()
+        frames = [at + 24 for at in range(32, len(wal), 1024 + 24) if wal[at : at + 4] == b"\0\0\0\1"]
+        self.assertGreaterEqual(len(frames), 2)
+        self.assertEqual(
+            carve(wal + database, "sqlite"),
+            [(at, at, "false-positive-rejected") for at in frames] + [(len(wal), len(wal) + len(database), "length-field")],
+        )
+        self.assertEqual(carve(wal[:56] + database, "sqlite"), [(56, 56 + len(database), "length-field")])
+
+    def test_revision_three_reuses_standalone_databases_but_rescans_wal_frames(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            db = base / "x.db"
+            with contextlib.closing(sqlite3.connect(db, isolation_level=None)) as connection:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("CREATE TABLE t(a)")
+                wal = Path(f"{db}-wal").read_bytes()
+            for name, data in (("db", db.read_bytes()), ("embedded", SLACK + db.read_bytes()), ("wal", wal)):
+                root = base / name
+                root.mkdir()
+                (root / "source.bin").write_bytes(data)
+                out = root / "out" if name != "wal" else base / "out"
+                with patch("rapidtriage.core.carving.candidates._sqlite_wal_frame", return_value=False):
+                    first = run_bounded_carving(root, out, kinds=["sqlite"], extract=True)
+                saved = Path(first["entries"][0]["extracted_path"])
+                checkpoint = Path(first["resume"]["checkpoint_path"])
+                state = json.loads(checkpoint.read_bytes())
+                state["result_revision"] = 3
+                checkpoint.write_text(json.dumps(state), encoding="utf-8")
+                resumed = run_bounded_carving(root, out, kinds=["sqlite"], extract=True, resume=True)
+                if name == "wal":
+                    self.assertEqual(resumed["entries"][0]["rejected_reason"], "sqlite-wal-frame")
+                    self.assertEqual(resumed["resume"]["read_again"]["missing_candidate_count"], 1)
+                else:
+                    self.assertTrue(resumed["resume"]["resumed_from_checkpoint"])
+                    self.assertEqual(first["entries"], resumed["entries"])
+                    saved.write_bytes(b"changed")
+                    checkpoint.write_text(json.dumps(state), encoding="utf-8")
+                    with self.assertRaises(CarvingError):
+                        run_bounded_carving(root, out, kinds=["sqlite"], extract=True, resume=True)
 
     def test_size_left_by_an_old_writer_is_not_the_length(self) -> None:
         data = self.database()

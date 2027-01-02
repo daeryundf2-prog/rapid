@@ -128,7 +128,7 @@ def _drawn(path: Path, named: str, kind: str, rows: int, columns: int) -> dict[s
         text, reason, note = binary_text(path, kind)
         title, withheld = "", holds_secret(path, text)
     else:
-        text, withheld = extract_redacted_text(path, kind, max_input_bytes=MAX_INPUT_BYTES)
+        text, withheld = extract_redacted_text(path, kind, max_input_bytes=MAX_INPUT_BYTES, include_layout=kind == "rtf")
         title = reason = note = ""
         if not withheld and kind in ("docx", "odp", "odt"):
             text, title, note = docx_page(path) if kind == "docx" else open_document_page(path)

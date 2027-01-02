@@ -21,6 +21,7 @@ from rapidtriage.core.files.recorded_times import file_modified, folder_modified
 from rapidtriage.core.input_root import resolve_input_root
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.timeline import run_timeline
+from rapidtriage.core.timeline.builder import event_types
 
 STORED = dt.datetime(2024, 1, 5, 9, 0, 2)
 SHIFT = dt.timedelta(hours=9)
@@ -114,8 +115,9 @@ class ConnectedVolumeTests(unittest.TestCase):
         with on_fat():
             run_triage_mode(source, mode="fraud", output_dir=output, resume=True)
         self.assertIn(WALL + '"', files.read_text(encoding="utf-8"))
-        events = run_timeline(files_inputs=[files])["events"]
-        self.assertEqual({event["timezone"] for event in events if event["event_type"] == "file-modified"}, {"local-unknown"})
+        events = run_timeline(root=root, files_inputs=[files])["events"]
+        modified = {(event["timestamp"], event["timezone"]) for event in events if "file-modified" in event_types(event)}
+        self.assertEqual(modified, {(WALL, "local-unknown")})
 
     def test_a_drive_that_is_not_there_is_no_connected_volume(self) -> None:
         with mock.patch.object(connected_volume.os.path, "ismount", side_effect=FileNotFoundError):

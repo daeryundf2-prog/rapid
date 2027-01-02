@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from .field_aliases import AI_TRANSCRIPT_FIELD_ALIASES, CHAT_APP_SERVICES
+from .limits import CrossToolValidationError
 from .normalize import first_value, normalize_field_value, normalize_mobile_identifier
 from .row_keys import row_family_hint
 
@@ -584,15 +585,25 @@ def first_nested_list(
 
 def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[str, object]:
     row: dict[str, object] = {}
+    seen: set[str] = set()
+    for key, item in _flattened_fields(value, prefix):
+        name = key.lower()
+        if name in seen:
+            raise CrossToolValidationError("duplicate field after flattening JSON export")
+        seen.add(name)
+        row[key] = item
+    return row
+
+
+def _flattened_fields(value: Mapping[str, object], prefix: str) -> Iterable[tuple[str, object]]:
     for key, item in value.items():
         full_key = f"{prefix}.{key}" if prefix else str(key)
         if isinstance(item, Mapping):
-            row.update(flatten_mapping(item, prefix=full_key))
+            yield from _flattened_fields(item, full_key)
         elif isinstance(item, (list, tuple, set)) and all(
             isinstance(part, (str, int, float, bool)) or part is None
             for part in item
         ):
-            row[full_key] = list(item)
+            yield full_key, list(item)
         elif isinstance(item, (str, int, float, bool)) or item is None:
-            row[full_key] = item
-    return row
+            yield full_key, item

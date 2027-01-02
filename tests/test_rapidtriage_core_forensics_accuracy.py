@@ -26,6 +26,12 @@ class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
                 self.assertFalse(profile["commercial_grade_ready"])
                 self.assertIn("record-level or row-level diff", profile["minimum_evidence"])
 
+    def test_acquisition_times_and_account_access_are_required_controls(self) -> None:
+        accounts = accuracy_profile_for_item(6)["accuracy_controls"]
+        self.assertTrue(accounts["secret_redaction_required"])
+        self.assertTrue(accounts["legal_or_authority_gate_required"])
+        self.assertTrue(accuracy_profile_for_item(87)["accuracy_controls"]["timezone_or_timestamp_semantics_required"])
+
     def test_specific_accuracy_profiles_capture_high_risk_requirements(self) -> None:
         evtx = accuracy_profile_for_item(1)
         registry_deleted = accuracy_profile_for_item(5)

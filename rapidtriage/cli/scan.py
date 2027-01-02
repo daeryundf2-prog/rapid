@@ -25,6 +25,7 @@ from ..core.extract import (
 )
 from ..core.files import FileScanError, build_known_good_index_payload, run_files_scan
 from ..core.input_root import resolve_input_root
+from ..core.local_paths import output_conflicts
 from ..core.textnorm import normalize_search_text
 from .helpers import check_output_paths, checked_audit_path, print_json, resolved_path
 
@@ -271,12 +272,15 @@ def handle_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
         except CompareError as exc:
             parser.error(str(exc))
         audit_output = checked_audit_path(parser, output, *compare_paths_input)
+        for target, protected in ((output, compare_paths_input), (audit_output, [*compare_paths_input, output])):
+            if output_conflicts(target, protected):
+                parser.error(f"비교 결과나 감사 기록이 입력 파일이나 다른 출력과 겹치거나 하드 링크입니다: {target}")
         write_result(payload, output)
         write_audit_record(
             audit_output,
             command="compare",
             options={
-                "paths": [str(path) for path in compare_paths_input],
+                "paths": input_names,
                 "left_label": args.left_label,
                 "right_label": args.right_label,
                 "labels": args.label or [],

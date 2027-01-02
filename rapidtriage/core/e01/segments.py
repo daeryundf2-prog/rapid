@@ -14,6 +14,8 @@ from ..image_parts import (
     ewf_image_parts,
     ewf_segment_end,
     ewf_segment_number,
+    same_segment,
+    segment_siblings,
 )
 from .contract import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
@@ -38,8 +40,8 @@ def discover_e01_segments(source_path: Path) -> list[Path]:
     # WHY: EWF: .E01 and .Ex01 sets can share a folder; the length of the extension tells the two schemes apart.
     suffix_length = len(source_path.suffix)
     candidates: dict[Path, int] = {}
-    for candidate in source_path.parent.iterdir():
-        if candidate.stem != source_path.stem or len(candidate.suffix) != suffix_length:
+    for candidate in segment_siblings(source_path):
+        if len(candidate.suffix) != suffix_length:
             continue
         number = ewf_segment_number(candidate)
         if number is None or (number > 99 and not is_ewf_file(candidate)):
@@ -54,7 +56,8 @@ def build_e01_segment_set_profile(source_path: Path, *, max_sections: int | None
     checked = ewf_image_parts(segments, max_sections=max_sections)
     warnings = [note for note in (checked.problem, checked.doubt) if note]
     acquisition_errors = acquisition_error_facts(checked.acquisition, max_sections=max_sections)
-    if source_path.resolve() != segments[0].resolve():
+    selected_first = same_segment(source_path.resolve(), segments[0].resolve())
+    if not selected_first:
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
     return {
         "profile_version": "ewf-segment-set-v1",
@@ -64,7 +67,7 @@ def build_e01_segment_set_profile(source_path: Path, *, max_sections: int | None
         "contiguous": not checked.problem,
         "trailing_segment_count": checked.trailing,
         "readable_segment_count": len(checked.readable),
-        "selected_is_first_segment": source_path.resolve() == segments[0].resolve(),
+        "selected_is_first_segment": selected_first,
         "total_size_bytes": sum(path.stat().st_size for path in segments if path.is_file()),
         "segments": [
             {
@@ -108,7 +111,7 @@ def build_e01_intake_profile(
             "size_bytes": stat_result.st_size,
             "mtime_ns": stat_result.st_mtime_ns,
         }
-    integrity = dict(source_integrity or (describe_source_integrity(resolved) if exists else {}))
+    integrity = dict(source_integrity or (describe_source_integrity(resolved, max_hash_bytes=max_hash_bytes) if exists else {}))
     segment_profile = dict(
         segment_set_profile
         or (
@@ -127,6 +130,10 @@ def build_e01_intake_profile(
     )
     readable = exists and supported_extension and bool(ewf_header_number(resolved, require_section=True))
     source_size = int(stat_payload.get("size_bytes") or integrity.get("size") or 0)
+    hash_status = integrity.get("hash_status", "not-run")
+    single = segment_profile.get("segment_count") == 1 and segment_profile.get("validation_status") == "sequence-contiguous"
+    if hash_status == "computed" and not single:
+        hash_status = "selected-segment-only"
     profile: dict[str, object] = {
         "profile_version": "e01-intake-profile-v1",
         "checklist_item": 1,
@@ -150,15 +157,17 @@ def build_e01_intake_profile(
         "segment_set_profile": segment_profile,
         "hash_feasibility": {
             "preflight_hash_algorithm": integrity.get("hash_algorithm", "sha256"),
-            "preflight_hash_status": integrity.get("hash_status", "not-run"),
+            "preflight_hash_status": hash_status,
             "preflight_sha256": integrity.get("sha256"),
             "max_preflight_hash_bytes": max_hash_bytes,
             "source_size_bytes": source_size,
-            "full_hash_feasible_in_preflight": bool(exists and source_size <= max_hash_bytes),
+            "full_hash_feasible_in_preflight": bool(single and exists and source_size <= max_hash_bytes),
             "full_image_hash_required_before_report": True,
             "acquisition_hash_warning": (
                 "Full source hash was computed in preflight."
-                if integrity.get("hash_status") == "computed"
+                if hash_status == "computed"
+                else "Only the selected segment was hashed. Attach an acquisition/full-image hash before report-grade use."
+                if hash_status == "selected-segment-only"
                 else "Attach an acquisition/full-image hash before report-grade use."
             ),
         },

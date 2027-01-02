@@ -136,7 +136,7 @@ class ParserVersionReuseTests(unittest.TestCase):
         for module, older, kind in (("journald", "journald-v2", "linux-journald"), ("unified_log", "unified-log-v1", "macos-unified-log")):
             with self.subTest(module=module):
                 self.assertNotIn(older, parser_versions()[kind][f"rapidtriage.artifacts.{module}:parser_version"].split())
-        with mock.patch("rapidtriage.core.run.stage_reuse.OFFICE_SEARCH_TEXT_VERSION", "shared-values-and-revision-fields-v2"):
+        with mock.patch("rapidtriage.core.run.stage_reuse.OFFICE_SEARCH_TEXT_VERSION", "shared-values-and-revision-fields-v3"):
             self.assertNotEqual(bindings(kinds)["docs"], current["docs"])
 
     def test_resume_reads_a_linux_log_of_an_older_reader_again(self) -> None:

@@ -25,7 +25,7 @@ def register_search_commands(sub: argparse._SubParsersAction) -> None:
             """
         ),
     )
-    timeline.add_argument("root", nargs="?", default=".", help="Directory to scan (default: current directory)")
+    timeline.add_argument("root", nargs="?", help="Directory to scan (default: current directory)")
     timeline.add_argument("--input-kind", choices=SUPPORTED_INPUT_ROOT_KINDS, help="Override input root kind")
     timeline.add_argument("--files", action="append", help="Path to a rapidtriage files JSON output (repeatable)")
     timeline.add_argument("--docs", action="append", help="Path to a rapidtriage docs JSON output (repeatable)")

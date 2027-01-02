@@ -64,7 +64,7 @@ class ResumeCorrectionTests(unittest.TestCase):
         ):
             with self.subTest(name=name, rule=rule):
                 now = bindings(rule)
-                with mock.patch.dict(STAGE_REVISIONS, {name: 1}):
+                with mock.patch.dict(STAGE_REVISIONS, {name: 2 if name == "timeline" else 1}):
                     before = bindings(rule)
                 self.assertEqual({stage for stage in now if now[stage] != before[stage]}, expected)
 

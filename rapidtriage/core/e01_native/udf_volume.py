@@ -324,6 +324,14 @@ class UdfVolume(DiscVolume):
             raise FatEntryError(OUT_OF_VOLUME)
         return start + block
 
+    def _runs_past_partition(self, first: int, length: int) -> bool:
+        """Whether an extent that begins in a partition ends behind it. Bytes of another partition are never part of the file."""
+        end = first + self.clusters_for(length)
+        past = any(start <= first < start + size < end for start, size in self._partitions.values())
+        if past and any(first < start < end for start, _size in self._partitions.values()):
+            raise FatEntryError(OUT_OF_VOLUME)
+        return past
+
     def _metadata_place(self, block: int, reference: int) -> int:
         """UDF 2.50 section 2.2.10: the blocks of the metadata file, one after another, are the partition."""
         for start, length in self._metadata.get(reference, ()):
@@ -391,8 +399,10 @@ class UdfVolume(DiscVolume):
         else:
             try:
                 extents = []
-                for extent in self._extents(descriptors, kind, reference):
-                    extents.append(extent)
+                for first, length in self._extents(descriptors, kind, reference):
+                    extents.append((first, length))
+                    # WHY: evidence: the stated partition or file size is wrong. The bytes in the image are kept, and the file is marked.
+                    node.past_partition |= first is not None and self._runs_past_partition(first, length)
                     if len(extents) > _MAX_EXTENTS:
                         raise FatEntryError(INVALID_ENTRY)
                 node.extents = tuple(extents)
@@ -427,6 +437,8 @@ class UdfVolume(DiscVolume):
         if (former := self._content_of.get(place)) is not None:
             node.size, node.extents, node.inline, node.inline_offset = former.size, former.extents, former.inline, former.inline_offset
             node.content_error = former.content_error
+            node.interleave = former.interleave
+            node.past_partition = former.past_partition
         return node
 
     def fill_from(self, earlier: Iterable[UdfVolume], listed: Mapping[str, DiscNode]) -> None:
