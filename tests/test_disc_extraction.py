@@ -525,6 +525,21 @@ class IsoTests(DiscCase):
         self.extract(disc.image())
         self.assertEqual(self.files(), {"자료/계획.pptx": PLAN, "memo.txt": MEMO})
 
+    def test_a_file_cannot_run_into_the_bytes_after_its_iso_session(self) -> None:
+        for earlier in (False, True):
+            with self.subTest(earlier=earlier):
+                disc = IsoDisc("DISC", root_first=True)
+                disc.session({"other": MEMO, "data": b"A" * BLOCK})
+                at = disc.data.index("data;1".encode("utf-16-be")) - 33
+                disc.data[at + 10 : at + 18] = struct.pack("<I", BLOCK + 3) + struct.pack(">I", BLOCK + 3)
+                disc.data += b"NEW".ljust(BLOCK, b".")
+                if earlier:
+                    disc.session({"other": MEMO})
+                self.extract(disc.image())
+                self.assertEqual(self.files(), {"other": MEMO})
+                row = next(row for row in self.rows() if row["source_path"] == "data")
+                self.assertEqual((row["status"], row["reason"]), ("skipped", "fat_out_of_volume"))
+
     def test_an_unfinished_multi_extent_file_is_named_even_in_an_earlier_session(self) -> None:
         for last, earlier in ((False, False), (True, False), (False, True)):
             with self.subTest(last=last, earlier=earlier):

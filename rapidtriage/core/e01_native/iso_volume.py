@@ -214,6 +214,11 @@ class IsoVolume(DiscVolume):
     def _node(self, record: bytes, offset: int, extents: list[Extent]) -> DiscNode:
         flags = record[25]
         name = (_text if flags & _DIRECTORY else file_name)(record[33 : 33 + record[32]], self._joliet)
+        assert self._root is not None
+        stated, latest_end = self._stated_ends.get(self._root.first_cluster, (0, 0))
+        error = BROKEN_CHAIN if flags & _MORE_EXTENTS else ""
+        if stated and any((block or 0) * SECTOR + length > latest_end for block, length in extents):
+            error = OUT_OF_VOLUME
         return DiscNode(
             name=name or "_",
             is_dir=bool(flags & _DIRECTORY),
@@ -223,7 +228,7 @@ class IsoVolume(DiscVolume):
             attributes=(flags & _HIDDEN) << 1 | (ATTR_DIRECTORY if flags & _DIRECTORY else 0),
             modified=_time(record[18:25]),
             extents=tuple(extents),
-            content_error=BROKEN_CHAIN if flags & _MORE_EXTENTS else "",
+            content_error=error,
         )
 
     def _earlier_states(self) -> Generator[None, None, None]:
