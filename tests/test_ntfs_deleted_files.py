@@ -150,6 +150,37 @@ class NativeDeletedFileTests(unittest.TestCase):
             {"Users/carol/Documents/같은 이름.txt": False, f"_deleted_mft/{self.twin}-같은 이름.txt": True},
         )
 
+    def test_the_indexed_copy_keeps_its_record_when_saved_versions_share_a_name_and_time(self) -> None:
+        builder = gen.VolumeBuilder()
+        folder = builder.makedirs("문서")
+        name = "보고서.txt"
+        first = builder.add_file(folder, name, b"aaa", deleted=True)
+        second = builder.add_file(folder, name, b"bbb", deleted=True)
+        created, _, changed, accessed = builder.entries[second].times
+        builder.entries[second].times = (created, builder.entries[first].times[1], changed, accessed)
+        builder.stale_index.append((first, gen.Link(folder, name)))
+        replaced = builder.add_file(folder, "교체.txt", b"old", deleted=True)
+        current = builder.add_file(folder, "교체.txt", b"new")
+        builder.stale_index.append((replaced, gen.Link(folder, "교체.txt")))
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "disk.raw"
+            image.write_bytes(builder.build_volume())
+            root = extract_raw_image_to_directory(image, Path(tmp) / "stage", tool_resolver=no_tools).extract_dir
+            payload = run_files_scan(root, inventory_all_files=True)
+            rows = [*payload["candidates"], *payload["inventory"]]
+            found = {
+                Path(row["path"]).read_bytes(): (row["is_deleted"], row["recovery"].get("mft_ref"), row["fs_created_at"])
+                for row in rows if row["relative_path"].startswith("문서/")
+            }
+            self.assertEqual(
+                found,
+                {
+                    b"aaa": (True, first, iso(builder.entries[first].times[0])),
+                    b"old": (True, replaced, iso(builder.entries[replaced].times[0])),
+                    b"new": (False, current, iso(builder.entries[current].times[0])),
+                },
+            )
+
     def test_the_original_path_names_each_folder_that_is_still_known(self) -> None:
         docs = "Users/carol/Documents"
         expected = {
