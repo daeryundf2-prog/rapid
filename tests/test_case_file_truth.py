@@ -21,7 +21,12 @@ from rapidtriage.core.case_db.earlier_decisions import ANSWER_TABLE, record_answ
 from rapidtriage.core.case_db.row_templates import keep_row_templates
 from rapidtriage.core.case_db.run_search_rows import create_row_indexes
 from rapidtriage.core.case_db.schema import apply_schema
-from rapidtriage.core.case_package import PackageStopped, stale_hash
+from rapidtriage.core.case_package import (
+    PackageStopped,
+    image_notes,
+    recorded_parts,
+    stale_hash,
+)
 from rapidtriage.core.case_package.databases import (
     database_problem,
     is_database,
@@ -327,6 +332,23 @@ def test_a_mismatch_stays_one_when_the_file_cannot_be_compared(pc: Pc, tmp_path:
     result = _import(there, _changed(_sent(here, case, tmp_path)[0], tmp_path / "x.rapidcase", differs))["result"]
     [item] = _ok(there.get(f"/api/cases/{result['case_id']}"))["case"]["evidence"]
     assert item["hash_status"] == "mismatched" and item["hash_message"].startswith("값이 다름. ") and "확인하지 못했습니다" in item["hash_message"]
+
+
+def test_a_matching_first_part_does_not_clear_a_missing_or_short_second_part() -> None:
+    first, second = "사건.001", "사건.002"
+    item = {"source_type": "raw", "original_path": first, "hash_status": "computed", "hash_sha256": "a" * 64}
+    rows = [
+        {"path": first, "sha256": item["hash_sha256"]},
+        {"path": second, "size": 2**32, "sha256": None, "hash_status": "deferred-large-source"},
+    ]
+    recorded = recorded_parts({"source": {"source_integrity": rows}})
+    first_only = {first: (2**32, "a" * 64)}
+    for parts, reason in ((first_only, "사건 파일에 없음"), ({**first_only, second: (1024, "b" * 64)}, "크기가 다름")):
+        assert any(second in note and reason in note for note in image_notes(parts, recorded))
+        assert second in stale_hash(item, [], parts, "", recorded)
+
+    complete = {**first_only, second: (2**32, "b" * 64)}
+    assert stale_hash(item, [], complete, "", recorded) == ""
 
 
 def test_the_result_of_an_e01_stands_for_all_of_its_files() -> None:
