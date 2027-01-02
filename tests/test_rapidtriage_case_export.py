@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.cli import build_parser, main
-from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.case_db import CaseDatabaseError, open_case_database
 from rapidtriage.core.case_export import (
     CASE_UCO_CONTEXT,
     CASE_UCO_EXPORT_VERSION,
@@ -370,6 +370,14 @@ class RapidTriageCaseExportTests(unittest.TestCase):
 
             with self.assertRaises(CaseExportError):
                 export_case_uco_jsonld(database, case_id="CASE-MISSING")
+
+    def test_export_refuses_a_different_case_number_with_the_same_stored_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            database = open_case_database(Path(tmp_dir) / "case.db")
+            database.create_case(case_id="2026/1")
+            with self.assertRaisesRegex(CaseDatabaseError, "2026/1"):
+                export_case_uco_jsonld(database, case_id="2026#1")
+            self.assertFalse((database.path.parent / "report").exists())
 
     def test_both_exports_preserve_database_and_sidecars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -13,12 +13,19 @@ from .base import CaseDatabaseError, normalize_identifier
 _GIVEN_KEY = "given_case_id:"
 
 
-def stored_case_id(connection: sqlite3.Connection, given: str, name: str | None = None) -> str:
+def lookup_case_id(connection: sqlite3.Connection, given: str) -> str:
+    """Resolve a case already in the database, including a spaced spelling of a canonical ID."""
+    return stored_case_id(connection, given, allow_spaces=True)
+
+
+def stored_case_id(connection: sqlite3.Connection, given: str, name: str | None = None, *, allow_spaces: bool = False) -> str:
     """The ID of the case ``given`` means, made or not; refused when another ID was given for the case stored under it.
 
     ``name``: the case name that came with ``given``, if any."""
     given = given.strip()
     normalized = normalize_identifier(given, fallback="case")
+    if given == normalized and not name:
+        return normalized
     case = connection.execute("SELECT name FROM case_record WHERE case_id = ?", (normalized,)).fetchone()
     if case is None:
         return normalized
@@ -32,6 +39,8 @@ def stored_case_id(connection: sqlite3.Connection, given: str, name: str | None 
     else:
         known_as = str(recorded[0])
         accepted = given == known_as or (given == normalized and (not name or same_name))
+    if allow_spaces and known_as == normalized and "-".join(given.split()) == normalized:
+        return normalized
     if not accepted:
         raise CaseDatabaseError(
             f"사건 번호 '{given}'는 이미 있는 사건 '{known_as}'({case[0]})와 같은 번호 '{normalized}'로 저장됩니다. "
