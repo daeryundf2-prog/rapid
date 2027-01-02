@@ -9,6 +9,7 @@ import importlib.metadata
 import io
 import itertools
 import os
+import stat
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -450,6 +451,20 @@ def image_parts(image: Path) -> ImageParts:
     from ..e01 import discover_e01_segments
 
     return ewf_image_parts(discover_e01_segments(image)) if is_ewf_file(image) else raw_image_parts(discover_split_image_parts(image))
+
+
+def check_image_outputs(image: Path, outputs: Sequence[Path]) -> None:
+    """Check all destinations before the first write, including paths removed on a failed extraction."""
+    parts = None
+    for path in outputs:
+        try:
+            target = path.lstat()
+        except FileNotFoundError:
+            continue
+        if parts is None:
+            parts = image_parts(image).found
+        if not stat.S_ISREG(target.st_mode) or target.st_nlink > 1 or any(path.samefile(part) for part in parts):
+            raise NativeImageError(f"출력 파일이 원본과 겹치거나 링크입니다. 다른 출력 위치를 선택하세요: {path}")
 
 
 def later_part_refusal(path: Path) -> str:

@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -29,7 +30,7 @@ from rapidtriage.core.e01_native.ntfs_named_streams import recover_named_streams
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
 from rapidtriage.core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata_native
-from tests.ewf_writer import write_e01
+from tests.ewf_writer import CHUNK, ewf_segments, write_e01
 from tests.ntfs_volume_gen import (
     BASE_TIME,
     CLUSTER,
@@ -355,10 +356,29 @@ class ValidDataLengthTests(unittest.TestCase):
         data = table + media[table : table + RECORD].index(b"\x80\0\0\0")
         struct.pack_into("<q", media, data + 0x38, 25 * RECORD)
         disk.write_bytes(media)
-        write_e01(self.temp / "disk.E01", bytes(media))
+        ewf = self.temp / "disk.E01"
+        write_e01(ewf, bytes(media))
+        if e01_native.media.pyewf is None:
+            class SyntheticHandle(io.BytesIO):
+                def open(self, paths: list[str]) -> None:
+                    assert [Path(path) for path in paths] == [ewf.resolve()]
+                    assert ewf.read_bytes() == ewf_segments(bytes(media))[0]
+                    self.write(media)
+                    self.seek(0)
+
+                def get_chunk_size(self) -> int:
+                    return CHUNK
+
+                def get_media_size(self) -> int:
+                    return len(media)
+
+            binding = SimpleNamespace(get_version=lambda: "synthetic", handle=SyntheticHandle)
+            decoder = patch.object(e01_native.media, "pyewf", binding)
+            decoder.start()
+            self.addCleanup(decoder.stop)
         for image, extract, status in (
             (disk, extract_raw_image_to_directory, RAW_IMAGE_STAGE_STATUS_NAME),
-            (self.temp / "disk.E01", extract_e01_to_directory, E01_STAGE_CHECKPOINT_NAME),
+            (ewf, extract_e01_to_directory, E01_STAGE_CHECKPOINT_NAME),
         ):
             with self.subTest(image.name):
                 stage = self.temp / f"stage-{image.suffix}"

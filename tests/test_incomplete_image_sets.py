@@ -439,6 +439,8 @@ class EwfSetTests(SetCase):
         self.assertIn("disk.E02", media_hash["reason"])
 
 
+# The extraction functions bind shutil.which as a default argument at import time.
+@mock.patch.dict("os.environ", PATH="")
 class StatedCauseTests(SetCase):
     def cause(self, source: Path) -> str:
         with self.assertRaises(RunModeError) as raised:
@@ -459,7 +461,7 @@ class StatedCauseTests(SetCase):
         for name, code in (
             ("cut.E01", INCOMPLETE_IMAGE), ("part.E01", INCOMPLETE_IMAGE), ("other.001", INCOMPLETE_IMAGE), ("whole.E01", UNSUPPORTED_FILESYSTEM),
         ):
-            with self.subTest(name), mock.patch("shutil.which", return_value=None):
+            with self.subTest(name):
                 self.needs_reader(name)
                 self.assertEqual(self.cause(self.base / name), code)
 
@@ -477,12 +479,11 @@ class StatedCauseTests(SetCase):
             table[510:512] = b"\x55\xaa"
             disk = bytes(table) + readable + bytes(volume)
             for image, data in (("volume.dd", bytes(volume)), ("disk.dd", disk), ("disk.E01", ewf_segments(disk + bytes(-len(disk) % CHUNK), chunks_per_segment=4096)[0])):
-                with self.subTest(name, image=image), mock.patch("shutil.which", return_value=None):
+                with self.subTest(name, image=image):
                     self.needs_reader(image)
                     (self.base / image).write_bytes(data)
                     self.assertEqual(self.cause(self.base / image), ENCRYPTED_VOLUME)
-            with mock.patch("shutil.which", return_value=None):
-                summary = run_triage_mode(self.base / "disk.dd", mode="fraud", output_dir=self.base / f"out-{name}", e01_partition_start_sector=2048)
+            summary = run_triage_mode(self.base / "disk.dd", mode="fraud", output_dir=self.base / f"out-{name}", e01_partition_start_sector=2048)
             self.assertIn(f"{name}(암호화)", build_case_report_markdown(run_summary=summary, case_payload={}, submission_manifest={}))
 
 

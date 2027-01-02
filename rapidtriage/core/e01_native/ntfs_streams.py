@@ -61,26 +61,41 @@ def _file_names(attributes: list[_Attribute]) -> Iterator[tuple[int, str]]:
 class NtfsMetadataStreams(NtfsVolumeFacts):
     """Opens and copies single streams of the volume by MFT record number."""
 
-    def record(self, number: int) -> list[_Attribute]:
+    def _record(self, number: int) -> bytes:
         record = apply_fixups(self.read_mft(number * self.record_size, self.record_size))
         if record is None:
             raise NativeImageError(f"MFT 레코드 #{number}가 올바른 FILE 레코드가 아닙니다")
-        return list(record_attributes(record))
+        return record
+
+    def record(self, number: int) -> list[_Attribute]:
+        return list(record_attributes(self._record(number)))
 
     def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
         """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
-        attributes = self.record(number)
+        base = self._record(number)
+        attributes = list(record_attributes(base))
         listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
         if listing is not None:
             size = min(listing.data_size(), _MAX_ATTRIBUTE_LIST_BYTES)
             content = listing.value() if listing.resident else self._read_runs(listing.runs(), 0, size)
-            for extension in sorted(self._extension_records(content, name) - {number}):
-                attributes += self.record(extension)
+            base_ref = number | (int.from_bytes(base[0x10:0x12], "little") << 48)
+            for reference in sorted(self._extension_records(content, name)):
+                extension = reference & _RECORD_NUMBER_MASK
+                if extension == number:
+                    continue
+                other = self._record(extension)
+                if (
+                    not other[0x16] & 1
+                    or int.from_bytes(other[0x10:0x12], "little") != reference >> 48
+                    or int.from_bytes(other[0x20:0x28], "little") != base_ref
+                ):
+                    raise NativeImageError(f"MFT 레코드 #{number}의 확장 레코드 #{extension}가 삭제되었거나 다른 파일을 가리킵니다")
+                attributes += record_attributes(other)
         parts = [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
         resident = next((a for a in parts if a.resident), None)
         if resident is not None:
             value = resident.value()
-            return NtfsStream(len(value), len(value), value, ())
+            return NtfsStream(resident.data_size(), len(value), value, ())
         if not parts:
             return None
         parts.sort(key=lambda part: part.first_cluster())
@@ -111,7 +126,7 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
                 break
             entry_name = listing[offset + name_offset : offset + name_offset + 2 * name_length]
             if type_code == _ATTR_DATA and ntfs_name(entry_name) == name:
-                found.add(int.from_bytes(listing[offset + 16 : offset + 22], "little"))
+                found.add(int.from_bytes(listing[offset + 16 : offset + 24], "little"))
             offset += length
         return found
 
@@ -196,6 +211,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         """``(stream offset, bytes)`` in order; a reason instead of the bytes ends an unreadable stream."""
         if stream.content is not None:
             yield 0, stream.content
+            if len(stream.content) < stream.size:
+                yield len(stream.content), "MFT 속성에 기록된 내용이 스트림 크기보다 짧습니다"
             return
         offset = 0
         for lcn, count in stream.runs:

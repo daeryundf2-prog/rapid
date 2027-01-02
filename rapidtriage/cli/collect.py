@@ -13,6 +13,7 @@ from ..core.cloud_api import CloudApiCollectionError, run_cloud_api_collection
 from ..core.collect_plan import CollectPlanError, build_collect_plan, run_collect_export
 from ..core.docs import write_result
 from ..core.e01_native import NativeImageError
+from ..core.e01_native.media import check_image_outputs
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.input_root import resolve_input_root
 from ..core.ntfs_logfile import (
@@ -22,6 +23,7 @@ from ..core.ntfs_logfile import (
         iter_logfile_rows,
 )
 from ..core.ntfs_metadata import (
+        NTFS_MANIFEST_NAME,
         NTFSMetadataError,
         extract_ntfs_metadata,
         extract_ntfs_metadata_native,
@@ -393,13 +395,21 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
         return 1 if payload["status"] == "partial" else 0
 
 
+_TRANSACTIONS_NAME = "LogFile-transactions.jsonl"
+
+
 def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         output_dir = resolved_path(args.output_dir)
         try:
             image = resolved_path(args.image)
+            manifest = output_dir / NTFS_MANIFEST_NAME
+            outputs = [manifest, audit_path_for(manifest)]
+            if args.parse:
+                outputs.append(output_dir / _TRANSACTIONS_NAME)
+            check_image_outputs(image, outputs)
             if image.is_file() and is_logfile(image):
                 output_dir.mkdir(parents=True, exist_ok=True)
-                payload = {**raw_logfile_manifest(image), "manifest_path": str(output_dir / "rapidtriage-ntfs-meta.json")}
+                payload = {**raw_logfile_manifest(image), "manifest_path": str(manifest)}
             else:
                 extract = extract_ntfs_metadata_native if missing_ntfs_metadata_tools() else extract_ntfs_metadata
                 payload = extract(
@@ -452,7 +462,7 @@ def _parse_ntfs_logfile(path: Path, boot: Path | None, output_dir: Path) -> dict
     if boot is not None:
         with boot.open("rb") as handle:
             cluster_size = boot_sector_cluster_size(handle.read(512))
-    rows_path = output_dir / "LogFile-transactions.jsonl"
+    rows_path = output_dir / _TRANSACTIONS_NAME
     with rows_path.open("w", encoding="utf-8", errors=PLAIN_ERRORS) as output:
         for row in iter_logfile_rows(path, cluster_size=cluster_size, scan=scan):
             output.write(json.dumps(row, ensure_ascii=False) + "\n")

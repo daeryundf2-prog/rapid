@@ -29,7 +29,7 @@ from ..extraction_failures.fat_listing import (
 )
 from .damaged_files import FOLDER, TABLE, TABLE_COPY, DamagedContent
 from .disc_sessions import open_udf_disc
-from .disc_volume import DiscVolume
+from .disc_volume import DiscNode, DiscVolume
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
     BROKEN_CHAIN,
@@ -144,12 +144,12 @@ class _FatWalk:
         self.on_progress = on_progress
         self.log = log
         self.damaged = damaged
-        self.claims = ClusterMap(volume.last_cluster)
+        self.claims = volume.live_clusters
         self.live: dict[int, tuple[object, str]] = {}
         """``_identity`` and path of each existing file and folder by its first cluster."""
         self.deleted: deque[tuple[FatNode, str, bool]] = deque()
         """Deleted entries still to recover: the entry, its folder, and whether that folder is an orphan."""
-        self.queued = 0
+        self.queued_offsets: set[int] = set()
         self.recovered: list[dict[str, object]] = []
         self.skipped: list[dict[str, object]] = []
 
@@ -180,8 +180,10 @@ class _FatWalk:
             self.skipped.append(row)
 
     def _remember_deleted(self, node: FatNode, parent: str, *, orphan: bool = False) -> None:
-        if self.queued < self.stats["file_limit"]:
-            self.queued += 1
+        if node.entry_offset in self.queued_offsets:
+            return
+        if len(self.queued_offsets) < self.stats["file_limit"]:
+            self.queued_offsets.add(node.entry_offset)
             self.deleted.append((node, parent, orphan))
         else:
             self.stats["truncated"] += 1
@@ -317,7 +319,7 @@ class _FatWalk:
             for cluster, foreign in sorted(orphans, key=lambda orphan: orphan[0] in inner):
                 if foreign:
                     self._list_foreign(cluster)
-                elif listed.claim(cluster, 1):
+                elif self.volume.cluster_offset(cluster) not in self.queued_offsets and listed.claim(cluster, 1):
                     self._list_orphan(cluster)
                     self._recover_queued(listed)
         except FatEntryError as exc:
@@ -402,6 +404,9 @@ class _FatWalk:
         return f"{node.segment}-{_safe_component(node.name)}"
 
     def _deleted_file(self, node: FatNode, source: str, *, orphan: bool) -> None:
+        if isinstance(node, DiscNode) and node.content_error:
+            self._skip(node.content_error, source, node)
+            return
         content: Iterable[bytes] = ()
         size, method = 0, "empty"
         if node.size and not node.first_cluster:

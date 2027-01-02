@@ -18,6 +18,8 @@ from rapidtriage.core.e01 import extract_e01_to_directory
 from rapidtriage.core.e01.native_extraction import native_recovered_manifest
 from rapidtriage.core.e01_native import NativeImageError
 from rapidtriage.core.e01_native.disc_sessions import open_udf_disc
+from rapidtriage.core.e01_native.iso_volume import IsoVolume
+from rapidtriage.core.e01_native.media import RawMediaHandle
 from rapidtriage.core.evidence import identify_evidence
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.run.input_preparation import prepare_run_input_root
@@ -148,6 +150,17 @@ class UdfTests(DiscCase):
             with self.subTest(found):
                 self.assertEqual(self.end_of(whole[:size]), found)
                 self.assertEqual(self.files(), files)
+
+    def test_a_file_cannot_continue_into_bytes_after_its_partition(self) -> None:
+        disc = UdfDisc("RW", rewritable=True)
+        body = b"A" * BLOCK + b"old"
+        disc.stored[body] = 20
+        disc.session({"끝.txt": body, "메모.txt": MEMO})
+        disc.blocks += [bytes(BLOCK)] * (20 - len(disc.blocks)) + [body[:BLOCK]]
+        result = self.extract(disc.image() + b"new".ljust(BLOCK, b"\0"))
+        self.assertEqual(self.files(), {"메모.txt": MEMO})
+        self.assertEqual(result["stats"]["fat_out_of_volume"], 1)
+        self.assertEqual(self.rows()[0]["source_path"], "끝.txt")
 
     def test_random_damage_ends_in_a_result_or_a_refusal(self) -> None:
         clean = self.disc().image()
@@ -349,6 +362,21 @@ class SessionTests(DiscCase):
         self.assertEqual(self.files()["note.txt"], b"second")
         self.assertEqual(self.files()[self.by_status("deleted-earlier-state")["note.txt"]["output_path"]], b"first")
 
+    def test_short_inline_content_is_not_padded_and_reported_as_recorded(self) -> None:
+        disc = BridgeDisc(iso=False, one_partition=True, embed=True)
+        disc.extra = {"메모.txt": 17}
+        disc.session({"keep.txt": PLAN, "메모.txt": b"head"})
+        for deleted in (False, True):
+            with self.subTest(deleted=deleted):
+                if deleted:
+                    disc.session({"keep.txt": PLAN})
+                result = self.extract(disc.image())
+                self.assertEqual(self.files(), {"keep.txt": PLAN})
+                self.assertEqual(result["stats"]["fat_broken_chains"], 1)
+                self.assertEqual(result["stats"]["deleted_recorded_files"], 0)
+                skipped = self.by_status("skipped")["메모.txt"]
+                self.assertEqual((skipped["size"], skipped["deleted"]), (21, deleted))
+
     def test_a_disc_image_in_a_file_is_no_session(self) -> None:
         inner, disc = self.disc(2).image(), BridgeDisc()
         disc.session({"backup.iso": inner, "memo.txt": MEMO})
@@ -498,6 +526,108 @@ class IsoTests(DiscCase):
         disc.session({"자료": {"계획.pptx": PLAN}, "memo.txt": MEMO})
         self.extract(disc.image())
         self.assertEqual(self.files(), {"자료/계획.pptx": PLAN, "memo.txt": MEMO})
+
+    def test_broken_continuation_does_not_hide_an_intact_earlier_file(self) -> None:
+        disc = IsoDisc("DISC")
+        disc.session({"data": PLAN})
+        disc.session({"data": PLAN})
+        at = disc.data.rindex("data;1".encode("utf-16-be")) - 33
+        disc.data[at + 25] |= 0x80
+        self.extract(disc.image())
+        skipped, older = self.rows()
+        self.assertEqual(skipped["reason"], "fat_broken_chains")
+        self.assertEqual(older["status"], "deleted-earlier-state")
+        self.assertEqual(self.files()[older["output_path"]], PLAN)
+
+    def test_middle_session_with_a_disc_relative_end_excludes_padding(self) -> None:
+        disc = IsoDisc("DISC", size_of_disc=True, root_first=True)
+        disc.session({"other": MEMO})
+        disc.session({"data": b"A" * BLOCK})
+        at = disc.data.index("data;1".encode("utf-16-be")) - 33
+        disc.data[at + 10 : at + 18] = struct.pack("<I", BLOCK + 3) + struct.pack(">I", BLOCK + 3)
+        disc.data += b"NEW".ljust(BLOCK, b".")
+        disc.session({"other": MEMO})
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"other": MEMO})
+        row = next(row for row in self.rows() if row["source_path"] == "data")
+        self.assertEqual(row["reason"], "fat_out_of_volume")
+
+    def test_an_empty_file_needs_no_data_block(self) -> None:
+        disc = IsoDisc("DISC")
+        disc.session({"empty": b""})
+        at = disc.data.index("empty;1".encode("utf-16-be")) - 33
+        disc.data[at + 2 : at + 10] = b"\xff" * 8
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"empty": b""})
+
+    def test_a_large_interleaved_file_is_listed_without_expanding_every_unit(self) -> None:
+        disc = IsoDisc("DISC", root_first=True)
+        disc.session({"data": b"A" * BLOCK + b"B" * BLOCK + b"C" * BLOCK})
+        at = disc.data.index("data;1".encode("utf-16-be")) - 33
+        size = (1 << 31) + 1
+        disc.data[at + 10 : at + 18] = struct.pack("<I", size) + struct.pack(">I", size)
+        disc.data[at + 26 : at + 28] = bytes((1, 1))
+        blocks = (1 << 21) + 21
+        disc.data[16 * BLOCK + 80 : 16 * BLOCK + 88] = struct.pack("<I", blocks) + struct.pack(">I", blocks)
+        source = self.base / "head.iso"
+        source.write_bytes(disc.image())
+        handle = RawMediaHandle(source)
+        self.addCleanup(handle.close)
+        with patch.object(handle, "get_media_size", return_value=blocks * BLOCK), patch.object(
+            IsoVolume, "readable_blocks", return_value=[(0, disc.image())]
+        ):
+            volume = IsoVolume(handle, 0, blocks * BLOCK)
+            node = volume.files_by_session()[0]["data"]
+            self.assertEqual((node.size, node.content_error), (size, ""))
+            self.assertEqual(len(node.extents), 1)
+            pieces = volume._content(node)
+            self.assertEqual((next(pieces), next(pieces)), (b"A" * BLOCK, b"C" * BLOCK))
+
+    def test_interleaved_sections_skip_the_other_files_blocks(self) -> None:
+        disc = IsoDisc("DISC")
+        head = b"A" * BLOCK
+        disc.session({"data": head + b"B" * BLOCK + b"END", "tail": MEMO})
+        at = disc.data.index("data;1".encode("utf-16-be")) - 33
+        disc.data[at + 10 : at + 18] = struct.pack("<I", BLOCK + 3) + struct.pack(">I", BLOCK + 3)
+        disc.data[at + 26 : at + 28] = bytes((1, 1))
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"data": head + b"END", "tail": MEMO})
+        disc.data[at + 25] |= 0x80
+        tail = disc.data.index("tail;1".encode("utf-16-be"))
+        disc.data[tail : tail + 8] = "data".encode("utf-16-be")
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"data": head + b"END" + MEMO})
+
+    def test_a_file_cannot_run_into_the_bytes_after_its_iso_session(self) -> None:
+        for earlier in (False, True):
+            with self.subTest(earlier=earlier):
+                disc = IsoDisc("DISC", root_first=True)
+                disc.session({"other": MEMO, "data": b"A" * BLOCK})
+                at = disc.data.index("data;1".encode("utf-16-be")) - 33
+                disc.data[at + 10 : at + 18] = struct.pack("<I", BLOCK + 3) + struct.pack(">I", BLOCK + 3)
+                disc.data += b"NEW".ljust(BLOCK, b".")
+                if earlier:
+                    disc.session({"other": MEMO})
+                self.extract(disc.image())
+                self.assertEqual(self.files(), {"other": MEMO})
+                row = next(row for row in self.rows() if row["source_path"] == "data")
+                self.assertEqual((row["status"], row["reason"]), ("skipped", "fat_out_of_volume"))
+
+    def test_an_unfinished_multi_extent_file_is_named_even_in_an_earlier_session(self) -> None:
+        for last, earlier, length in ((False, False, BLOCK), (True, False, BLOCK), (False, True, BLOCK), (False, True, 0)):
+            with self.subTest(last=last, earlier=earlier, length=length):
+                disc = IsoDisc("DISC")
+                files = {"data": b"A" * length, "other": MEMO}
+                disc.session(dict(reversed(files.items())) if last else files)
+                at = disc.data.index("data;1".encode("utf-16-be")) - 33
+                disc.data[at + 25] |= 0x80
+                if earlier:
+                    disc.session({"other": MEMO})
+                result = self.extract(disc.image())
+                self.assertEqual(self.files(), {"other": MEMO})
+                self.assertEqual(result["stats"]["errors"], 1)
+                row = next(row for row in self.rows() if row["source_path"] == "data")
+                self.assertEqual((row["status"], row["reason"]), ("skipped", "fat_broken_chains"))
 
     def test_a_damaged_directory_record_costs_only_its_sector(self) -> None:
         names = [f"file {number:02d} of the folder.txt" for number in range(40)]
