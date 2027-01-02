@@ -350,6 +350,34 @@ class WebDataTests(unittest.TestCase):
             db.executescript(script)
             return [record.details for record in reader(CONTEXT)(db, Path("Web Data"))]
 
+    def test_unknown_login_fields_are_distinct_from_zero_and_false(self) -> None:
+        rows = self.rows(
+            """CREATE TABLE logins(times_used, blacklisted_by_user);
+               INSERT INTO logins VALUES ('broken', '0'), (0, 'broken'), (NULL, NULL);""",
+            chromium_autofill.chromium_login_reader,
+        )
+        self.assertEqual(
+            [(r["times_used"], r["blacklisted_by_user"], r["password_stored"]) for r in rows],
+            [(None, False, None), (0, None, None), (None, None, None)],
+        )
+        rows = self.rows(
+            "CREATE TABLE logins(password_value); INSERT INTO logins VALUES (NULL), (zeroblob(0)), (zeroblob(4));",
+            chromium_autofill.chromium_login_reader,
+        )
+        self.assertEqual([r["password_stored"] for r in rows], [None, False, True])
+
+    def test_unknown_form_usage_and_card_presence_stay_unknown(self) -> None:
+        form, card = self.rows(
+            """CREATE TABLE autofill(name, count);
+               INSERT INTO autofill VALUES ('q', 'broken');
+               CREATE TABLE credit_cards(guid, use_count);
+               INSERT INTO credit_cards VALUES ('local', -1);""",
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertIsNone(form["use_count"])
+        self.assertIsNone(card["use_count"])
+        self.assertIsNone(card["card_number_stored"])
+
     def test_autofill_profiles_before_the_addresses_table(self) -> None:
         """autofill_table.h (schema below 113): ``autofill_profiles`` holds one address per row and its
         ``date_modified`` / ``use_date`` are time_t seconds, not the 1601 us of the login database."""

@@ -11,9 +11,11 @@ from ....core.models import ArtifactRecord
 from .form_values import BROWSER_MASKED_PREVIEW, browser_pii_value
 from .row_records import BrowserRowContext, browser_row_record
 from .values import (
+    browser_flag,
     browser_int,
     chromium_time_to_iso,
     column_or_null,
+    column_presence,
     select_columns,
     sqlite_table_columns,
     sqlite_table_exists,
@@ -42,6 +44,11 @@ CHROMIUM_ADDRESS_TOKEN_TYPES = {
 }
 
 
+def _use_count(value: object) -> int | None:
+    count = browser_int(value)
+    return count if count is not None and count >= 0 else None
+
+
 def chromium_login_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
         if not sqlite_table_exists(connection, "logins"):
@@ -53,10 +60,10 @@ def chromium_login_reader(context: BrowserRowContext):
             "federation_url", "date_last_used", "date_password_modified", "date_synced",
         )
         select = ", ".join(column_or_null(columns, name) for name in wanted)
-        password_length = "length(password_value) AS password_length" if "password_value" in columns else "0 AS password_length"
+        password = column_presence(columns, "password_value")
         row_id = "id" if "id" in columns else "rowid"
         records = []
-        for row in connection.execute(f"SELECT {row_id} AS source_rowid, {select}, {password_length} FROM logins ORDER BY date_created, {row_id}"):
+        for row in connection.execute(f"SELECT {row_id} AS source_rowid, {select}, {password} AS password_stored FROM logins ORDER BY date_created, {row_id}"):
             created_at = chromium_time_to_iso(row["date_created"])
             records.append(
                 browser_row_record(
@@ -80,11 +87,11 @@ def chromium_login_reader(context: BrowserRowContext):
                         "date_last_used": webkit_micros_to_iso(row["date_last_used"]),
                         "date_password_modified": webkit_micros_to_iso(row["date_password_modified"]),
                         "date_synced": webkit_micros_to_iso(row["date_synced"]),
-                        "times_used": browser_int(row["times_used"]) or 0,
-                        "blacklisted_by_user": bool(row["blacklisted_by_user"]),
+                        "times_used": _use_count(row["times_used"]),
+                        "blacklisted_by_user": browser_flag(row["blacklisted_by_user"]),
                         "scheme": browser_int(row["scheme"]),
                         "password_type": browser_int(row["password_type"]),
-                        "password_stored": bool(row["password_length"] or 0),
+                        "password_stored": browser_flag(row["password_stored"]),
                         "password_policy": "비밀번호 값은 수집·복호화하지 않음(저장 여부만 기록)",
                     },
                 )
@@ -126,7 +133,7 @@ def chromium_autofill_rows(context: BrowserRowContext, connection: sqlite3.Conne
                 fields={
                     "field_name": name,
                     **browser_pii_value(name, row["value"], default_mask=True),
-                    "use_count": browser_int(row["count"]) or 0,
+                    "use_count": _use_count(row["count"]),
                     "date_created": created_at,
                     "date_last_used": unix_seconds_to_iso(row["date_last_used"]),
                 },
@@ -170,7 +177,7 @@ def edge_autofill_rows(context: BrowserRowContext, connection: sqlite3.Connectio
                     "field_id": field_id,
                     "domain": domain,
                     **value,
-                    "use_count": browser_int(row["count"]) or 0,
+                    "use_count": _use_count(row["count"]),
                     "date_created": created_at,
                     "date_last_used": unix_seconds_to_iso(row["date_last_used"]),
                     "browser_masked_flag": bool(row["is_masked"]),
@@ -199,9 +206,9 @@ def chromium_local_card_rows(
     columns = sqlite_table_columns(connection, "credit_cards")
     wanted = ("guid", "name_on_card", "expiration_month", "expiration_year", "date_modified", "origin", "use_count", "use_date", "nickname", "billing_address_id")
     select = ", ".join(column_or_null(columns, name) for name in wanted)
-    number_length = "length(card_number_encrypted) AS number_length" if "card_number_encrypted" in columns else "0 AS number_length"
+    number = column_presence(columns, "card_number_encrypted")
     records: list[ArtifactRecord] = []
-    for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {number_length} FROM credit_cards ORDER BY rowid"):
+    for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {number} AS number_stored FROM credit_cards ORDER BY rowid"):
         last_four = last_four_by_id.get(str(row["guid"]), "")
         modified_at = unix_seconds_to_iso(row["date_modified"])
         records.append(
@@ -220,10 +227,10 @@ def chromium_local_card_rows(
                     "expiration_month": browser_int(row["expiration_month"]),
                     "expiration_year": browser_int(row["expiration_year"]),
                     "card_number_masked": f"**** **** **** {last_four}" if last_four else "****",
-                    "card_number_stored": bool(row["number_length"] or 0),
+                    "card_number_stored": browser_flag(row["number_stored"]),
                     "card_number_policy": "카드 번호는 수집·복호화하지 않음(마스킹)",
                     "origin": str(row["origin"] or ""),
-                    "use_count": browser_int(row["use_count"]) or 0,
+                    "use_count": _use_count(row["use_count"]),
                     "use_date": unix_seconds_to_iso(row["use_date"]),
                     "date_modified": modified_at,
                 },
@@ -275,7 +282,7 @@ def chromium_server_card_rows(
                     "card_number_stored": False,
                     "card_number_policy": "카드 번호는 수집·복호화하지 않음(마스킹)",
                     "origin": "",
-                    "use_count": browser_int(use_count),
+                    "use_count": _use_count(use_count),
                     "use_date": webkit_micros_to_iso(use_date),
                     "date_modified": None,
                 },
@@ -313,7 +320,7 @@ def chromium_address_rows(context: BrowserRowContext, connection: sqlite3.Connec
                         "guid": guid,
                         "label": str(row["label"] or ""),
                         "record_type": browser_int(row["record_type"]),
-                        "use_count": browser_int(row["use_count"]) or 0,
+                        "use_count": _use_count(row["use_count"]),
                         "use_date": unix_seconds_to_iso(row["use_date"]),
                         "date_modified": unix_seconds_to_iso(row["date_modified"]),
                         "address_fields": tokens.get(guid, []),
@@ -340,7 +347,7 @@ def chromium_address_rows(context: BrowserRowContext, connection: sqlite3.Connec
                     source_row_id=browser_int(row["source_rowid"]),
                     fields={
                         "guid": str(row["guid"] or ""),
-                        "use_count": browser_int(row["use_count"]) or 0,
+                        "use_count": _use_count(row["use_count"]),
                         "use_date": unix_seconds_to_iso(row["use_date"]),
                         "date_modified": unix_seconds_to_iso(row["date_modified"]),
                         "address_fields": fields,

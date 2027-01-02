@@ -191,6 +191,14 @@ def browser_int(value: object) -> int | None:
         return None
 
 
+def browser_flag(value: object) -> bool | None:
+    return {0: False, 1: True}.get(browser_int(value))
+
+
+def column_presence(columns: set[str], name: str) -> str:
+    return f"length({name}) > 0" if name in columns else "NULL"
+
+
 def row_number(value: object) -> int | None:
     """Row id of a table; None for a cell that holds no whole number."""
     return value if isinstance(value, int) else browser_int(value)
