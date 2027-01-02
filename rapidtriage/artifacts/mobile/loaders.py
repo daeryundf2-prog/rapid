@@ -11,18 +11,8 @@ from typing import BinaryIO, TextIO
 from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
-from .detect import (
-    detect_artifact_type,
-)
-from .helpers import (
-    normalize_keys,
-)
-
-# WHY: the export format of Telegram Desktop (export_output_json.cpp, TypeString) gives a single exported chat one of these types.
-TELEGRAM_CHAT_TYPES = (
-    "saved_messages", "replies", "verification_codes", "personal_chat", "bot_chat", "private_group",
-    "private_supergroup", "public_supergroup", "private_channel", "public_channel",
-)
+from .detect import TELEGRAM_CHAT_TYPES, detect_artifact_type
+from .helpers import normalize_keys
 
 
 def csv_encoding(stream: BinaryIO) -> str:
@@ -136,7 +126,11 @@ def _message_rows(chat: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
     origin = {f"chat.{key}": chat[key] for key in ("id", "name", "type") if isinstance(chat.get(key), (str, int))}
     for message in chat["messages"]:  # type: ignore[attr-defined]
         if isinstance(message, Mapping) and CUT_MARK not in message:
-            yield {**origin, **flatten_mapping(message)}
+            row = {**origin, **flatten_mapping(message)}
+            # A text array carries formatting. A string that looks like that array is literal message text.
+            if chat.get("type") in TELEGRAM_CHAT_TYPES and isinstance(message.get("text"), list):
+                row["text"] = message["text"]
+            yield row
 
 
 def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[str, object]:

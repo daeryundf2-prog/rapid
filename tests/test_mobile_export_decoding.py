@@ -283,6 +283,29 @@ class ExportLoadingTests(_Temp):
                 rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(chat))) if r.artifact_type == "mobile-message"]
                 self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_text"]) for r in rows], [(*expected, "hi")])
 
+    def test_telegram_export_keeps_formatted_text_actions_and_media_in_the_chat(self) -> None:
+        rich = ["안녕 ", {"type": "bold", "text": "친구"}, {"type": "text_link", "text": "!", "href": "https://example.test"}]
+        chat = {"id": 7, "type": "private_supergroup", "name": "모임", "messages": [
+            {"id": 11, "type": "message", "from": "봄", "text": rich},
+            {"id": 12, "type": "service", "actor": "여름", "action": "pin_message", "message_id": 11},
+            {"id": 13, "type": "message", "from": "가을", "photo": "photos/풍경.jpg", "text": ""},
+            {"id": 14, "type": "message", "from": "겨울", "file": "files/눈.pdf"},
+            {"id": 15, "type": "message", "from": "봄", "text": '["그대로"]'},
+        ]}
+        for payload in (chat, {"left_chats": {"list": [chat]}}):
+            path = self.write("result.json", json.dumps(payload, ensure_ascii=False))
+            rows = [r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-message"]
+            self.assertEqual([row["message_id"] for row in rows], ["11", "12", "13", "14", "15"])
+            self.assertEqual({(row["service"], row["conversation_id"]) for row in rows}, {("Telegram", "7")})
+            self.assertEqual(rows[0]["message_text"], "안녕 친구!")
+            self.assertEqual(rows[0]["message_text_sha256"], hashlib.sha256("안녕 친구!".encode()).hexdigest())
+            self.assertEqual(rows[0]["raw"]["text"], rich)
+            self.assertEqual((rows[1]["action"], rows[1]["actor"], rows[1]["action_target_message_id"]), ("pin_message", "여름", "11"))
+            self.assertEqual(rows[1]["sender"], "")
+            self.assertEqual(rows[2]["media_reference"], "photos/풍경.jpg")
+            self.assertEqual((rows[3]["sender"], rows[3]["media_reference"]), ("겨울", "files/눈.pdf"))
+            self.assertEqual(rows[4]["message_text"], '["그대로"]')
+
     def test_csv_quoting_bom_and_blank_rows(self) -> None:
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""
         path = self.write("sms.csv", "\ufeffsender,text\r\na,\"one, \"\"two\"\"\r\nthree\"\r\n ,\r\nb,last\r\n")

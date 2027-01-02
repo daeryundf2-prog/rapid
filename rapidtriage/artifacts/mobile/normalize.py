@@ -32,6 +32,7 @@ from .constants import (
 )
 from .detect import (
     detect_chat_service,
+    is_telegram_message,
     message_risk_flags,
     mobile_decimal_location,
     service_family,
@@ -180,7 +181,25 @@ def _deletion(row: Mapping[str, object]) -> str:
 
 def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes | None = None) -> dict[str, object]:
     times = times or ExportTimes(path)
-    text = optional_text(first_value(row, MESSAGE_TEXT_KEYS))
+    telegram = is_telegram_message(row, path)
+    body = first_value(row, MESSAGE_TEXT_KEYS)
+    extra: dict[str, str] = {}
+    if telegram and isinstance(body, list):
+        parts = [part.get("text") if isinstance(part, Mapping) else part for part in body]
+        if all(isinstance(part, str) for part in parts):
+            text = "".join(parts)
+        else:
+            text = ""
+            extra["message_text_status"] = "unreadable-text-entities"
+    else:
+        text = optional_text(body)
+    if telegram and row.get("type") == "service":
+        # On service events id identifies the event and message_id identifies its target.
+        extra.update(
+            action=optional_text(row.get("action")),
+            actor=optional_text(row.get("actor")),
+            action_target_message_id=optional_text(row.get("messageid")),
+        )
     # Participant lists establish membership, not who sent or received this record.
     sender = optional_text(first_value(row, ("sender", "from", "fromphone", "author")))
     if not sender and set(row) == KAKAOTALK_EXPORT_COLUMNS:
@@ -193,15 +212,17 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     server_time = times.named("server_timestamp", first_value(row, SERVER_TIMESTAMP_KEYS))
     disappearing_timer = optional_text(first_value(row, DISAPPEARING_TIMER_KEYS))
     declared_service = optional_text(row.get("service")).strip()
-    if declared_service:
+    if telegram:
+        service = "Telegram"
+    elif declared_service:
         # WHY: The source record identifies the service even when the message mentions another app.
         service = detect_chat_service({"service": declared_service}, Path("")) or declared_service
     else:
         service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
-    message_id = optional_text(first_value(row, MESSAGE_ID_KEYS))
+    message_id = optional_text(row["id"] if telegram else first_value(row, MESSAGE_ID_KEYS))
     edited = first_value(row, EDIT_KEYS)
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
-    media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
+    media_reference = optional_text(first_value(row, ("photo", *MEDIA_REFERENCE_KEYS) if telegram else MEDIA_REFERENCE_KEYS))
     reaction = optional_text(first_value(row, REACTION_KEYS))
     deletion = _deletion(row)
     review_row = {
@@ -220,6 +241,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     extended_messenger_profile = extended_messenger_message_review_profile(**review_row)
     return {
         "event_type": "message",
+        **extra,
         **times.row(row),
         **(server_time if server_time["server_timestamp"] else {}),
         **({"disappearing_timer": disappearing_timer} if disappearing_timer else {}),
