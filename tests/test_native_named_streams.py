@@ -79,6 +79,18 @@ class NamedStreamTests(unittest.TestCase):
         self.assertEqual({(row["inode"], row["attr_id"]) for row in rows}, {(host, 0)})
         self.assertEqual({row["stream_name"]: Path(row["recovered_path"]).read_bytes() for row in rows}, expected)
 
+    def test_a_resident_stream_cannot_extend_past_its_attribute(self) -> None:
+        builder = gen.VolumeBuilder()
+        content = b"abcdefgh"
+        host = builder.add_file(builder.root, "host.txt", b"text", ads={"note": content})
+        image = bytearray(builder.build_volume())
+        start = image.index("note".encode("utf-16-le") + content) - 0x18
+        struct.pack_into("<I", image, start + 0x10, 120)
+        payload = recover_named_streams(NtfsMetadataStreams(io.BytesIO(image)), self.base / "stage")
+        row = next(row for row in payload["streams"] if row["inode"] == host)
+        self.assertEqual((row["status"], row["listing_size"], row["size"]), ("size-mismatch", 120, len(content)))
+        self.assertEqual(Path(row["recovered_path"]).read_bytes(), content)
+
     def test_a_cut_stream_keeps_its_readable_part_and_an_unusual_name_its_file(self) -> None:
         """[MS-FSCC] 2.1: NTFS does not check the UTF-16 units of a name, so an unpaired surrogate is a valid one."""
         builder = gen.VolumeBuilder(5)

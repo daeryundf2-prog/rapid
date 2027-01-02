@@ -80,7 +80,7 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         resident = next((a for a in parts if a.resident), None)
         if resident is not None:
             value = resident.value()
-            return NtfsStream(len(value), len(value), value, ())
+            return NtfsStream(resident.data_size(), len(value), value, ())
         if not parts:
             return None
         parts.sort(key=lambda part: part.first_cluster())
@@ -196,6 +196,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         """``(stream offset, bytes)`` in order; a reason instead of the bytes ends an unreadable stream."""
         if stream.content is not None:
             yield 0, stream.content
+            if len(stream.content) < stream.size:
+                yield len(stream.content), "MFT 속성에 기록된 내용이 스트림 크기보다 짧습니다"
             return
         offset = 0
         for lcn, count in stream.runs:

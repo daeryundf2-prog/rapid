@@ -54,6 +54,8 @@ class _Attribute:
         return decode_runlist(self.raw[int.from_bytes(self.raw[0x20:0x22], "little") :])
 
     def data_size(self) -> int:
+        if self.resident:
+            return int.from_bytes(self.raw[0x10:0x14], "little")
         return int.from_bytes(self.raw[0x30:0x38], "little")
 
     def first_cluster(self) -> int:
