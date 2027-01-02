@@ -134,9 +134,8 @@ def _artifact_events(
                 continue
             timestamp, timezone, source_timezone = normalized
             listed = None
-            if mft_records is not None and artifact_type == "mft-record":
-                listed = mft_records.same_event(artifact_path, details.get("record_number"), timestamp)
-                timestamp = listed[1] if listed else timestamp
+            if mft_records is not None and artifact_type == "mft-record" and timezone == "UTC":
+                listed = mft_records.same_event(artifact_path, details, timestamp)
             if detail_event.get("scope") == "inventory":
                 inventory.add(
                     artifact_type=artifact_type,
@@ -191,7 +190,7 @@ def _artifact_events(
                 "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH)
                 + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
-                "record_key": listed[0] if listed else f"{artifact_path}|{identity}|{element_identity}",
+                "record_key": listed or f"{artifact_path}|{identity}|{element_identity}",
                 "_scope": detail_event.get("scope") or "row",
             }
             if detail_event.get("scope") == "key":

@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from ..files.recorded_times import is_copy_time
-from ..filetime import event_timestamp_utc_ticks, precise_time_value
+from ..filetime import event_timestamp_utc_ticks, filetime_to_iso_7, precise_time_value
 from .context import (
     TIMESTAMP_LIKE_KEY_RE,
     collect_scalar_context,
@@ -315,6 +315,13 @@ def _resolve_field(
                         yield from walk(item, index + 1, item, f"{identity}/{part[:-2]}:{item_identity}")
             return
         child = node.get(part) if isinstance(node, Mapping) else None
+        if part == "timestamps" and isinstance(child, Mapping) and index + 2 == len(parts):
+            # The native MFT reader keeps the last digit in a parallel FILETIME map.
+            raw = node.get("timestamps_filetime")
+            key = parts[-1]
+            ticks = raw.get(key) if isinstance(raw, Mapping) else None
+            if type(ticks) is int and ticks % 10:
+                child = {**child, f"{key}_100ns": filetime_to_iso_7(ticks)}
         if index == len(parts) - 1:
             # A 100 ns sibling (``<field>_100ns``) of the same instant keeps the FILETIME ticks.
             child = precise_time_value(node, part, child)

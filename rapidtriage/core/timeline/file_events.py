@@ -6,6 +6,7 @@ import os
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ..evidence_json import decimal_number
 from ..extraction_failures import is_extraction_root
 from ..filetime import (
     UNDECLARED_WALL_CLOCK_TIMEZONE,
@@ -31,28 +32,22 @@ class ListedMftRecords:
     """The files whose events carry the times of their ``$MFT`` record, so its own row does not repeat them."""
 
     def __init__(self) -> None:
-        self._files: dict[tuple[str, int], tuple[str, tuple[str, ...]]] = {}
+        self._files: dict[tuple[str, int], tuple[str, tuple[int, ...]]] = {}
 
     def add(self, mft_path: str, candidate: Mapping[str, object], record_key: str, times: Sequence[str]) -> None:
         recovery = candidate.get("recovery")
         number = recovery.get("mft_ref") if isinstance(recovery, Mapping) else None
-        if isinstance(number, int) and number < MFT_RECORDS_KEPT:
-            self._files.setdefault((os.path.normcase(mft_path), number), (record_key, tuple(times)))
+        if type(number) is int and 0 <= number < MFT_RECORDS_KEPT:
+            ticks = tuple(tick for time in times if (tick := event_timestamp_utc_ticks(time)[0]) is not None)
+            self._files.setdefault((os.path.normcase(mft_path), number), (record_key, ticks))
 
-    def same_event(self, mft_path: str, number: object, timestamp: str) -> tuple[str, str] | None:
-        """``(record key, timestamp)`` of the file event that already has this time of record ``number``."""
-        if not str(number).isdecimal():
+    def same_event(self, mft_path: str, details: Mapping[str, object], timestamp: str) -> str | None:
+        """File key for a trusted record with the same 100 ns timestamp."""
+        number = decimal_number(str(details.get("record_number")))
+        if details.get("record_number_trusted") is False or number is None:
             return None
-        record_key, times = self._files.get((os.path.normcase(mft_path), int(str(number))), ("", ()))
-        # WHY: the $MFT rows cut a FILETIME timestamp to microseconds; the listing keeps its 100 ns digit.
-        wanted = _microseconds(timestamp)
-        exact = next((time for time in times if _microseconds(time) == wanted), None)
-        return None if exact is None else (record_key, exact)
-
-
-def _microseconds(timestamp: str) -> int | None:
-    ticks = event_timestamp_utc_ticks(timestamp)[0]
-    return None if ticks is None else ticks // 10
+        record_key, times = self._files.get((os.path.normcase(mft_path), number), ("", ()))
+        return record_key if times and event_timestamp_utc_ticks(timestamp)[0] in times else None
 
 
 # --- files / docs ------------------------------------------------------------
@@ -129,7 +124,8 @@ def iter_file_events(
             date_only = is_date_only(raw)
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
                 file_times[path] = timestamp
-            listed.append(timestamp)
+            if timezone == "UTC" and not date_only:
+                listed.append(timestamp)
             yield {
                 "timestamp": timestamp,
                 "timestamp_kind": label,
