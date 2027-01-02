@@ -20,6 +20,13 @@ def _run(folder: Path) -> dict[str, object]:
     return {"command": "run", "root": str(folder), "outputs": {"artifacts_rows": str(output)}}
 
 
+def test_an_invalid_search_cursor_does_not_create_a_case_database(tmp_path: Path) -> None:
+    database = CaseDatabase(tmp_path / "case.db")
+    with pytest.raises(CaseDatabaseError, match="invalid case-search cursor"):
+        database.search_case(case_id="2026/1", keywords="sample", cursor="corrupt")
+    assert not database.path.exists()
+
+
 def test_a_case_id_with_a_space_imports_into_the_normalized_case(tmp_path: Path) -> None:
     summary = _run(tmp_path)
     database = CaseDatabase(tmp_path / "case.db")
