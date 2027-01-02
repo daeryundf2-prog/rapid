@@ -19,6 +19,27 @@ from rapidtriage.core.sqlite_wal import (
 
 
 class RapidTriageSqliteWalPreviewTests(unittest.TestCase):
+    def test_index_creation_keeps_the_unchanged_table_but_a_renamed_column_does_not(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "History"
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    PRAGMA auto_vacuum=OFF;
+                    CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT);
+                    PRAGMA journal_mode=WAL;
+                    PRAGMA wal_autocheckpoint=0;
+                    CREATE INDEX address ON urls(url);
+                    INSERT INTO urls VALUES(1, 'https://example.test/');
+                    ALTER TABLE urls RENAME COLUMN url TO target;
+                    INSERT INTO urls VALUES(2, 'other');
+                """)
+                preview = build_sqlite_wal_preview(database_path=path, tool_resolver=lambda _: None)
+        first, second = [f["page_profile"] for f in preview["wal"]["frames"] if f["page_number"] == 2]
+        self.assertEqual(first["schema_mapping"]["table_name"], "urls")
+        self.assertEqual(first["cell_profile"]["cells"][0]["schema_mapping"]["columns"][1]["name"], "url")
+        self.assertEqual(second["schema_mapping"]["status"], "database-schema-changed")
+        self.assertEqual(preview["recovery_scope"]["schema_mapped_record_count"], 1)
+
     def test_reused_root_in_wal_does_not_inherit_the_old_table_name(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "History"

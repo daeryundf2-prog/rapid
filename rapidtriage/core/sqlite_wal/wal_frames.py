@@ -46,7 +46,6 @@ def parse_sqlite_wal_file(
     """
     database_header = header_profile or {}
     schema_cookie = database_header.get("schema_cookie")
-    transaction_start = 0
     schema_changed = False
     size = wal_path.stat().st_size
     with wal_path.open("rb") as handle:
@@ -81,10 +80,6 @@ def parse_sqlite_wal_file(
             if page_one_header.get("status") == "parsed":
                 database_header = page_one_header
             if page_number == 1 and schema_cookie is not None and page_one_header.get("schema_cookie") != schema_cookie:
-                # A transaction can write other pages before page one, reusing a former table's root.
-                if not schema_changed:
-                    for earlier in frames[transaction_start:]:
-                        earlier["schema_changed"] = True
                 schema_changed = True
             frames.append(
                 {
@@ -107,8 +102,6 @@ def parse_sqlite_wal_file(
                     ),
                 }
             )
-            if commit_db_size:
-                transaction_start = len(frames)
     frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size
     estimated_frame_count = max(0, (size - SQLITE_WAL_HEADER_SIZE) // frame_size) if valid_page_size else 0
     last_commit = max((frame["frame_index"] for frame in frames if frame["is_commit_frame"] and frame["checksum_valid"]), default=0)
@@ -182,6 +175,33 @@ def sqlite_wal_deleted_record_candidate_count(wal_info: dict[str, object]) -> in
     )
 
 
+def _unchanged_roots(frame: dict, tables: dict[int, dict[str, object]]) -> set[int]:
+    """Only a committed sqlite_schema row with the same root, name and full CREATE statement confirms a table."""
+    if not frame.get("committed"):
+        return set()
+    cells = frame.get("page_profile", {}).get("cell_profile") or {}
+    confirmed = set()
+    for cell in cells.get("cells", []):
+        values = cell.get("record_profile", {}).get("values_preview", [])
+        if len(values) != 5 or values[0].get("text_preview") != "table":
+            continue
+        root = values[3].get("value")
+        table = tables.get(root)
+        if not table or values[1].get("text_preview") != table["name"] or values[1].get("truncated"):
+            continue
+        # Text previews may be cut short. The digest covers the complete SQL bytes.
+        sql = values[4]
+        if sql.get("type") != "text":
+            continue
+        digest = sql["sha256"]
+        if not sql["truncated"]:
+            # The main schema hashes UTF-8 even when the database stores UTF-16.
+            digest = hashlib.sha256(sql["text_preview"].encode("utf-8")).hexdigest()
+        if digest == table["sql_sha256"]:
+            confirmed.add(root)
+    return confirmed
+
+
 def annotate_wal_records_with_schema(wal_info: dict[str, object], schema_profile: dict[str, object]) -> dict[str, object]:
     rootpage_map = sqlite_schema_rootpage_map(schema_profile)
     if not rootpage_map:
@@ -189,17 +209,33 @@ def annotate_wal_records_with_schema(wal_info: dict[str, object], schema_profile
     frames = wal_info.get("frames")
     if not isinstance(frames, list):
         return wal_info
-    for frame in frames:
+    # A later page one can also invalidate the earlier frames of its own transaction.
+    changes = {}
+    start = 0
+    for index, frame in enumerate(frames):
         if not isinstance(frame, dict):
             continue
-        if frame.get("schema_changed"):
-            frame["page_profile"]["schema_mapping"] = {"status": "database-schema-changed"}
+        if frame.get("schema_changed") and frame.get("page_number") == 1:
+            changes[start] = _unchanged_roots(frame, rootpage_map)
+        if frame.get("is_commit_frame"):
+            start = index + 1
+
+    confirmed = None
+    for index, frame in enumerate(frames):
+        if not isinstance(frame, dict):
             continue
-        table = rootpage_map.get(int(frame.get("page_number") or 0))
-        if not table:
-            continue
+        confirmed = changes.get(index, confirmed)
         page_profile = frame.get("page_profile")
         if not isinstance(page_profile, dict):
+            continue
+        page_number = int(frame.get("page_number") or 0)
+        if confirmed is not None:
+            frame["schema_changed"] = True
+            if page_number not in confirmed or not frame.get("committed"):
+                page_profile["schema_mapping"] = {"status": "database-schema-changed"}
+                continue
+        table = rootpage_map.get(page_number)
+        if not table:
             continue
         cell_profile = page_profile.get("cell_profile")
         if not isinstance(cell_profile, dict):
