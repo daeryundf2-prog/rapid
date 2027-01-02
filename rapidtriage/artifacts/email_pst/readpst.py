@@ -79,10 +79,18 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
     try:
         body_part = message.get_body(preferencelist=("plain", "html"))
         if body_part is not None and is_named_part(message, body_part):
-            body_part = min(message_body_parts(message), key=lambda part: part.get_content_type() != "text/plain", default=None)
+            bodies = list(message_body_parts(message))
+            # get_body honours the start Content-ID of multipart/related. Keep that selection when it is a body.
+            if body_part not in bodies:
+                body_part = min(bodies, key=lambda part: part.get_content_type() != "text/plain", default=None)
         if body_part is not None:
-            charset = unknown_charset(body_part)
             body = part_text(body_part)
+            if message.is_multipart() and body_part.get_content_type() == "text/plain" and not str(body).strip():
+                alternate = message.get_body(preferencelist=("html",))
+                if alternate is not None and alternate in message_body_parts(message):
+                    body_part = alternate
+                    body = part_text(body_part)
+            charset = unknown_charset(body_part)
             html = body_part.get_content_type() == "text/html"
     except (LookupError, ValueError, AttributeError):
         body = ""

@@ -159,15 +159,17 @@ class BodyTests(unittest.TestCase):
         html = (b"Content-Type: text/html; name=body.html\r\nContent-ID: <main>\r\nContent-Disposition: inline\r\n\r\n"
                 b"<p>meeting https://drive.google.com/file/d/demo</p>")
         other = b"Content-Type: text/plain; name=file.txt\r\nContent-Disposition: attachment\r\n\r\nprivate"
-        for kind, first in ((b"alternative", other), (b"related", html), (b'related; start="<main>"', other)):
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+        empty = b"Content-Type: text/plain\r\n\r\n"
+        for kind, first in ((b"alternative", other), (b"related", html), (b'related; start="<main>"', other),
+                            (b"alternative", empty), (b'related; start="<main>"', empty)):
+            with self.subTest(kind=kind, first=first), tempfile.TemporaryDirectory() as folder:
                 path = Path(folder) / "mail.eml"
                 second = other if first == html else html
                 path.write_bytes(b"Content-Type: multipart/" + kind + b"; boundary=M\r\n\r\n--M\r\n" + first
                                  + b"\r\n--M\r\n" + second + b"\r\n--M--\r\n")
                 source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
                 preview = summarize_email_message(source, 1, source_path=path)
-                self.assertEqual((preview["attachment_count"], len(preview["share_links"])), (2, 1))
+                self.assertEqual((preview["attachment_count"], len(preview["share_links"])), (1 if first == empty else 2, 1))
                 rows, _ = normalize_readpst_tree(path.parent, base={"source_path": "a.pst"})
                 for body in (message_body_summary(source.message)[0], extract_email_text_body(source.message),
                              external_email_body_preview(source.message), rows[0].details["body_preview"]):

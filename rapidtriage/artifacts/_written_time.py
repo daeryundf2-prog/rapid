@@ -48,7 +48,7 @@ _WRITTEN = re.compile(rf"{_DATE}(?:,?\s+(?:at\s+)?|T){_CLOCK}(?:{_ZONE})?", re.I
 _CTIME = re.compile(rf"{_WEEKDAY}(?P<name>{_NAME})\s+(?P<name_day>\d{{1,2}})\s+{_CLOCK}(?:{_ZONE})?\s+(?P<name_year>\d{{4}})", re.IGNORECASE)
 _DATE_CELL = re.compile(_DATE, re.IGNORECASE)
 _CLOCK_CELL = re.compile(rf"{_CLOCK}(?:{_ZONE})?", re.IGNORECASE)
-_MAIL = re.compile(r"(?:[a-z]{3,9},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?\s+[+-]\d{4}(?:\s*\(.*\))?", re.IGNORECASE)
+_MAIL = re.compile(r"(?:[a-z]{3,9},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?\s+[+-]\d{2}:?\d{2}(?:\s*\(.*\))?", re.IGNORECASE)
 _MAX_OFFSET = dt.timedelta(hours=14)
 # WHY: only a timestamp column shows the notation of its file; a message, title or thread name may be a date by chance.
 _TIME_COLUMN = re.compile(

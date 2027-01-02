@@ -47,6 +47,7 @@ NOTATIONS: dict[str, tuple[str, str]] = {
     "15.01.2024 02:30:00 +0100": (INSTANT, ""),
     "Mon, 15 Jan 2024 10:30:00 +0900": (INSTANT, ""),
     "Mon, 15 Jan 2024 10:30:00 +0900 (KST)": (INSTANT, ""),
+    "Mon, 15 Jan 2024 10:30:00 +09:00(KST)": (INSTANT, ""),
     "15 Jan 2024 01:30:00 GMT": (INSTANT, ""),
     "Mon, 15 Jan 24 10:30:00 +0900": (INSTANT, ""),
     "Mon Jan 15 01:30:00 +0000 2024": (INSTANT, ""),
