@@ -35,11 +35,11 @@ from ..doctor import default_app_data_dir
 from .schema import (
     EVENTS,
     FORBIDDEN_NAME_WORDS,
-    HID,
     SCHEMA_VERSION,
     VERSION,
     clean_props,
     clean_value,
+    latency_bucket,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -53,6 +53,7 @@ EVENT_FILE_GLOB = "events-*.jsonl"
 _OFF_VALUES = frozenset({"0", "off", "false", "no", "disabled"})
 _SESSION_ID = re.compile(r"[A-Za-z0-9\-]{8,64}")
 _HID = re.compile(r"[0-9a-f]{16}")
+_EVENT_TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?[0-5]\d)", re.ASCII)
 _PATH_LIKE = re.compile(r"[\\/]|^[A-Za-z]:|^~")
 
 #: ``X-RapidTriage-Session`` of the API request being served (set by the app middleware).
@@ -191,7 +192,7 @@ def privacy_violations(record: Mapping[str, object]) -> list[str]:
     problems: list[str] = []
     props = record.get("props")
     for key, value in (props.items() if isinstance(props, Mapping) else ()):
-        if FORBIDDEN_NAME_WORDS & set(str(key).lower().split("_")):
+        if not FORBIDDEN_NAME_WORDS.isdisjoint(str(key).lower().split("_")):
             problems.append(f"forbidden property name {key}")
         if isinstance(value, str) and _PATH_LIKE.search(value):
             problems.append(f"path-like value in {key}")
@@ -269,19 +270,31 @@ def record(
     return True
 
 
+_EVENT_DECODER = json.JSONDecoder(object_pairs_hook=_unique_object)
+
+
 def _parse_event(line: bytes) -> dict[str, object]:
-    item = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object)
+    item = _EVENT_DECODER.decode(line.decode("utf-8"))
     if not isinstance(item, dict) or not isinstance(item.get("event"), str) or not item["event"]:
         raise ValueError("invalid event")
     stamp = item.get("ts")
-    if not isinstance(stamp, str) or dt.datetime.fromisoformat(stamp).tzinfo is None:
+    if not isinstance(stamp, str) or not _EVENT_TIME.fullmatch(stamp):
         raise ValueError("expected a timestamp with an offset")
+    dt.datetime.fromisoformat(stamp)
     for key in ("install_hid", "session_id", "case_hid", "run_hid"):
         if item.get(key) is not None and not isinstance(item[key], str):
             raise ValueError("invalid event id")
     props = item.get("props", {})
-    if not isinstance(props, dict) or any(isinstance(value, (dict, list)) for value in props.values()):
+    if not isinstance(props, dict):
         raise ValueError("invalid event properties")
+    for value in props.values():
+        if isinstance(value, (dict, list, float)) or (type(value) is int and not 0 <= value <= sys.float_info.max):
+            raise ValueError("invalid property value")
+    # Early schema v1 logs stored these two latencies in milliseconds. Only the bucket may leave the machine.
+    if item["event"] in ("search_results_returned", "timeline_entered") and "latency_ms" in props:
+        if item.get("schema_version") != 1 or type(props["latency_ms"]) is not int or "latency_bucket" in props:
+            raise ValueError("invalid legacy latency")
+        props["latency_bucket"] = latency_bucket(props.pop("latency_ms"))
     return item
 
 
@@ -305,7 +318,7 @@ def valid_export_record(item: Mapping[str, object]) -> bool:
         spec = specs.get(key)
         if spec is None or value is None:
             return False
-        if spec == HID:
+        if spec.kind == "hid":
             if not isinstance(value, str) or not _HID.fullmatch(value):
                 return False
         elif clean_value(spec, value) != value:
