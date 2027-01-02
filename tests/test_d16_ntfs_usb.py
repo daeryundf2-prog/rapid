@@ -368,6 +368,17 @@ class SetupApiTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
+    def test_utf16_headers_and_section_times_are_read_together(self) -> None:
+        for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                raw = (setupapi_section(1, body="장치") + setupapi_section(2)).encode(encoding)
+                self.log.write_bytes(raw)
+                summary, first, last = system.collect_setupapi_usb_artifacts(self.log.parent)
+                self.assertEqual(summary.details["scan_window_bytes"], len(raw))
+                self.assertEqual(first.details["first_install_at"], "2024-03-02T12:34:56.789")
+                self.assertEqual(last.details["setupapi_line_numbers"], [6])
+                self.assertEqual(last.details["serial_number"], "UNIT2")
+
     def test_sections_past_the_500th_keep_their_times(self) -> None:
         for count in (499, 500, 501):
             with self.subTest(count=count):

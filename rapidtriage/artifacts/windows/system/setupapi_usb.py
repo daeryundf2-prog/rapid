@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from io import TextIOWrapper
 from pathlib import Path
 
 from ....core.audit import compute_sha256
@@ -15,7 +16,7 @@ from ....core.unread_evidence import note_zeroed_start
 from ..._shared import mapping_field
 from ..._walk import sorted_evidence_files
 from .constants import PROVIDER_NAME
-from .values import source_details
+from .values import source_details, text_encoding
 
 # Listed SetupAPI devices/entries per row; totals are always counted in full.
 SETUPAPI_DEVICE_SAMPLE_LIMIT = 100
@@ -182,11 +183,14 @@ def iter_setupapi_lines(path: Path, scanned: list[int]) -> Iterable[str]:
     """Decoded lines of a SetupAPI log; ``scanned[0]`` accumulates bytes read."""
     try:
         with path.open("rb") as handle:
-            for index, raw in enumerate(handle):
-                scanned[0] += len(raw)
-                if index == 0:
-                    raw = raw.removeprefix(b"\xef\xbb\xbf")
-                yield from raw.decode("utf-8", errors="ignore").splitlines()
+            encoding = text_encoding(handle.read(4096))
+            handle.seek(0)
+            with TextIOWrapper(handle, encoding=encoding, errors="replace") as lines:
+                try:
+                    for line in lines:
+                        yield line.removesuffix("\n")
+                finally:
+                    scanned[0] += handle.tell()
     except OSError:
         return
 
