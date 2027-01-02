@@ -167,6 +167,10 @@ def test_a_queued_folder_matches_before_and_after_it_is_created(tmp_path):
     out.mkdir()
     assert store.busy_output_dir_job(out) == "writer"
     assert store.busy_output_dir_job(tmp_path / "elsewhere") is None
+    # A later takeover must agree with both queue checks even when stat("missing/../…") fails.
+    store.get("writer").status = "completed"
+    store._claim_outputs("next", out)
+    assert store.get("writer").superseded_by == "next"
 
 
 def test_failed_preparation_does_not_transfer_the_previous_run(tmp_path):
