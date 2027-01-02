@@ -1,4 +1,4 @@
-"""SQL conditions on the indexed times of unknown zone (``ts_wall``: ISO text, or ``YYYYMMDD`` for a day)."""
+"""SQL conditions on wall clocks and days. An optional @offset follows the date so range scans still use its prefix."""
 
 from __future__ import annotations
 

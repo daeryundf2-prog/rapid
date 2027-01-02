@@ -11,8 +11,14 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..evidence_zone import field_time_zone
-from ..filetime import LOCAL_TIMEZONE_LABELS, is_date_only, parse_iso_datetime
-from .textutil import as_zone, epoch_ms, normalize_hash, parse_offset
+from ..filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    WALL_CLOCK_MAX_EAST,
+    WALL_CLOCK_MAX_WEST,
+    is_date_only,
+    parse_iso_datetime,
+)
+from .textutil import as_zone, epoch_ms, format_offset, normalize_hash, parse_offset
 
 TEXT_MAX_CHARS = 64 * 1024
 ARTIFACT_TEXT_MAX_CHARS = 8 * 1024
@@ -111,9 +117,14 @@ class DocTime(NamedTuple):
 
 def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...] = (), *, day_only: bool = False) -> DocTime | None:
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
-    time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
+    time of day stay as written. Keep a recorded day's offset for range checks without inventing an instant."""
     if day_only or is_date_only(value):
-        return DocTime(None, label, labels, str(value).strip()[:10])
+        day = str(value).strip()[:10]
+        offset = parse_offset(zone)
+        # Keep the date prefix for indexed range scans. Older rows without a suffix remain undetermined.
+        if offset is not None and -WALL_CLOCK_MAX_WEST <= offset <= WALL_CLOCK_MAX_EAST:
+            day += "@" + format_offset(offset)
+        return DocTime(None, label, labels, day)
     moment = parse_iso_datetime(value)
     if moment is None:
         return None

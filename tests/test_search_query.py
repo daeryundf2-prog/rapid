@@ -585,6 +585,32 @@ class FileQueryBoundaryTests(unittest.TestCase):
         result = run_query(self.index, self.meta, QueryRequest(q=f"in:files {condition}"), budget=Budget(15))
         return [row["title"] for row in result["rows"]]
 
+    def test_recorded_day_with_an_offset_matches_the_same_range_as_the_timeline(self) -> None:
+        self.index_files(
+            dict(path="east.txt", fs_modified_at="20250528", fs_timezone="+09:00"),
+            dict(path="utc.txt", fs_modified_at="2025-05-28", fs_timezone="UTC"),
+            dict(path="unknown.txt", fs_modified_at="2025-05-28", fs_timezone="local-unknown"),
+        )
+        whole = "time:[2025-05-27T15:00Z .. 2025-05-28T14:59Z]"
+        for condition, titles, exact in (
+            (whole, ["east.txt"], False),
+            ("path:east.txt " + whole, ["east.txt"], True),
+            ("path:east.txt NOT time:2025-05-28T15:00Z", ["east.txt"], True),
+            ("path:east.txt time:2025-05-28T12:00Z", [], False),
+            ("path:east.txt NOT time:2025-05-28T12:00Z", [], False),
+            ("path:utc.txt time:[2025-05-28T00:00Z .. 2025-05-28T23:59Z]", ["utc.txt"], True),
+        ):
+            with self.subTest(condition=condition):
+                q = "in:files " + condition
+                result = run_query(self.index, self.meta, QueryRequest(q), budget=Budget(15))
+                self.assertEqual([row["title"] for row in result["rows"]], titles)
+                self.assertEqual(result["page"]["total_exact"], exact)
+                for row in result["rows"]:
+                    self.assertIsNone(row["ts"])
+                    self.assertEqual(row["ts_wall"], "20250528" if row["title"] == "east.txt" else "2025-05-28")
+                item, = run_count(self.index, self.meta, [{"q": q}], SearchOptions(), offset=0, budget=Budget(15))["items"]
+                self.assertEqual((item["count"], item["count_exact"]), (len(titles), exact))
+
     def test_unknown_clocks_are_not_daytime_and_only_affect_relevant_totals(self) -> None:
         self.index_files(
             dict(path="log-day.txt", fs_created_at="2025-05-28T03:00Z"),
