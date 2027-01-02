@@ -10,6 +10,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from ....core.submission import compute_hashes
+from ..._coverage import truncated_source_record
 from ..constants import MAX_IOS_BACKUP_FILES, MAX_SQLITE_TABLES
 from ..helpers import (
     normalize_timestamp,
@@ -32,7 +33,7 @@ from ..ios import (
     sanitize_ios_plist,
 )
 from ..normalize import normalize_ios_backup_file
-from .records import build_record
+from .records import PROVIDER_NAME, build_record
 
 
 def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
@@ -44,7 +45,6 @@ def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
 
 def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
     database_copy = DatabaseCopy()
-    emitted = 0
     manifest_rows: list[dict[str, object]] = []
     validation = {
         "manifest_db_present": True,
@@ -66,10 +66,19 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
                 if selected:
                     fields = ", ".join(f"{name} AS {name}" for name in selected)
                     query = f"SELECT {fields} FROM Files LIMIT ?"
-                    for index, row in enumerate(connection.execute(query, (MAX_IOS_BACKUP_FILES,))):
+                    for index, row in enumerate(connection.execute(query, (MAX_IOS_BACKUP_FILES + 1,))):
+                        if index == MAX_IOS_BACKUP_FILES:
+                            validation["truncated_by_row_limit"] = True
+                            yield truncated_source_record(
+                                PROVIDER_NAME,
+                                path,
+                                f"{path.name} 파일 목록은 상한인 {index:,}행까지만 읽었습니다. 이후 항목은 원본에서 확인하세요.",
+                                rows_read=index,
+                                rows_total=sqlite_row_count(connection, "Files"),
+                            )
+                            break
                         row_dict = {key: row[key] for key in selected}
                         manifest_rows.append(row_dict)
-                        emitted += 1
                         yield build_record(
                             path,
                             artifact_type="ios-backup-file",
@@ -116,7 +125,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
         details={
             "event_type": "ios-backup-source",
             "timestamp": "",
-            "row_count": emitted,
+            "row_count": len(manifest_rows),
             "sqlite_snapshot_provenance": snapshot_provenance,
             "ios_backup_scope_profile": scope_profile,
             "ios_backup_root_profile": root_profile,

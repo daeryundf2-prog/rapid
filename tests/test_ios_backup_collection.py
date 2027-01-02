@@ -86,6 +86,29 @@ class BackupCollectionTests(unittest.TestCase):
     def source(self, root: Path) -> dict:
         return next(r.details for r in MobileExportProvider().collect(root) if r.artifact_type == "ios-backup-source")
 
+    def test_only_an_extra_file_makes_the_manifest_incomplete(self):
+        root = self.backup("Backup")
+        with patch("rapidtriage.artifacts.mobile.collector.ios_sources.MAX_IOS_BACKUP_FILES", 1):
+            exact = self.check_manifest(root)
+            with closing(sqlite3.connect(root / "Manifest.db")) as db, db:
+                db.execute("INSERT INTO Files VALUES ('def', 'HomeDomain', 'Library/SMS/sms.db', 1)")
+            over = self.check_manifest(root)
+
+        for rows, cut in ((exact, False), (over, True)):
+            errors = [r.details for r in rows if r.artifact_type == "collection-error"]
+            self.assertEqual(len(errors), int(cut))
+            if cut:
+                self.assertTrue(errors[0]["truncated"])
+                self.assertEqual((errors[0]["rows_read"], errors[0]["rows_total"]), (1, 2))
+            source = next(r.details for r in rows if r.artifact_type == "ios-backup-source")
+            self.assertIs(source["ios_backup_scope_profile"]["truncated_by_row_limit"], cut)
+            manifest = source["ios_backup_deep_parser_manifest"]
+            self.assertIs(manifest["manifest_db"]["truncated_by_row_limit"], cut)
+            self.assertEqual(manifest["app_database_candidates"]["candidate_count"], 0)
+            self.assertEqual(source["ios_backup_root_profile"]["validation_status"], "review-required" if cut else "inventory-ready")
+            ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
+            self.assertEqual("app-database-candidate-map" in ready, not cut)
+
     def test_companion_stat_failure_is_not_a_missing_file_or_a_failed_manifest(self):
         from rapidtriage.artifacts.mobile.ios.backup import (
             build_ios_backup_root_profile,

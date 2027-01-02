@@ -58,7 +58,7 @@ def build_ios_backup_scope_profile(
         "profile_version": "ios-backup-scope-v1",
         "manifest_row_count": len(rows),
         "row_limit": validation.get("row_limit", MAX_IOS_BACKUP_FILES),
-        "truncated_by_row_limit": len(rows) >= int(validation.get("row_limit", MAX_IOS_BACKUP_FILES) or 0),
+        "truncated_by_row_limit": bool(validation.get("truncated_by_row_limit")),
         "domain_count": len(domain_counts),
         "top_domains": [
             {"domain": domain, "file_count": count}
@@ -134,6 +134,7 @@ def build_ios_backup_root_profile(
         "validation_status": "inventory-ready"
         if all(file.get("sha256") and not file.get("metadata_error") for file in root_files.values())
         and validation.get("opened_readonly") and validation.get("file_mapping_columns_present")
+        and not validation.get("truncated_by_row_limit")
         else "review-required",
         "reporting_status": "backup-root-inventory-not-content-decode",
     }
@@ -152,7 +153,7 @@ def build_ios_backup_deep_parser_manifest(
     candidate_rows: list[dict[str, object]] = []
     category_counts: dict[str, int] = {}
     app_domain_count = 0
-    for index, row in enumerate(manifest_rows[:MAX_IOS_BACKUP_FILES]):
+    for index, row in enumerate(manifest_rows):
         domain = optional_text(row.get("domain"))
         relative_path = optional_text(row.get("relativePath"))
         file_id = optional_text(row.get("fileID"))
@@ -199,8 +200,8 @@ def build_ios_backup_deep_parser_manifest(
             "opened_readonly": bool(validation.get("opened_readonly")),
             "files_table_present": bool(validation.get("files_table_present")),
             "manifest_row_count": len(manifest_rows),
-            "row_limit": MAX_IOS_BACKUP_FILES,
-            "truncated_by_row_limit": len(manifest_rows) >= int(validation.get("row_limit", MAX_IOS_BACKUP_FILES) or 0),
+            "row_limit": scope_profile["row_limit"],
+            "truncated_by_row_limit": scope_profile["truncated_by_row_limit"],
         },
         "root_integrity": {
             "required_files_present": bool(root_profile.get("required_files_present")),
@@ -356,11 +357,11 @@ def build_ios_backup_report_grade_validation_plan(
             "id": "manifest-files-table-readonly-open",
             "label": "Manifest.db Files table opened read-only",
             "status": "complete"
-            if validation.get("opened_readonly") and validation.get("files_table_present")
+            if validation.get("opened_readonly") and validation.get("files_table_present") and not scope_profile.get("truncated_by_row_limit")
             else "review-required",
             "required_before_report": True,
             "manifest_row_count": manifest_row_count,
-            "row_limit": MAX_IOS_BACKUP_FILES,
+            "row_limit": scope_profile["row_limit"],
             "truncated_by_row_limit": bool(scope_profile.get("truncated_by_row_limit")),
         },
         {
@@ -401,7 +402,8 @@ def build_ios_backup_report_grade_validation_plan(
         {
             "id": "app-database-candidate-map",
             "label": "App database/message/media candidate map from Manifest.db",
-            "status": "complete" if deep_parser_manifest.get("manifest_sha256") else "pending-deep-parser-manifest",
+            "status": "review-required" if scope_profile.get("truncated_by_row_limit")
+            else "complete" if deep_parser_manifest.get("manifest_sha256") else "pending-deep-parser-manifest",
             "required_before_report": True,
             "deep_parser_manifest_sha256": optional_text(deep_parser_manifest.get("manifest_sha256")),
             "candidate_count": int(app_candidates.get("candidate_count") or 0),
