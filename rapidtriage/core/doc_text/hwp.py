@@ -60,16 +60,16 @@ def hwp_para_text(payload: bytes) -> str:
     count = len(payload) // 2
     index = 0
     while index < count:
-        code = payload[index * 2] | (payload[index * 2 + 1] << 8)
-        if code >= 32:
-            if 0xD800 <= code <= 0xDBFF and index + 1 < count:
-                low = payload[index * 2 + 2] | (payload[index * 2 + 3] << 8)
-                out.append(chr(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)) if 0xDC00 <= low <= 0xDFFF else " ")
-                index += 2
-                continue
-            out.append(chr(code))
+        start = index
+        while index < count:
+            code = payload[index * 2] | (payload[index * 2 + 1] << 8)
+            if code < 32:
+                break
             index += 1
-            continue
+        if index > start:
+            out.append(payload[2 * start : 2 * index].decode("utf-16le", "replace"))
+        if index == count:
+            break
         if code in _HWP_CHAR_CONTROLS:
             if code in (10, 13):
                 out.append("\n")
@@ -78,10 +78,10 @@ def hwp_para_text(payload: bytes) -> str:
             elif code in (30, 31):
                 out.append(" ")
             index += 1
-            continue
-        if code == 9:
-            out.append("\t")
-        index += 8
+        else:
+            if code == 9:
+                out.append("\t")
+            index += 8
     return "".join(out)
 
 

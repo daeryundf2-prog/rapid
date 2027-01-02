@@ -14,6 +14,12 @@ def section(text):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_a_broken_utf16_pair_does_not_consume_the_next_character_or_control(self):
+        from rapidtriage.core.doc_text.hwp import hwp_para_text
+
+        payload = "승인\ud800취소\udc00\ud800\r끝\ud800😀".encode("utf-16le", "surrogatepass")
+        self.assertEqual(hwp_para_text(payload), "승인�취소��\n끝�😀")
+
     def test_truncated_records_keep_available_payload(self):
         from rapidtriage.core.doc_text.hwp import _hwp_section_text
         from tests.test_parser_quality_core import hwp_record
