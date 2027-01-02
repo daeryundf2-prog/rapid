@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import datetime as dt
 import errno
+import hashlib
 import json
 import os
 import shutil
 import stat
-import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 
 from ..artifacts.windows.antiforensics import file_holds_recovery_secret
@@ -15,6 +16,7 @@ from ..artifacts.windows.system_extras import file_holds_store_secret
 from .audit import compute_sha256, replace_path
 from .docs.archive_members import split_member_path
 from .e01_lazy import left_without_content
+from .extract_stage import copy_stage, remove_copy
 from .files import (
     ALL_FILE_CATEGORIES,
     normalize_extensions,
@@ -25,6 +27,7 @@ from .files import (
 from .files.recorded_times import file_modified
 from .input_root import InputRoot, resolve_input_root
 from .json_stream import ARRAY_TYPES
+from .stream_digest import update_digests
 
 SUPPORTED_EXTRACT_COMMANDS: tuple[str, ...] = ("docs", "files")
 SUPPORTED_DOC_KINDS: tuple[str, ...] = (
@@ -146,84 +149,98 @@ def run_extract(
     skipped_entries: list[dict[str, object]] = []
     renamed: dict[str, str] = {}
     copied_bytes = 0
-    for item, source_path in selected_items:
-        if split_member_path(source_path) is not None:
-            skipped_entries.append({"original_path": str(source_path), "reason": "inside-archive"})
-            continue
-        if not source_path.exists() or not source_path.is_file():
-            skipped_entries.append(
-                {
-                    "original_path": str(source_path),
-                    "reason": "missing",
-                }
-            )
-            continue
+    output_device = resolved_output_dir.stat().st_dev
+    stages: dict[int, Path] = {}
+    with ExitStack() as stack:
+        for item, source_path in selected_items:
+            if split_member_path(source_path) is not None:
+                skipped_entries.append({"original_path": str(source_path), "reason": "inside-archive"})
+                continue
+            try:
+                source_stat = source_path.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                source_stat = None
+            if source_stat is None or not stat.S_ISREG(source_stat.st_mode):
+                skipped_entries.append(
+                    {
+                        "original_path": str(source_path),
+                        "reason": "missing",
+                    }
+                )
+                continue
 
-        destination_relative = build_destination_relative_path(source_path, root)
-        if manifest_name and root and destination_relative.parts:
-            top, *rest = destination_relative.parts
-            if top.casefold() == manifest_name.casefold():
-                # The run writes its manifest here after copying. Keep a whole same-named folder together too.
-                if top not in renamed:
-                    number = len(renamed) + 1
-                    while (name := f"copy-{number}.json") in renamed.values() or (root.root_path / name).exists():
-                        number += 1
-                    renamed[top] = name
-                destination_relative = Path(renamed[top], *rest)
-        destination_path = output_dir / destination_relative
-        if destination_path.is_symlink() or not destination_path.resolve().is_relative_to(resolved_output_dir):
-            skipped_entries.append(
-                {
-                    "original_path": str(source_path),
-                    "reason": "destination-outside-output-dir",
-                }
-            )
-            continue
-        destination_path.parent.mkdir(parents=True, exist_ok=True)
-        source_stat = source_path.stat()
+            destination_relative = build_destination_relative_path(source_path, root)
+            if manifest_name and root and destination_relative.parts:
+                top, *rest = destination_relative.parts
+                if top.casefold() == manifest_name.casefold():
+                    # The run writes its manifest here after copying. Keep a whole same-named folder together too.
+                    if top not in renamed:
+                        number = len(renamed) + 1
+                        while (name := f"copy-{number}.json") in renamed.values() or (root.root_path / name).exists():
+                            number += 1
+                        renamed[top] = name
+                    destination_relative = Path(renamed[top], *rest)
+            destination_path = output_dir / destination_relative
+            if destination_path.is_symlink() or not destination_path.resolve().is_relative_to(resolved_output_dir):
+                skipped_entries.append(
+                    {
+                        "original_path": str(source_path),
+                        "reason": "destination-outside-output-dir",
+                    }
+                )
+                continue
+            if destination_path.parent != output_dir:
+                destination_path.parent.mkdir(parents=True, exist_ok=True)
 
-        limit_reached = copy_limit_reached(
-            len(extracted_entries), copied_bytes, source_stat.st_size, max_files=max_file_count, max_bytes=max_extract_size_bytes
-        )
-        reason = ""
-        if dry_run:
-            reason = "dry-run"
-        elif read_only:
-            reason = "read-only"
-        elif limit_reached:
-            reason = limit_reached
-        elif not overwrite and destination_path.exists():
-            reason = "destination-exists"
-        if reason:
-            skipped_entries.append({"original_path": str(source_path), "reason": reason})
-            continue
-        if overwrite:
-            check_target(destination_path)
-        try:
-            with source_path.open("rb") as stream:
-                stream.read(1)
-            if problem := left_without_content(source_path):
-                raise OSError(errno.EIO, problem)
-        except OSError as exc:
-            # WHY: evidence: one file that does not open does not keep the others from the examiner; it is listed with its reason.
-            skipped_entries.append({"original_path": str(source_path), "reason": "unreadable", "detail": exc.strerror or type(exc).__name__})
-            continue
-        if holds_secret(source_path):
-            skipped_entries.append(
-                {
-                    "original_path": str(source_path),
-                    "reason": "secret-redacted",
-                    "sha256": compute_sha256(source_path),
-                    "size": source_stat.st_size,
-                }
+            limit_reached = copy_limit_reached(
+                len(extracted_entries), copied_bytes, source_stat.st_size, max_files=max_file_count, max_bytes=max_extract_size_bytes
             )
-            continue
+            reason = ""
+            if dry_run:
+                reason = "dry-run"
+            elif read_only:
+                reason = "read-only"
+            elif limit_reached:
+                reason = limit_reached
+            elif not overwrite and destination_path.exists():
+                reason = "destination-exists"
+            if reason:
+                skipped_entries.append({"original_path": str(source_path), "reason": reason})
+                continue
+            if overwrite:
+                check_target(destination_path)
+            try:
+                with source_path.open("rb") as stream:
+                    stream.read(1)
+                if problem := left_without_content(source_path):
+                    raise OSError(errno.EIO, problem)
+            except OSError as exc:
+                # WHY: evidence: one file that does not open does not keep the others from the examiner; it is listed with its reason.
+                skipped_entries.append({"original_path": str(source_path), "reason": "unreadable", "detail": exc.strerror or type(exc).__name__})
+                continue
+            if holds_secret(source_path):
+                skipped_entries.append(
+                    {
+                        "original_path": str(source_path),
+                        "reason": "secret-redacted",
+                        "sha256": compute_sha256(source_path),
+                        "size": source_stat.st_size,
+                    }
+                )
+                continue
 
-        entry, identity = _copy_entry(item, source_path, source_stat, destination_path, destination_relative, source_command, overwrite)
-        if overwrite:
-            published.add(identity)
-        extracted_entries.append(entry)
-        copied_bytes += entry["size"]
+            # Publication must stay on the destination volume, including mounts below the output folder.
+            parent = destination_path.parent
+            device = output_device if parent == output_dir else parent.stat().st_dev
+            if device not in stages:
+                stages[device] = stack.enter_context(copy_stage(output_dir if device == output_device else parent))
+            entry, identity = _copy_entry(
+                item, source_path, source_stat, destination_path, destination_relative, source_command, overwrite, stages[device]
+            )
+            if overwrite:
+                published.add(identity)
+            extracted_entries.append(entry)
+            copied_bytes += entry["size"]
 
     return {
         "command": "extract",
@@ -298,12 +315,9 @@ def _copy_entry(
     destination_relative: Path,
     source_command: str,
     overwrite: bool,
+    staged: Path,
 ) -> tuple[dict[str, object], tuple[int, int]]:
     """Copy and hash privately so a failed export cannot replace a file or look complete on retry."""
-    # A 247-unit Windows folder leaves eleven units for the name, including the random part.
-    descriptor, name = tempfile.mkstemp(dir=destination_path.parent, prefix=".rt")
-    os.close(descriptor)
-    staged = Path(name)
     try:
         shutil.copy2(source_path, staged)
         info = staged.stat()
@@ -315,25 +329,21 @@ def _copy_entry(
         # Windows needs a writable handle to flush even a copy of a read-only file.
         if not info.st_mode & stat.S_IWUSR:
             staged.chmod(info.st_mode | stat.S_IWUSR)
+        checksum = hashlib.sha256()
         with staged.open("r+b") as stream:
             os.fsync(stream.fileno())
-        digest = compute_sha256(staged)
+            if update_digests(stream, checksum) != info.st_size:
+                raise ExtractError(f"사본 끝까지 읽지 못해 저장하지 않았습니다. {source_path}")
         if not info.st_mode & stat.S_IWUSR:
             staged.chmod(info.st_mode)
         _publish_copy(staged, destination_path, overwrite)
     finally:
-        try:
-            staged.unlink(missing_ok=True)
-        except PermissionError:
-            if os.name != "nt":
-                raise
-            staged.chmod(stat.S_IWRITE)
-            staged.unlink()
+        remove_copy(staged)
     entry: dict[str, object] = {
         "original_path": str(source_path),
         "extracted_path": str(destination_path),
         "relative_path": destination_relative.as_posix(),
-        "sha256": digest,
+        "sha256": checksum.hexdigest(),
         **file_modified(source_path, source_stat).fields("modified_at"),
         "size": info.st_size,
     }

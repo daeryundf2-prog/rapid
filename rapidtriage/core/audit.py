@@ -385,10 +385,11 @@ def _remove_stale_stages(parent: Path) -> None:
             shutil.rmtree(stage, ignore_errors=True)
 
 
-def try_lock_file(path: Path, *, mode: int = 0o600) -> int | None:
+def try_lock_file(path: Path, *, mode: int = 0o600, create: bool = True) -> int | None:
     """A descriptor holding the lock on ``path`` until closed (or this process ends); ``None`` when it is held."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, mode)
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | (os.O_CREAT if create else 0), mode)
     try:
         if os.name == "nt":
             import msvcrt

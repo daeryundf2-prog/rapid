@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +16,37 @@ from rapidtriage.core.extract import ExtractError, run_extract
 
 
 class RapidTriageExtractContractTests(unittest.TestCase):
+    def test_retry_removes_only_an_interrupted_exports_temporary_copy(self) -> None:
+        from rapidtriage.core.extract_stage import copy_stage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out"
+            out.mkdir()
+            unrelated = out / ".rt12345678"
+            unrelated.write_bytes(b"keep")
+            source = root / "기록.txt"
+            source.write_bytes(b"complete")
+            payload = {"command": "files", "root": str(root), "candidates": [{"path": source.name}]}
+            killed = """
+import os, sys
+from pathlib import Path
+from rapidtriage.core.extract_stage import copy_stage
+with copy_stage(Path(sys.argv[1])) as staged:
+    staged.write_bytes(b"partial")
+    os._exit(17)
+"""
+            with copy_stage(out) as active:
+                active.write_bytes(b"busy")
+                result = subprocess.run([sys.executable, "-c", killed, str(out)])
+                self.assertEqual(result.returncode, 17)
+                self.assertEqual(len(list(out.iterdir())), 3)
+                run_extract(root / "files.json", out, payload=payload)
+                self.assertEqual(active.read_bytes(), b"busy")
+            self.assertEqual(set(out.iterdir()), {unrelated, out / source.name})
+            self.assertEqual(unrelated.read_bytes(), b"keep")
+            self.assertEqual((out / source.name).read_bytes(), b"complete")
+
     def test_a_short_copy_cannot_replace_an_export_even_without_an_io_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
