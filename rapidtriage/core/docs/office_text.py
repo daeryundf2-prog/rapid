@@ -329,11 +329,11 @@ class _OfficeRun(NamedTuple):
     """Search-text deletion span within the paragraph (a ``w:del`` element or a stray ``w:delText``); ``None``: live text."""
 
 
-def _office_runs(node: ET.Element) -> list[_OfficeRun]:
+def _office_runs(node: ET.Element, revision: str = "") -> list[_OfficeRun]:
     """The paragraph's text runs in source order, without inventing spaces between formatting changes."""
     runs: list[_OfficeRun] = []
-    groups: list[str] = []
-    stack: list[tuple[ET.Element, int | None]] = [(child, None) for child in reversed(node)]
+    groups = [revision] if revision else []
+    stack: list[tuple[ET.Element, int | None]] = [(child, 0 if revision else None) for child in reversed(node)]
     while stack:
         child, group = stack.pop()
         tag = child.tag.rsplit("}", 1)[-1]
@@ -358,14 +358,33 @@ def _office_runs(node: ET.Element) -> list[_OfficeRun]:
     return runs
 
 
+def docx_deleted_row(row: ET.Element) -> bool:
+    return row.find("./{*}trPr/{*}del") is not None
+
+
+def _docx_paragraphs(root: ET.Element) -> Iterator[list[_OfficeRun]]:
+    """A row can be deleted in its properties while its cells still contain ordinary text runs."""
+    stack = [(root, "")]
+    while stack:
+        node, revision = stack.pop()
+        name = node.tag.rpartition("}")[2]
+        if name == "p":
+            yield _office_runs(node, revision)
+        elif not revision:
+            if name == "del" or (name == "tr" and docx_deleted_row(node)):
+                revision = "추적 삭제"
+            elif name == "moveFrom":
+                revision = "이동 전"
+        stack.extend((child, revision) for child in reversed(node))
+
+
 def _docx_text(root: ET.Element) -> _OfficeText:
     """``word/document.xml``: preview with deletions labelled in place; search text with the live text, then
     each tracked deletion and field code as its own span."""
-    paragraphs: list[list[_OfficeRun]] = []
+    paragraphs = list(_docx_paragraphs(root))
     deletions: dict[tuple[int, int], list[str]] = {}
-    for number, paragraph in enumerate(root.iterfind(".//{*}p")):
-        paragraphs.append(_office_runs(paragraph))
-        for run in paragraphs[-1]:
+    for number, paragraph in enumerate(paragraphs):
+        for run in paragraph:
             if run.group is not None:
                 deletions.setdefault((number, run.group), []).append(run.text)
     instructions = list(_docx_field_instructions(root))
