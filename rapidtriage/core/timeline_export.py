@@ -14,6 +14,8 @@ from .filetime import (
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
 )
+from .local_paths import output_conflicts
+from .run_summary_file import RUN_SUMMARY_NAME
 from .search import load_run_summary
 from .timeline import event_sort_key, event_types, event_utc_ticks
 
@@ -41,6 +43,7 @@ def build_unified_timeline_export(
     reviewed_status: str | None = None,
     limit: int = 0,
     assume_local_timezone: str | None = None,
+    output: Path | None = None,
 ) -> dict[str, object]:
     """Normalized timeline of a completed run.
 
@@ -69,6 +72,10 @@ def build_unified_timeline_export(
     summary = load_run_summary(run_output)
     outputs = summary.get("outputs") if isinstance(summary.get("outputs"), Mapping) else {}
     timeline_path = Path(str(outputs.get("timeline") or ""))
+    if output is not None:
+        summary_path = run_output / RUN_SUMMARY_NAME if run_output.is_dir() else run_output
+        if output_conflicts(output, [summary_path, timeline_path]):
+            raise TimelineExportError(f"timeline export overlaps an input or has other hard links: {output}")
     if not timeline_path.is_file():
         raise TimelineExportError("run output does not include a readable timeline JSON")
     timeline_payload = json.loads(timeline_path.read_text(encoding="utf-8"))

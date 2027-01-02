@@ -43,10 +43,12 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             if args.report
             else output.with_name(f"{output.stem}-report.md")
         )
+        audit_output = audit_path_for(output)
         try:
             with scratch_outside(root, output.parent):
                 payload = run_timeline(
                     root=root,
+                    output_paths=(output, report_output, audit_output),
                     input_kind=args.input_kind,
                     files_inputs=[Path(value) for value in (args.files or [])],
                     docs_inputs=[Path(value) for value in (args.docs or [])],
@@ -58,7 +60,6 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         write_result(payload, output)
         report_output.parent.mkdir(parents=True, exist_ok=True)
         report_output.write_text(build_timeline_report(payload), encoding="utf-8", errors=PLAIN_ERRORS)
-        audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="timeline",
@@ -88,9 +89,11 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
 
 
 def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
+        output = resolved_path(args.output)
         try:
             payload = build_unified_timeline_export(
                 resolved_path(args.run_output),
+                output=output,
                 start=args.start,
                 end=args.end,
                 source=args.source,
@@ -101,7 +104,6 @@ def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentPa
             )
         except (TimelineExportError, OSError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
-        output = resolved_path(args.output)
         write_result(payload, output)
         if args.json:
             print_json(payload)

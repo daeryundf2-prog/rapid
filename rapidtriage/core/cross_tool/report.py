@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..docs import write_result
-from ..local_paths import path_within
+from ..local_paths import output_conflicts
 from ..validation_qc_controls import build_validation_qc_contract
 from .comparison import compare_datasets
 from .datasets import load_tool_dataset
@@ -44,10 +44,8 @@ def build_cross_tool_validation_report(
     if output is not None:
         output = output.expanduser().resolve()
         inputs = (rapid_output, *reference_outputs.values(), *source_evidence, *independent_reports)
-        if any(path_within(str(output), str(path.expanduser())) for path in inputs):
-            raise CrossToolValidationError(f"report output overlaps a comparison input: {output}")
-        if output.exists() and output.stat().st_nlink > 1:
-            raise CrossToolValidationError(f"report output has other hard links: {output}")
+        if output_conflicts(output, inputs):
+            raise CrossToolValidationError(f"report output overlaps a comparison input or has other hard links: {output}")
 
     rapid_dataset = load_tool_dataset("rapidtriage", rapid_output)
     reference_datasets = {

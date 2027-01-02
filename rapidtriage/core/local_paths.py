@@ -13,6 +13,7 @@ import logging
 import ntpath
 import os
 import unicodedata
+from collections.abc import Iterable
 from pathlib import Path
 
 LOGGER = logging.getLogger(__name__)
@@ -183,6 +184,13 @@ def path_within(path: str, root: str) -> bool:
     if any(_contains(parent, child) for parent in _root_keys(root) for child in _root_keys(path)):
         return True
     return _same_file_within(path, root)
+
+
+def output_conflicts(output: Path, inputs: Iterable[Path]) -> bool:
+    """A destination inside an input, or a hard link that could change a file inside one."""
+    return (output.exists() and output.stat().st_nlink > 1) or any(
+        path_within(str(output), str(path.expanduser())) for path in inputs
+    )
 
 
 def overlapping_roots(inputs: list[str], outputs: list[str]) -> list[tuple[str, str]]:
