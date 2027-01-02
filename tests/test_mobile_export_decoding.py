@@ -584,6 +584,7 @@ class AdbBackupTests(_Temp):
         for name, data, status, count in (
             ("whole", payload, "completed", 2),
             ("one zero block", payload[: 2048 + 512], "completed", 2),
+            ("zero before later member", payload[:1024] + bytes(512) + payload[1024:], "partial", 1),
             ("member border", payload[:1024], "partial", 1),
             ("inside a header", payload[: 1024 + 100], "partial", 1),
             ("damaged header", payload[:1024] + b"\xff" * 512 + payload[1536:], "partial", 1),

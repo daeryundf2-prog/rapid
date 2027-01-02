@@ -732,6 +732,8 @@ def collect_adb_backup(
                             # WHY: AOSP PerformAdbBackupTask.finalizeBackup ends the tar with two 512-byte zero blocks.
                             if not isinstance(end, tarfile.EOFHeaderError):
                                 status, error = "partial", f"tar-end-marker-missing: {end}"[:300]
+                            elif any(archive.fileobj.read(tarfile.BLOCKSIZE)):
+                                status, error = "partial", "tar-data-after-end-marker"
                             elif not stream.compression_complete():
                                 status, error = "partial", "zlib-end-marker-missing"
                 except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError, OverflowError) as exc:
