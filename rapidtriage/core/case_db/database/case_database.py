@@ -33,7 +33,7 @@ from ..fts import (
     case_db_search_index_health,
     rebuild_case_db_search_indexes,
 )
-from ..given_case_id import record_given_case_id
+from ..given_case_id import lookup_case_id, record_given_case_id
 from ..helpers import (
     count_rows,
 )
@@ -201,16 +201,16 @@ class CaseDatabase(RunImports):
             }
 
     def search_index_health(self, case_id: str) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
             apply_schema(connection)
+            normalized_case_id = lookup_case_id(connection, case_id)
             ensure_case_exists(connection, normalized_case_id)
             return case_db_search_index_health(connection, normalized_case_id)
 
     def rebuild_search_indexes(self, case_id: str) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
             apply_schema(connection)
+            normalized_case_id = lookup_case_id(connection, case_id)
             ensure_case_exists(connection, normalized_case_id)
             payload = rebuild_case_db_search_indexes(connection, normalized_case_id)
             upgrades = upgrade_case_imports(connection, normalized_case_id)
@@ -310,9 +310,9 @@ class CaseDatabase(RunImports):
         return [case_record_from_row(row) for row in rows]
 
     def case_storage_summary(self, case_id: str) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
             apply_schema(connection)
+            normalized_case_id = lookup_case_id(connection, case_id)
             case_row = connection.execute(
                 "SELECT case_id FROM case_record WHERE case_id = ?",
                 (normalized_case_id,),
@@ -390,12 +390,11 @@ class CaseDatabase(RunImports):
         normalized_keywords = _keyword_list(keywords)
         if not normalized_keywords:
             raise CaseDatabaseError("at least one keyword is required")
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         source_filter, metadata_filter, review_status, verification_status = checked_search_conditions(
             sources, metadata_filters, review_status, verification_status
         )
         cursor_scope = case_search_cursor_scope(
-            case_id=normalized_case_id,
+            case_id=normalize_identifier(case_id, fallback="case"),
             keywords=normalized_keywords,
             sources=source_filter,
             metadata_filter=metadata_filter,
@@ -414,6 +413,7 @@ class CaseDatabase(RunImports):
         scan_candidate_limit = pinned_scan_limit or case_search_scan_candidate_limit(retrieval_limit or limit)
         with self.connect() as connection:
             apply_schema(connection)
+            normalized_case_id = lookup_case_id(connection, case_id)
             if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
                 raise CaseDatabaseError(f"case not found: {normalized_case_id}")
             large_case_search_plan = build_case_search_execution_plan(
@@ -577,7 +577,6 @@ class CaseDatabase(RunImports):
         limit: int = 100,
         created_by: str = "",
     ) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         normalized_keywords = _keyword_list(keywords)
         if not normalized_keywords:
             raise CaseDatabaseError("at least one keyword is required")
@@ -599,6 +598,7 @@ class CaseDatabase(RunImports):
         }
         with self.connect() as connection:
             apply_schema(connection)
+            normalized_case_id = lookup_case_id(connection, case_id)
             if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
                 raise CaseDatabaseError(f"case not found: {normalized_case_id}")
             row = connection.execute(
@@ -666,9 +666,9 @@ class CaseDatabase(RunImports):
         return self.get_saved_search(normalized_case_id, name=normalized_name)
 
     def list_saved_searches(self, case_id: str) -> list[dict[str, object]]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
             apply_schema(connection)
+            normalized_case_id = lookup_case_id(connection, case_id)
             rows = connection.execute(
                 "SELECT * FROM saved_search WHERE case_id = ? ORDER BY updated_at DESC, name ASC",
                 (normalized_case_id,),
@@ -676,8 +676,8 @@ class CaseDatabase(RunImports):
         return [saved_search_to_dict(row) for row in rows]
 
     def get_saved_search(self, case_id: str, *, name: str) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
+            normalized_case_id = lookup_case_id(connection, case_id)
             row = connection.execute(
                 """
                 SELECT * FROM saved_search
@@ -719,7 +719,7 @@ class CaseDatabase(RunImports):
         with self.write_transaction() as connection:
             return write_review_marks(
                 connection,
-                normalize_identifier(case_id, fallback="case"),
+                lookup_case_id(connection, case_id),
                 [{"target_type": target_type, "target_id": target_id}],
                 status=status,
                 verification_status=verification_status,
@@ -767,8 +767,8 @@ class CaseDatabase(RunImports):
             if not target_type or not target_id:
                 raise CaseDatabaseError("every batch target requires target_type and target_id")
             checked.append({**target, "target_type": target_type, "target_id": target_id})
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.write_transaction() as connection:
+            normalized_case_id = lookup_case_id(connection, case_id)
             marks = write_review_marks(
                 connection,
                 normalized_case_id,
@@ -798,8 +798,8 @@ class CaseDatabase(RunImports):
         }
 
     def get_review_mark(self, case_id: str, *, target_type: str, target_id: str) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
+            normalized_case_id = lookup_case_id(connection, case_id)
             row = connection.execute(
                 """
                 SELECT * FROM review_mark
@@ -813,8 +813,8 @@ class CaseDatabase(RunImports):
         return review_mark_to_dict(row)
 
     def list_review_marks(self, case_id: str) -> list[dict[str, object]]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
+            normalized_case_id = lookup_case_id(connection, case_id)
             rows = connection.execute(
                 "SELECT * FROM review_mark WHERE case_id = ? ORDER BY updated_at DESC, id DESC",
                 (normalized_case_id,),
@@ -836,10 +836,10 @@ class CaseDatabase(RunImports):
         whole_source_sha256: str = "",
         notes: str = "",
     ) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         timestamp = now_iso()
         with self.connect() as connection:
             apply_schema(connection)
+            normalized_case_id = lookup_case_id(connection, case_id)
             case = connection.execute(
                 "SELECT case_id FROM case_record WHERE case_id = ?",
                 (normalized_case_id,),
@@ -916,9 +916,9 @@ class CaseDatabase(RunImports):
         return acquisition_metadata_to_dict(row)
 
     def list_acquisition_metadata(self, case_id: str) -> list[dict[str, object]]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
             apply_schema(connection)
+            normalized_case_id = lookup_case_id(connection, case_id)
             rows = connection.execute(
                 """
                 SELECT * FROM acquisition_metadata
@@ -937,13 +937,13 @@ class CaseDatabase(RunImports):
         max_items: int = REPORT_MAX_ITEMS,
         include_case_memory: bool = False,
     ) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         bounded_limit = max(1, min(int(max_items or REPORT_MAX_ITEMS), REPORT_MAX_ITEMS))
         with self.connect() as connection:
             apply_schema(connection)
             connection.commit()
             # WHY: one read transaction, so another writer cannot make the custody, audit and item sections of one evidence report describe different moments.
             connection.execute("BEGIN")
+            normalized_case_id = lookup_case_id(connection, case_id)
             sources = load_report_sources(
                 connection,
                 normalized_case_id,

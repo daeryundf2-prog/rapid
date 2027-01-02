@@ -10,7 +10,6 @@ from pathlib import Path
 
 from ..compare import stable_payload_sha256
 from ..forensic_accuracy import build_accuracy_gate
-from ..submission import compute_hashes
 from ..validation_state import move_unrecorded_slots
 from .constants import (
     TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID,
@@ -19,6 +18,7 @@ from .constants import (
     TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100,
     TAMPER_EVIDENT_TRUSTED_TOOLS,
 )
+from .output import output_record
 
 
 def build_tamper_evident_audit_bundle(
@@ -29,15 +29,7 @@ def build_tamper_evident_audit_bundle(
     entries = []
     previous_hash = ""
     for label, path in output_paths:
-        if not path.exists() or not path.is_file():
-            continue
-        entry = {
-            "label": label,
-            "path": str(path),
-            "hashes": compute_hashes(path),
-            "size_bytes": path.stat().st_size,
-            "previous_entry_hash": previous_hash,
-        }
+        entry = {**output_record(label, path), "previous_entry_hash": previous_hash}
         entry_hash = hashlib.sha256(
             json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
         ).hexdigest()

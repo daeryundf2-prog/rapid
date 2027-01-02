@@ -21,9 +21,11 @@ from rapidtriage.api.app import create_app
 from rapidtriage.api.app.analyses.scope import RunScope
 from rapidtriage.api.app.helpers import allowed_source_roots, run_source_filter
 from rapidtriage.core.case_package import (
+    PackageError,
     PackageStopped,
     contents,
     image_notes,
+    inspect_package,
     plan_export,
     recorded_parts,
     unpack_package,
@@ -349,6 +351,42 @@ def test_the_audit_of_both_pcs_names_the_file(sent: tuple[TestClient, str, str, 
         with closing(sqlite3.connect(client.home / "cases.db")) as connection:  # type: ignore[attr-defined]
             params = json.loads(connection.execute("SELECT params_json FROM audit_event WHERE case_id = ? AND action = ?", (case, action)).fetchone()[0])
         assert params[key] == digest
+
+
+def test_image_list_must_account_for_each_part_once(given: Path, tmp_path: Path) -> None:
+    def add_parts(files: dict[str, bytes]) -> None:
+        files.update({"images/1/disk.001": b"one", "images/1/disk.002": b"two"})
+
+    def checked(change: Callable[[dict], None]) -> dict:
+        def amend(head: dict) -> None:
+            head["images"] = [{"path": "images/1/disk.001", "parts": ["disk.001", "disk.002"], "evidence": head["runs"][0]["evidence"]}]
+            change(head)
+
+        return inspect_package(_changed(given, tmp_path / "split.rapidcase", add_parts, manifest=amend))
+
+    assert checked(lambda head: head["images"][0].pop("parts"))["images"] == 1
+    assert checked(lambda head: head.update(evidence=9999))["evidence"] == 1
+    for change in (
+        lambda head: head["images"].clear(),
+        lambda head: head["images"].append(head["images"][0]),
+        lambda head: head["images"][0]["parts"].pop(),
+        lambda head: head["images"][0].update(path="images/1/disk.002"),
+        lambda head: head["images"][0].update(path="images/1/disk.002", parts=["disk.002", "disk.001"]),
+        lambda head: head["images"][0].update(evidence="unknown"),
+    ):
+        with pytest.raises(PackageError):
+            checked(change)
+
+
+@pytest.mark.parametrize("extra", [None, {}, {"citation_id": ""}])
+def test_inspection_does_not_count_an_unnamed_or_repeated_evidence_row(given: Path, tmp_path: Path, extra: dict | None) -> None:
+    def change(files: dict[str, bytes]) -> None:
+        rows = json.loads(files["case.json"])
+        rows["evidence"].append(rows["evidence"][0] if extra is None else extra)
+        files["case.json"] = json.dumps(rows).encode()
+
+    with pytest.raises(PackageError):
+        inspect_package(_changed(given, tmp_path / "bad.rapidcase", change))
 
 
 def test_the_original_image_goes_along_when_asked(pc: Pc, tmp_path: Path) -> None:

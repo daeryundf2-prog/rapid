@@ -14,8 +14,10 @@ from rapidtriage.core.case_db.case_memory import (
     MemoryDraft,
     MemorySource,
     build_brief,
+    get_entry,
     write_entries,
 )
+from rapidtriage.core.case_db.earlier_decisions import ANSWER_TABLE, ANSWER_TABLE_SQL
 from rapidtriage.core.run.persist import run_case_id
 
 
@@ -88,3 +90,23 @@ class CaseMemoryBriefTests(unittest.TestCase):
             self.assertEqual(delta["text"], "")
             # WHY: fixed case metadata reads and one batch of sources and verdicts (no per-row SQLite query).
             self.assertLessEqual(queries["SELECT"] + queries["PRAGMA"], 12, queries)
+
+    def test_one_note_does_not_scan_unrelated_confirmations(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            database = CaseDatabase(Path(folder) / "case.db")
+            database.create_case(case_id="sample")
+            source = MemorySource("files", "", "/candidates/0", "file_record", "1", "a" * 64)
+            with database.write_transaction() as writer:
+                entry, = write_entries(writer, "sample", [MemoryDraft("fact", "sample", sources=[source])], author="operator")
+                writer.execute(ANSWER_TABLE_SQL)
+                writer.executemany(
+                    f"INSERT INTO {ANSWER_TABLE} VALUES ('sample', 'file_record', ?, 'confirmed', ?, 'operator', '')",
+                    [(str(i), str(i + 10000)) for i in range(2, 10002)],
+                )
+                # A full scan takes more than 10,000 VM instructions even before reading the verdict.
+                writer.set_progress_handler(lambda: 1, 10000)
+                try:
+                    result = get_entry(writer, "sample", entry["citation_id"])
+                finally:
+                    writer.set_progress_handler(None, 0)
+                self.assertEqual(result["sources"][0]["verdict_now"]["status"], "unreviewed")

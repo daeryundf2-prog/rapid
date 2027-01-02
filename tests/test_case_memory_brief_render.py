@@ -12,8 +12,10 @@ from rapidtriage.core.case_db.case_memory import (
     MemorySource,
     build_brief,
     estimate_tokens,
+    get_entry,
     write_entries,
 )
+from rapidtriage.core.case_db.earlier_decisions import CONFIRMED, record_answer
 
 
 class CaseMemoryBriefRenderTests(unittest.TestCase):
@@ -87,3 +89,32 @@ class CaseMemoryBriefRenderTests(unittest.TestCase):
         restored = self.brief(since=edited["brief_id"])
         self.assertEqual([(c["was"], c["now"], c["by"]) for c in restored["changes_since"]],
                          [("excluded", "relevant", "second-operator")])
+
+    def test_a_confirmed_note_follows_the_new_rows_verdict_and_history(self):
+        with self.db.write_transaction() as conn:
+            conn.executemany("INSERT INTO file_record (citation_id, case_id, path) VALUES (?, ?, '문서.txt')",
+                             [("F-1", self.case_id), ("F-2", self.case_id)])
+        target = dict(case_id=self.case_id, target_type="file_record", status="relevant", include_in_report=True)
+        self.db.mark_review(**target, target_id="1")
+        self.db.mark_review(**target, target_id="1", note="추가 확인")
+        source = MemorySource("files", "", "/candidates/0", "file_record", "1", "a" * 64)
+        entry, = self.write([MemoryDraft("fact", "문서 확인", sources=[source])])
+        target["status"] = "needs-review"
+        self.db.mark_review(**target, target_id="1")
+        original = self.brief()["brief_id"]
+        self.db.mark_review(**target, target_id="2")
+        with self.db.write_transaction() as conn:
+            record_answer(conn, self.case_id, ("file_record", "1"), CONFIRMED, row_id="2", actor="operator")
+        self.assertEqual(self.brief(since=original)["changes_since"], [])
+        confirmed = self.brief()["brief_id"]
+        self.db.mark_review(case_id=self.case_id, target_type="file_record", target_id="2", status="excluded")
+
+        with self.db.connect() as conn:
+            cited, = get_entry(conn, self.case_id, entry["citation_id"])["sources"]
+        self.assertEqual((cited["target_id"], cited["verdict_status"], cited["verdict_now"]["status"]), ("1", "relevant", "excluded"))
+        report = self.db.export_reviewed_items(case_id=self.case_id, include_case_memory=True)["case_memory"]
+        for changes in (report["warnings"], self.brief()["stale"]):
+            self.assertEqual([(c["was"], c["now"]) for c in changes], [("relevant", "excluded")])
+        for since in (original, confirmed):
+            changes = self.brief(since=since)["changes_since"]
+            self.assertEqual([(c["was"], c["now"]) for c in changes], [("needs-review", "excluded")])

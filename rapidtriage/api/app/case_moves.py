@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ...core.audit import write_text_atomic
+from ...core.audit import compute_sha256, write_text_atomic
 from ...core.case_db.base import CaseDatabaseError
 from ...core.case_db.intake import ImageOfCase, RunOfCase
 from ...core.case_package import (
@@ -203,7 +203,7 @@ class CaseMoves:
         case_id, params = str(leaving["case_id"]), leaving["params"]
         assert isinstance(params, Mapping)
         made, sha256 = Path(str(params["path"])), str(params["sha256"])
-        if not made.is_file() or made.stat().st_size != params["size_bytes"]:
+        if not made.is_file() or made.stat().st_size != params["size_bytes"] or compute_sha256(made) != sha256:
             return ""
         if not self._workspace.intake.export_recorded(case_id, sha256):
             self._workspace.intake.record(case_id, "case.exported", actor=str(leaving["actor"]), params={**params, "recorded_after_a_stop": True})

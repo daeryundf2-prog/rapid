@@ -21,7 +21,12 @@ from rapidtriage.core.case_db.earlier_decisions import ANSWER_TABLE, record_answ
 from rapidtriage.core.case_db.row_templates import keep_row_templates
 from rapidtriage.core.case_db.run_search_rows import create_row_indexes
 from rapidtriage.core.case_db.schema import apply_schema
-from rapidtriage.core.case_package import PackageStopped, stale_hash
+from rapidtriage.core.case_package import (
+    PackageStopped,
+    image_notes,
+    recorded_parts,
+    stale_hash,
+)
 from rapidtriage.core.case_package.databases import (
     database_problem,
     is_database,
@@ -245,6 +250,23 @@ def test_a_record_that_is_not_taken_is_named(given: Path, pc: Pc, tmp_path: Path
     assert _audit(there, result["case_id"], "case.received")["not_taken"] == ["runs/1/_e01/rapidtriage-lazy-tree.sqlite"]
 
 
+def test_all_earlier_runs_reach_the_audit_or_the_case_is_refused(given: Path, pc: Pc, tmp_path: Path) -> None:  # noqa: F811
+    there = pc("receiver")
+    earlier = [{"run_id": f"run-{i}", "status": "cancelled"} for i in range(103)]
+
+    def with_history(name: str, rows: list) -> Path:
+        return _changed(given, tmp_path / name, lambda _: None, manifest=lambda head: head["runs"][0].update(earlier=rows))
+
+    _import(there, with_history("broken.rapidcase", [earlier[0], None, earlier[2]]), "failed")
+    assert _nothing_left(there)
+    for index, invalid in enumerate((["run-1"], " ", "r" * 65)):
+        _import(there, with_history(f"bad-id-{index}.rapidcase", [{"run_id": invalid}]), "failed")
+        assert _nothing_left(there)
+    result = _import(there, with_history("complete.rapidcase", earlier))["result"]
+    received = _audit(there, result["case_id"], "run.received")
+    assert [row["run_id"] for row in received["earlier_runs_there"]] == [row["run_id"] for row in earlier]
+
+
 def test_a_run_that_went_on_after_a_stop_is_one_run_on_the_other_pc(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
     here, there = pc("sender"), pc("receiver")
     evidence = tmp_path / "evidence"
@@ -327,6 +349,34 @@ def test_a_mismatch_stays_one_when_the_file_cannot_be_compared(pc: Pc, tmp_path:
     result = _import(there, _changed(_sent(here, case, tmp_path)[0], tmp_path / "x.rapidcase", differs))["result"]
     [item] = _ok(there.get(f"/api/cases/{result['case_id']}"))["case"]["evidence"]
     assert item["hash_status"] == "mismatched" and item["hash_message"].startswith("값이 다름. ") and "확인하지 못했습니다" in item["hash_message"]
+
+
+def test_a_rehashed_copy_of_one_image_can_have_another_name() -> None:
+    digest = "a" * 64
+    item = {"source_type": "raw", "original_path": "복사본.raw", "hash_status": "matched", "hash_expected": digest, "hash_sha256": digest}
+    recorded = recorded_parts({"source": {"source_integrity": {"path": r"D:\사건\disk.raw", "sha256": digest}}})
+    copy = {"복사본.raw": (1024, digest)}
+    assert image_notes(copy, recorded) == []
+    assert stale_hash(item, [], copy, "", recorded) == ""
+    assert image_notes({"복사본.raw": (1024, "b" * 64)}, recorded)
+    assert image_notes({}, recorded) == ["disk.raw: 처리 기록에는 있으나 사건 파일에 없음"]
+
+
+def test_a_matching_first_part_does_not_clear_a_missing_or_short_second_part() -> None:
+    first, second = "사건.001", "사건.002"
+    item = {"source_type": "raw", "original_path": first, "hash_status": "computed", "hash_sha256": "a" * 64}
+    rows = [
+        {"path": first, "sha256": item["hash_sha256"]},
+        {"path": second, "size": 2**32, "sha256": None, "hash_status": "deferred-large-source"},
+    ]
+    recorded = recorded_parts({"source": {"source_integrity": rows}})
+    first_only = {first: (2**32, "a" * 64)}
+    for parts, reason in ((first_only, "사건 파일에 없음"), ({**first_only, second: (1024, "b" * 64)}, "크기가 다름")):
+        assert any(second in note and reason in note for note in image_notes(parts, recorded))
+        assert second in stale_hash(item, [], parts, "", recorded)
+
+    complete = {**first_only, second: (2**32, "b" * 64)}
+    assert stale_hash(item, [], complete, "", recorded) == ""
 
 
 def test_the_result_of_an_e01_stands_for_all_of_its_files() -> None:

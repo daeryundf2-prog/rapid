@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import datetime as dt
 import struct
+import sys
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from rapidtriage.artifacts import media
+from rapidtriage.artifacts import _shared, media
 from rapidtriage.artifacts.media import (
     av_container,
     bmff,
@@ -186,6 +187,26 @@ class ExifMeaningTests(unittest.TestCase):
 
 
 class BaseMediaBoxTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "APFS private copies")
+    def test_a_small_movie_needs_no_clone_and_a_locked_copy_does_not_hide_a_large_one(self) -> None:
+        header = bmff_box(b"ftyp", b"isom" + bytes(4))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "movie.mp4"
+            path.write_bytes(header)
+            with patch.object(_shared, "_clone", side_effect=AssertionError("unexpected clone")):
+                self.assertEqual(bmff.mp4_file_profile(path, media_kind="video")["major_brand"], "isom")
+            path.write_bytes(header + bmff_box(b"mdat", bytes(_shared.BUFFER_BYTES)))
+            original_open = Path.open
+
+            def locked_copy(file: Path, *args, **kwargs):
+                if file.name == "view":
+                    raise PermissionError("busy")
+                return original_open(file, *args, **kwargs)
+
+            with patch.object(_shared, "_clone", return_value=0) as clone, patch.object(Path, "open", locked_copy):
+                self.assertEqual(bmff.mp4_file_profile(path, media_kind="video")["major_brand"], "isom")
+                clone.assert_called_once()
+
     def test_ftyp_sizes(self) -> None:
         """4.2: size 1 means a 64-bit size follows the type, size 0 means up to the end of the file."""
         brands = b"heic" + struct.pack(">I", 7) + b"mif1" + b"heic"

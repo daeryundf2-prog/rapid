@@ -74,6 +74,8 @@ def prove_run_input(
         ),
         _fingerprinted_files,
     )
+    if "source_state" in evidence_identity and options.evidence_state.files_method:
+        current["files_method"] = options.evidence_state.files_method
     cancelled = bool(current.get("plan_status"))
     replay_comparison = None
     if replay_of:
@@ -187,7 +189,10 @@ def _reuse_disabled_gates(fingerprint: Mapping[str, object]) -> object:
 
 def _only_state_differs(previous: Mapping[str, object] | None, current: Mapping[str, object]) -> bool:
     """Whether the image has the path, size and time of the earlier run and was written to since."""
-    before, now = ((payload or {}).get("evidence_identity") for payload in (previous, current))
+    # A different comparison method cannot prove a write or invalidate an otherwise identical fingerprint.
+    if not previous or previous.get("files_method") != current.get("files_method"):
+        return False
+    before, now = previous.get("evidence_identity"), current.get("evidence_identity")
     if not isinstance(before, Mapping) or not isinstance(now, Mapping) or not (before.get("source_state") and now.get("source_state")):
         return False
     return {**before, "source_state": ""} == {**now, "source_state": ""}
