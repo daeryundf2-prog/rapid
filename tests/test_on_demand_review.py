@@ -487,13 +487,8 @@ class OverwrittenRunTests(unittest.TestCase):
                         self.assertEqual(bool(e01_lazy.plans_below(output)), on_demand)
                         (stage,) = (path for path in output.iterdir() if path.is_dir() and any((path / name).is_dir() for name in e01_lazy.TREE_NAMES))
                         (tree,) = (stage / name for name in e01_lazy.TREE_NAMES if (stage / name).is_dir())
-                        if not on_demand:
-                            (base / image).rename(base / "away")
-                        try:
-                            contents.append({path.relative_to(tree): path.read_bytes() for path in tree.rglob("*") if path.is_file()})
-                        finally:
-                            if not on_demand:
-                                (base / "away").rename(base / image)
+                        self.assertEqual(on_demand_open.serves(tree), on_demand)
+                        contents.append({path.relative_to(tree): path.read_bytes() for path in tree.rglob("*") if path.is_file()})
                         self.assertEqual(contents[-1], contents[0])
                 e01_lazy.stop_lazy_tree(tree)
 
