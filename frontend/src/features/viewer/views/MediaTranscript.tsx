@@ -1,17 +1,22 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { announce } from "../../../a11y";
+import { ApiError } from "../../../api/client";
 import {
+  cancelTranscript,
   downloadTranscriptModel,
   downloadTranscriptReport,
   fetchTranscript,
   generateTranscript,
   type Transcript,
   type TranscriptLanguage,
+  type TranscriptStatus,
 } from "../../../api/viewer";
 import { ErrorText } from "../../case/ErrorText";
 import { errorText, useAsync } from "../useAsync";
 
 const TRANSCRIPT_NOTE = "기계가 받아 적은 글, 사람이 들어 확인해야 함";
 const PAGE_SIZE = 30;
+const POLL_MS = 3000;
 
 const ACTIONS = {
   generate: { progress: "이 컴퓨터에서 받아쓰는 중…", failure: "받아쓰기 실패" },
@@ -41,16 +46,43 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
   const [generated, setGenerated] = useState<Transcript | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const tinyasr = modelReady ? "ready" : status.data?.tinyasr;
-  const transcript = generated ?? status.data?.transcript;
+  const [live, setLive] = useState<TranscriptStatus | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const stopAsked = useRef(false);
+  const current = live ?? status.data;
+  const tinyasr = modelReady ? "ready" : current?.tinyasr;
+  const transcript = newest(generated, current?.transcript);
+  const here = busy === "generate" || current?.running?.here === true;
+  const waiting = here || Boolean(current?.running);
+
+  // The job goes on when this file is left or the long request breaks off, so its state comes from the server.
+  useEffect(() => {
+    if (!waiting) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => {
+      fetchTranscript(runId, path, controller.signal).then(
+        (next) => {
+          if (!controller.signal.aborted) setLive(next);
+        },
+        () => {}, // Asked again after the next interval.
+      );
+    }, POLL_MS);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [waiting, runId, path]);
 
   const perform = async (action: Action) => {
     setBusy(action);
     setActionError(null);
+    stopAsked.current = false;
+    setStopping(false);
     try {
       switch (action) {
         case "generate":
           setGenerated(await generateTranscript(runId, path, language));
+          setLive((last) => last && { ...last, running: null });
           break;
         case "model":
           await downloadTranscriptModel(runId);
@@ -61,9 +93,28 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
           break;
       }
     } catch (error) {
-      setActionError(`${ACTIONS[action].failure}: ${errorText(error)}`);
+      const after = action === "generate" ? await fetchTranscript(runId, path).catch(() => null) : null;
+      if (after) setLive(after);
+      if (!after?.running?.here) {
+        setActionError(
+          stopAsked.current && error instanceof ApiError
+            ? error.message
+            : `${ACTIONS[action].failure}: ${errorText(error)}`,
+        );
+      }
     } finally {
       setBusy(null);
+    }
+  };
+
+  const stop = async () => {
+    stopAsked.current = true;
+    setStopping(true);
+    try {
+      await cancelTranscript(runId, path);
+    } catch (error) {
+      setStopping(false);
+      setActionError(`받아쓰기 멈추기 실패: ${errorText(error)}`);
     }
   };
 
@@ -77,7 +128,10 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
     >
       <summary>받아쓰기</summary>
       <p className="viewer-warning">{transcript?.note ?? TRANSCRIPT_NOTE}</p>
-      {status.status === "loading" ? <p role="status">받아쓰기 상태를 확인하는 중…</p> : null}
+      <p className="viewer-note">
+        틀린 말은 표시되지 않고, 빠진 말도 다 표시되지는 않습니다. 시각이 비는 곳도 들어 보세요.
+      </p>
+      {status.status === "loading" ? <StatusText>받아쓰기 상태를 확인하는 중…</StatusText> : null}
       {status.status === "error" ? (
         <>
           <ErrorText key={status.error}>받아쓰기 상태 확인 실패: {status.error}</ErrorText>
@@ -95,7 +149,7 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
             </p>
           ) : null}
           {tinyasr === "runtime-missing" ? (
-            <p className="viewer-note">TinyASR을 실행할 수 없습니다.</p>
+            <p className="viewer-note">이 Rapid에는 한국어 받아쓰기 엔진(TinyASR)이 들어 있지 않습니다.</p>
           ) : null}
           {language === "auto" || tinyasr !== "ready" ? (
             <p className="viewer-note">
@@ -105,13 +159,19 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
           ) : (
             <p className="viewer-note">TinyASR 한국어 모델로 받아씁니다.</p>
           )}
+          {current?.ffmpeg === false ? (
+            <p className="viewer-warning">
+              소리를 읽는 프로그램 FFmpeg가 이 컴퓨터에 없어 받아쓸 수 없습니다. 설치한 뒤 Rapid를 다시
+              시작하세요. (Windows 명령: winget install Gyan.FFmpeg)
+            </p>
+          ) : null}
           <div className="media-transcript-actions">
             <label>
               언어
               <select
                 value={language}
                 onChange={(event) => setLanguage(event.target.value === "auto" ? "auto" : "ko")}
-                disabled={busy !== null}
+                disabled={busy !== null || waiting}
               >
                 <option value="ko">한국어</option>
                 <option value="auto">자동(Whisper)</option>
@@ -121,11 +181,22 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
               type="button"
               className="button"
               data-testid="media-transcript-generate"
-              disabled={busy !== null}
+              disabled={busy !== null || waiting || current?.ffmpeg === false}
               onClick={() => perform("generate")}
             >
               {transcript ? "다시 받아쓰기" : "받아쓰기 시작"}
             </button>
+            {here ? (
+              <button
+                type="button"
+                className="button"
+                data-testid="media-transcript-cancel"
+                disabled={stopping}
+                onClick={stop}
+              >
+                받아쓰기 멈추기
+              </button>
+            ) : null}
             {tinyasr === "model-missing" ? (
               <button
                 type="button"
@@ -149,7 +220,21 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
               </button>
             ) : null}
           </div>
-          {busy ? <p role="status">{ACTIONS[busy].progress}</p> : null}
+          {here ? (
+            <StatusText
+              more={
+                !stopping && current?.running?.here && current.running.seconds > 0
+                  ? ` ${formatCueTime(current.running.seconds).slice(0, 8)}까지 적었습니다.`
+                  : ""
+              }
+            >
+              {stopping ? "받아쓰기를 멈추는 중…" : ACTIONS.generate.progress}
+            </StatusText>
+          ) : busy ? (
+            <StatusText>{ACTIONS[busy].progress}</StatusText>
+          ) : waiting ? (
+            <StatusText>다른 녹음을 받아쓰는 중입니다. 끝나면 시작할 수 있습니다.</StatusText>
+          ) : null}
           {actionError ? <ErrorText key={actionError}>{actionError}</ErrorText> : null}
           {transcript ? (
             <TranscriptResults
@@ -163,6 +248,22 @@ export function MediaTranscript({ runId, path, name, canSeek, onSeek }: MediaTra
       ) : null}
     </details>
   );
+}
+
+/** A state that screen readers are told when it changes; `more` changes every few seconds and is only shown. */
+function StatusText({ children, more = "" }: { children: string; more?: string }) {
+  useEffect(() => announce(children), [children]);
+  return (
+    <p className="viewer-note">
+      {children}
+      {more}
+    </p>
+  );
+}
+
+function newest(a: Transcript | null, b: Transcript | null | undefined): Transcript | null {
+  if (!a || !b) return a ?? b ?? null;
+  return b.generated_at > a.generated_at ? b : a;
 }
 
 function formatCueTime(seconds: number): string {
@@ -198,6 +299,11 @@ function TranscriptResults({ transcript, canSeek, onSeek }: CueNavigation & { tr
         생성 시각 <time dateTime={transcript.generated_at}>{transcript.generated_at}</time> · {engine}{" "}
         {transcript.engine_version} · {transcript.language}
       </p>
+      {transcript.source_damaged ? (
+        <p className="viewer-warning">
+          원본의 소리 일부가 손상되어 읽은 부분만 받아 적었습니다. 손상된 곳 뒤의 시각은 어긋날 수 있습니다.
+        </p>
+      ) : null}
       <details className="viewer-details">
         <summary>모델 및 해시</summary>
         <dl className="viewer-dl">
@@ -244,9 +350,9 @@ function TranscriptResults({ transcript, canSeek, onSeek }: CueNavigation & { tr
               />
             </label>
           </div>
-          <p className="viewer-note" role="status">
+          <StatusText>
             {matches.length ? `${matches.length}개 구간 (${from + 1}~${to})` : "검색 결과가 없습니다."}
-          </p>
+          </StatusText>
           {matches.length > 0 && !canSeek ? (
             <p className="viewer-note">뷰어에서 재생할 수 있을 때 구간으로 이동할 수 있습니다.</p>
           ) : null}
@@ -258,7 +364,7 @@ function TranscriptResults({ transcript, canSeek, onSeek }: CueNavigation & { tr
                     <span className="mono">
                       {formatCueTime(segment.start)}–{formatCueTime(segment.end)}
                     </span>{" "}
-                    {segment.text}
+                    {segment.text || "(말소리가 있지만 적지 못함. 들어 보세요)"}
                     {segment.low_confidence ? <> · 신뢰도 낮음</> : null}
                   </>
                 );

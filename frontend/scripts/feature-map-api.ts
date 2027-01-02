@@ -130,6 +130,7 @@ export const actionApis: Record<string, string[]> = {
   "media-view.button.copy-cue": get("source-media-cue"),
   "media-transcript": get("source-transcript"),
   "media-transcript-generate": [post("source-transcript")],
+  "media-transcript-cancel": [post("source-transcript-cancel")],
   "media-transcript-download-model": [post("source-transcript-model")],
   "media-transcript-download-report": get("source-transcript-report"),
   "image-view.button.load-queue": get("source-ocr-queue"),

@@ -65,7 +65,7 @@ class ThirdPartyNoticesTests(unittest.TestCase):
         self.assertIn("good-mit 1.0\n  라이선스: MIT", text)
         self.assertIn("허가 MIT full text\n저작권 홍길동", text)
         self.assertNotIn("rapidtriage 1.0", text)
-        for bundled in ("react 19", "pretendard", "SIL OPEN FONT LICENSE", "pyo3 0.22", "Rust standard library", "CPython difflib"):
+        for bundled in ("react 19", "pretendard", "SIL OPEN FONT LICENSE", "pyo3 0.22", "Rust standard library", "CPython difflib", "TinyASR"):
             self.assertIn(bundled, text)
 
     def test_an_agpl_package_stops_the_release_and_is_still_in_the_notice(self) -> None:

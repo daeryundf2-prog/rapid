@@ -8552,6 +8552,17 @@
       "api": ["GET /api/runs/{runId}/source-transcript"],
       "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
     },
+    "media-transcript-cancel": {
+      "label": "받아쓰기 멈추기",
+      "kind": "action",
+      "selector": {
+        "testId": "media-transcript-cancel"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["POST /api/runs/{runId}/source-transcript-cancel"],
+      "context": "features/viewer/views/MediaTranscript.tsx#MediaTranscript"
+    },
     "media-transcript-download-model": {
       "label": "한국어 모델 받기",
       "kind": "action",

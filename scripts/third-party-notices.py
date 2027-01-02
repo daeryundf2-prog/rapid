@@ -52,6 +52,7 @@ CARGO_LOCK = REPO_ROOT / "engines" / "rust" / "Cargo.lock"
 CORE_JS_LICENSE = REPO_ROOT / "frontend" / "src" / "assets" / "LICENSE-core-js.txt"
 PRETENDARD_LICENSE = REPO_ROOT / "frontend" / "src" / "assets" / "fonts" / "LICENSE-Pretendard.txt"
 CID_MAPS_LICENSE = REPO_ROOT / "rapidtriage" / "core" / "pdf_cid_maps" / "LICENSE.txt"
+TINYASR = REPO_ROOT / "engines" / "tinyasr"
 TEXTDUP_LICENSE = REPO_ROOT / "engines" / "rust" / "crates" / "rapid-textdup" / "LICENSE.txt"
 OWN_DISTRIBUTION = "rapidtriage"
 
@@ -470,6 +471,7 @@ def embedded_packages(data: Mapping[str, object], hosts: Iterable[Package]) -> l
 def ported_sources() -> list[Package]:
     return [
         Package(SOURCE, "CPython difflib (rapid-textdup)", "3.12.12", "Python-2.0", [("LICENSE.txt", read_text(TEXTDUP_LICENSE))]),
+        Package(SOURCE, "TinyASR (rapid-tinyasr)", read_text(TINYASR / "REVISION").strip()[:7], "Apache-2.0", [("LICENSE", read_text(TINYASR / "LICENSE.txt"))]),
         Package(SOURCE, "Adobe mapping-resources-pdf (PDF 문자표)", "2dd5e53", "BSD-3-Clause", [("LICENSE.txt", read_text(CID_MAPS_LICENSE))]),
     ]
 

@@ -4,6 +4,10 @@
 
 ### Added
 
+- 받아쓰기 in the viewer of an audio or video file writes down Korean speech on this computer, with times to search and jump to. The text is
+  marked as written by a machine. FFmpeg has to be installed, and 한국어 모델 받기 downloads the model once (40 MB); nothing else uses the
+  network. A time at which a
+  voice is heard but nothing was written is listed; wrong words are not marked, so listen before quoting.
 - On Windows, an E01 or raw image with an NTFS volume can be processed without copying its files out: 이미지의 파일을 꺼내지 않고 처리 in the advanced
   options, or `--read-image-on-demand`. The image is read once, and the content of a file is read from it when something opens the file,
   compared with the digest of that first pass and given back after a minute. The results are those of the copied files. The output folder

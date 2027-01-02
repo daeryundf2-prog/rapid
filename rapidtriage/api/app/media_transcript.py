@@ -68,7 +68,13 @@ def register_transcript_routes(router: APIRouter, store: RunJobStore) -> None:
     ) -> dict[str, object]:
         source = _media_source(store, run_id, path, row_ref)
         output = run_output_dir_or_none(get_job(store, run_id))
-        return {"tinyasr": offline_stt.tinyasr_status(), "transcript": _read_current(output, source)}
+        job = offline_stt.running()
+        return {
+            "tinyasr": offline_stt.tinyasr_status(),
+            "ffmpeg": offline_stt.ffmpeg_ready(),
+            "running": {"here": job.source == source, "seconds": job.seconds} if job else None,
+            "transcript": _read_current(output, source),
+        }
 
     @router.post("/api/runs/{run_id}/source-transcript")
     def transcribe_source(
@@ -83,6 +89,19 @@ def register_transcript_routes(router: APIRouter, store: RunJobStore) -> None:
             return dict(offline_stt.transcribe(source, _result_path(output, source), language))
         except offline_stt.SpeechError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+    @router.post("/api/runs/{run_id}/source-transcript-cancel")
+    def cancel_transcript(
+        run_id: str,
+        path: Annotated[EvidencePath, Query(min_length=1)],
+        row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+    ) -> dict[str, bool]:
+        source = _media_source(store, run_id, path, row_ref)
+        job = offline_stt.running()
+        stopping = job is not None and job.source == source
+        if job and stopping:
+            job.cancel()
+        return {"stopping": stopping}
 
     @router.post("/api/runs/{run_id}/source-transcript-model")
     def download_transcript_model(run_id: str) -> dict[str, str]:

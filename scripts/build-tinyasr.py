@@ -23,7 +23,6 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,22 +33,22 @@ NAME = "rapid-tinyasr"
 
 def prepare(source: Path, work: Path) -> None:
     """Use only the pinned commit's tracked library files; not the working copy or models."""
-    archive = work / "tinyasr.zip"
+    upstream = work / "upstream"
+    upstream.mkdir()
+    # WHY: `git archive` also asks for files outside its paths, which the blobless clone of the guide does not have.
     subprocess.run(
-        ["git", "-c", "protocol.allow=never", "archive", "--format=zip", "--output", str(archive),
-         UPSTREAM, "Cargo.toml", "src", "LICENSE"],
+        ["git", "-c", "protocol.allow=never", "-c", "core.autocrlf=false", f"--work-tree={upstream}", "checkout", "--quiet",
+         UPSTREAM, "--", "Cargo.toml", "src", "LICENSE"],
         cwd=source,
-        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_INDEX_FILE": str(work / "index")},
         check=True,
     )
-    with zipfile.ZipFile(archive) as files:
-        files.extractall(work / "upstream")
     shutil.copytree(ENGINE / "src", work / "src")
     for name in ("Cargo.toml", "Cargo.lock", "REVISION"):
         shutil.copyfile(ENGINE / name, work / name)
 
 
-def build(source: Path, stage_dir: Path) -> Path:
+def build(source: Path, stage_dir: Path, *, test: bool = False) -> Path:
     cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
     rustup = shutil.which("rustup") or str(cargo_home / "bin" / "rustup")
     toolchain = [rustup, "run", "stable"]
@@ -78,13 +77,14 @@ def build(source: Path, stage_dir: Path) -> Path:
             flags.append("-Ctarget-feature=+crt-static")
         env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
         target_dir = work / "target"
-        subprocess.run(
-            [*toolchain, "cargo", "build", "--offline", "--locked", "--release",
-             "--target", target, "--target-dir", str(target_dir)],
-            cwd=work,
-            env=env,
-            check=True,
-        )
+        for command in (["test"] if test else []) + ["build"]:
+            subprocess.run(
+                [*toolchain, "cargo", command, "--offline", "--locked", "--release",
+                 "--target", target, "--target-dir", str(target_dir)],
+                cwd=work,
+                env=env,
+                check=True,
+            )
         stage_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(work / "upstream" / "LICENSE", stage_dir / "tinyasr-LICENSE.txt")
         return Path(shutil.copy2(target_dir / target / "release" / executable, stage_dir / executable))
@@ -94,9 +94,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, required=True, help=f"local TinyASR Git checkout containing {UPSTREAM}")
     parser.add_argument("--stage-dir", type=Path, default=ROOT / "rapidtriage" / "native")
+    parser.add_argument("--test", action="store_true", help="run the helper's own tests first")
     args = parser.parse_args()
     try:
-        print(build(args.source, args.stage_dir))
+        print(build(args.source, args.stage_dir, test=args.test))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"build-tinyasr: {error}\n")
     return 0

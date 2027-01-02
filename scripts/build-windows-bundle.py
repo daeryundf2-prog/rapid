@@ -74,6 +74,7 @@ TARGET_ENVIRONMENT = {
     "python_version": "3.12",
     "sys_platform": "win32",
 }
+TINYASR_FILES = {"rapidtriage/native/rapid-tinyasr.exe", "rapidtriage/native/tinyasr-LICENSE.txt"}
 EXTRAS = ("web", "columnar", "kakaotalk", "native-e01")
 
 BUNDLE_FILES = REPO_ROOT / "scripts" / "windows-bundle"
@@ -209,7 +210,7 @@ def check_project_wheel(wheel: Path) -> str:
         )
     with zipfile.ZipFile(wheel) as archive:
         shipped = set(archive.namelist())
-    wanted = {f"rapidtriage/native/{engine.module}.{PYTHON_TAG}-{PLATFORM_TAG}.pyd" for engine in ENGINES}
+    wanted = {f"rapidtriage/native/{engine.module}.{PYTHON_TAG}-{PLATFORM_TAG}.pyd" for engine in ENGINES} | TINYASR_FILES
     if wanted - shipped:
         raise BundleError(f"{wheel.name} lacks Rust engines: {', '.join(sorted(wanted - shipped))}")
     return str(version)

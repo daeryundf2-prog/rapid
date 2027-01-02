@@ -407,6 +407,9 @@
       "get": "source_transcript_api_runs__run_id__source_transcript_get",
       "post": "transcribe_source_api_runs__run_id__source_transcript_post"
     },
+    "/api/runs/{run_id}/source-transcript-cancel": {
+      "post": "cancel_transcript_api_runs__run_id__source_transcript_cancel_post"
+    },
     "/api/runs/{run_id}/source-transcript-model": {
       "post": "download_transcript_model_api_runs__run_id__source_transcript_model_post"
     },

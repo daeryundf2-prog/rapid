@@ -6,8 +6,13 @@ import gzip
 import hashlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -64,7 +69,7 @@ class OfflineSpeechTests(unittest.TestCase):
             report.parent.mkdir()
             report.write_bytes(b"old complete result")
             with patch.object(stt, "_runtime", return_value=None), patch.object(
-                stt, "_transcribe_whisper", return_value=("test-version", "ko", [SEGMENT]),
+                stt, "_transcribe_whisper", return_value=("test-version", "ko", False, [SEGMENT]),
             ), patch.object(Path, "write_text", side_effect=OSError(errno.ENOSPC, "disk full")):
                 with self.assertRaises(stt.SpeechError) as raised:
                     stt.transcribe(source, report, "ko")
@@ -76,11 +81,26 @@ class OfflineSpeechTests(unittest.TestCase):
     def test_tinyasr_decoder_rejects_non_monotonic_or_non_finite_timings(self) -> None:
         first = json.dumps(SEGMENT).encode()
         for bad in (
-            b'{"start":0,"end":1,"text":"early","low_confidence":false}',
-            b'{"start":3,"end":Infinity,"text":"infinite","low_confidence":false}',
+            b'{"start":0,"end":1,"text":"early"}',
+            b'{"start":3,"end":Infinity,"text":"infinite"}',
         ):
             with self.subTest(bad=bad), self.assertRaises(stt.SpeechError):
-                stt._tinyasr_segments(first + b"\n" + bad)
+                stt._tinyasr_segments([first, bad], stt.Running(Path("call.wav")))
+
+
+@unittest.skipUnless(os.environ.get("RAPIDTRIAGE_REQUIRE_TINYASR") == "1", "downloads the published models")
+class PublishedModelTests(unittest.TestCase):
+    def test_the_staged_helper_runs_the_pinned_models_and_hears_nothing_in_silence(self) -> None:
+        helper = stt._runtime()
+        self.assertIsNotNone(helper, "scripts/build-tinyasr.py did not stage the helper")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "모델"
+            stt.install_tinyasr_models(root)
+            heard = subprocess.run(
+                [str(helper), *(str(root / asset.filename) for asset in stt.ASSETS)],
+                input=bytes(4 * 16_000 * 5), capture_output=True, check=False,
+            )
+        self.assertEqual((heard.returncode, heard.stdout), (0, b""), heard.stderr)
 
 
 @unittest.skipIf(TestClient is None, "FastAPI required for media transcript API tests")
@@ -116,9 +136,12 @@ class TranscriptRouteTests(unittest.TestCase):
         with patch.object(stt, "_runtime", return_value="installed-runtime"), patch.object(
             stt, "model_dir", return_value=self.output / "missing-model",
         ), patch.object(stt.urllib.request, "urlopen", side_effect=AssertionError("must not download")), patch.object(
-            stt, "_transcribe_whisper", return_value=("local-version", "en", [SEGMENT]),
+            stt, "ffmpeg_ready", return_value=False), patch.object(
+            stt, "_transcribe_whisper", return_value=("local-version", "en", False, [SEGMENT]),
         ) as whisper:
-            self.assertEqual(self.client.get(url, params=self.params).json(), {"tinyasr": "model-missing", "transcript": None})
+            self.assertEqual(self.client.get(url, params=self.params).json(), {
+                "tinyasr": "model-missing", "ffmpeg": False, "running": None, "transcript": None,
+            })
             response = self.client.post(url, params={**self.params, "language": "auto"})
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(whisper.call_args.args[2], "auto")
@@ -137,6 +160,55 @@ class TranscriptRouteTests(unittest.TestCase):
             self.assertIsNone(self.client.get(url, params=self.params).json()["transcript"])
             self.assertEqual(self.client.get(report_url, params=self.params).status_code, 404)
 
+    def fake_engines(self, decoder: str, engine: str):
+        """Python children in the places of FFmpeg and of the helper, whose first argument is the model file."""
+        root = self.output / "models"
+        root.mkdir()
+        (root / stt.KO_MODEL.filename).write_text(engine, encoding="utf-8")
+        patches = (
+            patch.object(stt, "_runtime", return_value=sys.executable), patch.object(stt, "TINYASR_REVISION", "Python"),
+            patch.object(stt, "model_dir", return_value=root), patch.object(stt, "_verified", return_value=True),
+            patch.object(stt, "_present", return_value=True),
+            patch.object(stt, "_ffmpeg", return_value=[sys.executable, "-c", decoder]),
+        )
+        for each in patches:
+            each.start()
+            self.addCleanup(each.stop)
+
+    def test_a_running_job_tells_how_far_it_is_and_stops_on_request(self) -> None:
+        line = json.dumps({"start": 0.4, "end": 1.8, "text": "first"})
+        self.fake_engines("", f"import time\nprint({line!r}, flush=True)\ntime.sleep(60)")
+        url = self.base_url + "/source-transcript"
+        other = self.source.with_name("other.wav")
+        other.write_bytes(b"another recording")
+        with ThreadPoolExecutor(1) as pool:
+            began = time.monotonic()
+            job = pool.submit(self.client.post, url, params=self.params)
+            while (self.client.get(url, params=self.params).json()["running"] or {}).get("seconds") != 1.8:
+                self.assertLess(time.monotonic() - began, 30)
+                time.sleep(0.05)
+            self.assertFalse(self.client.get(url, params={"path": str(other)}).json()["running"]["here"])
+            self.assertEqual(self.client.post(url, params={"path": str(other)}).status_code, 409)
+            self.assertFalse(self.client.post(url + "-cancel", params={"path": str(other)}).json()["stopping"])
+            self.assertTrue(self.client.post(url + "-cancel", params=self.params).json()["stopping"])
+            stopped = job.result(timeout=30)
+        self.assertEqual(stopped.status_code, 409, stopped.text)
+        self.assertIn("멈췄습니다", stopped.text)
+        after = self.client.get(url, params=self.params).json()
+        self.assertIsNone(after["running"])
+        self.assertIsNone(after["transcript"])
+
+    def test_damaged_audio_and_voice_without_words_are_told(self) -> None:
+        line = json.dumps({"start": 0.4, "end": 1.8, "text": "readable part"}) + "\n" + json.dumps({"start": 2, "end": 5, "text": ""})
+        self.fake_engines("import sys; sys.stderr.write('Header missing')", f"print({line!r})")
+        url = self.base_url + "/source-transcript"
+        answer = self.client.post(url, params=self.params)
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertTrue(answer.json()["source_damaged"])
+        report = self.client.get(url + "-report", params=self.params).text
+        self.assertIn(stt.DAMAGE_NOTE, report)
+        self.assertIn(f"[2.000–5.000초] {stt.MISSED_NOTE}", report)
+
     def test_outside_media_and_install_inside_evidence_are_refused_before_work(self) -> None:
         outside = self.source.parent.parent / "outside.wav"
         outside.write_bytes(b"unscoped synthetic file")
@@ -147,3 +219,7 @@ class TranscriptRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 403, response.text)
             response = self.client.post(self.base_url + "/source-transcript-model")
             self.assertEqual(response.status_code, 403, response.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

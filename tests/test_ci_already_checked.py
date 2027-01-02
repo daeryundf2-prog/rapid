@@ -105,12 +105,12 @@ class StageTests(unittest.TestCase):
         self.assertEqual(self.names("pull_request", {}, rust=True), sorted(script.BASIC_JOBS | script.RUST_JOBS))
         self.assertIn(f"add the label `{script.LABEL}`", self.plan("pull_request", {})[1])
 
-    def test_a_release_runs_all_23_checks_and_macos_when_asked(self) -> None:
+    def test_a_release_runs_all_25_checks_and_macos_when_asked(self) -> None:
         names = self.names("workflow_dispatch", {"inputs": {"commit": "HEAD ", "macos": "false"}})
         self.assertEqual(names, sorted(script.ALL_JOBS | {"Which checks run"}))
-        self.assertEqual(len(names) - 1, 23)
+        self.assertEqual(len(names) - 1, 25)
         more = self.names("workflow_dispatch", {"inputs": {"commit": "head", "macos": "true"}})
-        self.assertEqual((set(names) - set(more), len(more) - len(names)), (set(), 8))
+        self.assertEqual((set(names) - set(more), len(more) - len(names)), (set(), 9))
         self.assertTrue(all("macos-latest" in name for name in set(more) - set(names)))
 
     def test_a_release_runs_only_on_the_commit_that_was_named(self) -> None:

@@ -14,14 +14,18 @@ import tempfile
 import urllib.error
 import urllib.request
 import wave
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Timer
 from typing import BinaryIO, Literal, TypedDict
 
 from .stt import load_whisper
 
 REVIEW_NOTE = "기계가 받아 적은 글, 사람이 들어 확인해야 함"
+GAP_NOTE = "틀린 말은 표시되지 않고, 빠진 말도 다 표시되지는 않습니다. 시각이 비는 곳도 들어 보세요."
+MISSED_NOTE = "(말소리가 있지만 적지 못함. 들어 보세요)"
+DAMAGE_NOTE = "원본의 소리 일부가 손상되어 읽은 부분만 받아 적었습니다. 손상된 곳 뒤의 시각은 어긋날 수 있습니다."
 TINYASR_REVISION = "82df8aaa266baacd80f54f80459028dd24e55b31"
 MODEL_ORIGIN = f"https://raw.githubusercontent.com/dkaraush/tinyasr/{TINYASR_REVISION}/models/"
 WHISPER_SMALL_SHA256 = "9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794"
@@ -41,11 +45,45 @@ class SpeechError(Exception):
         self.status = status
 
 
+class Running:
+    """The one transcription of this server: whose it is, how far it got, and how to stop it."""
+
+    def __init__(self, source: Path):
+        self.source = source
+        self.seconds = 0.0
+        self._cancelled = False
+        self._process: subprocess.Popen[bytes] | None = None
+        self._lock = Lock()
+
+    def watch(self, process: subprocess.Popen[bytes]) -> None:
+        with self._lock:
+            self._process = process
+            if self._cancelled:
+                process.kill()
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled = True
+            if self._process and self._process.poll() is None:
+                self._process.kill()
+
+    def check(self) -> None:
+        if self._cancelled:
+            raise SpeechError("받아쓰기를 멈췄습니다. 새 결과는 저장하지 않았습니다", 409)
+
+
+_running: Running | None = None
+
+
+def running() -> Running | None:
+    return _running
+
+
 class Segment(TypedDict):
     start: float
     end: float
-    text: str
-    low_confidence: bool
+    text: str  # Empty where TinyASR heard a voice and wrote no word.
+    low_confidence: bool | None  # Whisper's own scores; TinyASR gives none, so its segments say nothing about it.
 
 
 class Transcript(TypedDict):
@@ -54,6 +92,7 @@ class Transcript(TypedDict):
     source_name: str
     source_sha256: str
     source_revision: tuple[int, int, int, int, int]
+    source_damaged: bool
     engine: Literal["tinyasr", "whisper"]
     engine_version: str
     language: str
@@ -115,7 +154,13 @@ def tinyasr_status() -> ModelStatus:
     if not _runtime():
         return "runtime-missing"
     root = model_dir()
+    if _running:  # A running job has read the hashes; the viewer asks every few seconds while it waits.
+        return "ready" if all(_present(root / asset.filename, asset) for asset in ASSETS) else "model-missing"
     return "ready" if all(_verified(root, asset) for asset in ASSETS) else "model-missing"
+
+
+def ffmpeg_ready() -> bool:
+    return shutil.which("ffmpeg") is not None
 
 
 def _sha256(path: Path) -> str:
@@ -192,7 +237,7 @@ def _ffmpeg(path: Path) -> list[str]:
     if not executable:
         raise SpeechError("받아쓰려면 로컬 FFmpeg가 필요합니다", 503)
     return [
-        executable, "-nostdin", "-hide_banner", "-v", "error", "-xerror",
+        executable, "-nostdin", "-hide_banner", "-v", "error",
         "-protocol_whitelist", "file,pipe", "-format_whitelist", MEDIA_FORMATS,
         "-i", str(path), "-map", "0:a:0", "-vn",
         # Raw PCM cannot otherwise represent a video track that starts before its audio.
@@ -200,28 +245,27 @@ def _ffmpeg(path: Path) -> list[str]:
     ]
 
 
-def _tinyasr_segments(output: bytes) -> list[Segment]:
+def _tinyasr_segments(output: Iterable[bytes], job: Running) -> list[Segment]:
     segments: list[Segment] = []
     end = 0.0
     try:
-        for line in output.splitlines():
+        for line in output:
             row = json.loads(line)
             start, stop = float(row["start"]), float(row["end"])
             text = row["text"]
-            low = row["low_confidence"]
             if (
                 not math.isfinite(stop) or not end <= start <= stop
-                or not isinstance(text, str) or not text.strip() or not isinstance(low, bool)
+                or not isinstance(text, str)
             ):
                 raise ValueError("invalid transcript segment")
-            segments.append(Segment(start=start, end=stop, text=text, low_confidence=low))
-            end = stop
+            segments.append(Segment(start=start, end=stop, text=text, low_confidence=None))
+            job.seconds = end = stop
     except (KeyError, TypeError, ValueError) as exc:
         raise SpeechError("TinyASR가 올바른 구간을 반환하지 않았습니다", 500) from exc
     return segments
 
 
-def _transcribe_tinyasr(path: Path, executable: str, root: Path) -> tuple[str, list[Segment]]:
+def _transcribe_tinyasr(path: Path, executable: str, root: Path, job: Running) -> tuple[str, bool, list[Segment]]:
     for asset in ASSETS:
         if not _verified(root, asset):
             raise SpeechError("TinyASR 모델 해시가 배포본과 다릅니다. 모델 내려받기로 복구하세요", 409)
@@ -231,25 +275,43 @@ def _transcribe_tinyasr(path: Path, executable: str, root: Path) -> tuple[str, l
     if version.returncode or TINYASR_REVISION.encode() not in version.stdout:
         raise SpeechError("지원하지 않는 TinyASR 실행 파일입니다", 503)
     decoder = _ffmpeg(path) + ["-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]
-    with subprocess.Popen(
-        decoder, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+    with tempfile.TemporaryFile() as problems, subprocess.Popen(
+        decoder, stdout=subprocess.PIPE, stderr=problems, creationflags=CREATE_NO_WINDOW,
     ) as audio:
         try:
             assert audio.stdout is not None
-            with audio.stdout:
-                result = subprocess.run(
-                    [executable, str(root / KO_MODEL.filename), str(root / VAD_MODEL.filename)],
-                    stdin=audio.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    check=False, timeout=PROCESS_TIMEOUT_S, creationflags=CREATE_NO_WINDOW,
-                )
-            if result.returncode:
+            with subprocess.Popen(
+                [executable, str(root / KO_MODEL.filename), str(root / VAD_MODEL.filename)],
+                stdin=audio.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+            ) as engine:
+                audio.stdout.close()
+                deadline = Timer(PROCESS_TIMEOUT_S, engine.kill)
+                deadline.daemon = True
+                deadline.start()
+                try:
+                    job.watch(engine)
+                    assert engine.stdout is not None
+                    segments = _tinyasr_segments(engine.stdout, job)
+                    engine.wait()
+                except SpeechError:
+                    job.check()  # A stopped engine may leave half a line.
+                    raise
+                finally:
+                    expired = not deadline.is_alive()
+                    deadline.cancel()
+                    engine.kill()
+            job.check()
+            if expired:
+                raise subprocess.TimeoutExpired(executable, PROCESS_TIMEOUT_S)
+            if engine.returncode:
                 raise SpeechError("TinyASR가 녹음을 처리하지 못했습니다")
             if audio.wait(timeout=5):
                 raise SpeechError("원본에서 첫 번째 오디오 트랙을 읽지 못했습니다")
+            damaged = os.fstat(problems.fileno()).st_size > 0
         finally:
             if audio.poll() is None:
                 audio.kill()
-    return version.stdout.decode("utf-8").strip(), _tinyasr_segments(result.stdout)
+    return version.stdout.decode("utf-8").strip(), damaged, segments
 
 
 def _whisper_weights() -> Path:
@@ -257,7 +319,7 @@ def _whisper_weights() -> Path:
     return cache / "whisper" / "small.pt"
 
 
-def _transcribe_whisper(path: Path, output: Path, language: str) -> tuple[str, str, list[Segment]]:
+def _transcribe_whisper(path: Path, output: Path, language: str, job: Running) -> tuple[str, str, bool, list[Segment]]:
     weights = _whisper_weights()
     if not weights.is_file() or _sha256(weights) != WHISPER_SMALL_SHA256:
         raise SpeechError("로컬 Whisper small 모델이 없습니다. 먼저 설치하거나 한국어 TinyASR 모델을 내려받으세요", 503)
@@ -279,6 +341,7 @@ def _transcribe_whisper(path: Path, output: Path, language: str) -> tuple[str, s
             raise SpeechError("원본에서 첫 번째 오디오 트랙을 읽지 못했습니다")
         with wave.open(str(wav_path), "rb") as decoded:
             duration = decoded.getnframes() / decoded.getframerate()
+        job.check()
         result = model.transcribe(str(wav_path), **({} if language == "auto" else {"language": language}))
     segments = []
     for row in result.get("segments") or []:
@@ -289,31 +352,35 @@ def _transcribe_whisper(path: Path, output: Path, language: str) -> tuple[str, s
         if text:
             low = row["avg_logprob"] < -1 or row["no_speech_prob"] > 0.6 or end > duration
             segments.append(Segment(start=start, end=min(end, duration), text=text, low_confidence=low))
-    return str(whisper.__version__), str(result.get("language") or language), segments
+    return str(whisper.__version__), str(result.get("language") or language), bool(proc.stderr), segments
 
 
 def transcribe(source: Path, report: Path, language: str) -> Transcript:
     """Read evidence; publish only a complete transcript, with an identity check around inference."""
+    global _running
     if not _TRANSCRIBE_LOCK.acquire(blocking=False):
         raise SpeechError("다른 녹음을 받아쓰는 중입니다. 끝난 뒤 다시 시도하세요", 409)
+    job = _running = Running(source)
     try:
         revision = source_revision(source)
         source_hash = _sha256(source)
+        job.check()
         report.parent.mkdir(parents=True, exist_ok=True)
         root = model_dir()
         executable = _runtime() if language == "ko" else None
         engine: Literal["tinyasr", "whisper"]
         if executable and all(_present(root / asset.filename, asset) for asset in ASSETS):
-            version, segments = _transcribe_tinyasr(source, executable, root)
+            version, damaged, segments = _transcribe_tinyasr(source, executable, root, job)
             engine, model, model_hash, vad_hash = "tinyasr", "ko.tzf", KO_MODEL.sha256, VAD_MODEL.sha256
         else:
-            version, language, segments = _transcribe_whisper(source, report.parent, language)
+            version, language, damaged, segments = _transcribe_whisper(source, report.parent, language, job)
             engine, model, model_hash, vad_hash = "whisper", "small.pt", WHISPER_SMALL_SHA256, None
+        job.check()
         if revision != source_revision(source):
             raise SpeechError("받아쓰는 동안 원본 파일 상태가 바뀌었습니다. 결과를 저장하지 않았습니다", 409)
         transcript = Transcript(
             machine_generated=True, note=REVIEW_NOTE, source_name=source.name, source_sha256=source_hash,
-            source_revision=revision, engine=engine, engine_version=version, language=language,
+            source_revision=revision, source_damaged=damaged, engine=engine, engine_version=version, language=language,
             model=model, model_sha256=model_hash, vad_sha256=vad_hash,
             generated_at=dt.datetime.now(dt.timezone.utc).isoformat(), segments=segments,
         )
@@ -327,6 +394,7 @@ def transcribe(source: Path, report: Path, language: str) -> Transcript:
     except OSError as exc:
         raise _storage_error(exc) from exc
     finally:
+        _running = None
         _TRANSCRIBE_LOCK.release()
     return transcript
 
@@ -335,6 +403,7 @@ def render_transcript_report(transcript: Transcript) -> str:
     """Plain text only. Automatic transcription must never look like a verified quotation."""
     lines = [
         REVIEW_NOTE,
+        GAP_NOTE,
         f"원본: {transcript['source_name']}",
         f"원본 SHA-256: {transcript['source_sha256']}",
         f"엔진: {transcript['engine']} / {transcript['engine_version']}",
@@ -344,10 +413,12 @@ def render_transcript_report(transcript: Transcript) -> str:
     ]
     if transcript["vad_sha256"]:
         lines.append(f"음성 감지 모델 SHA-256: {transcript['vad_sha256']}")
+    if transcript["source_damaged"]:
+        lines.append(DAMAGE_NOTE)
     lines.append("")
     if not transcript["segments"]:
         lines.append("인식된 음성이 없습니다.")
     for segment in transcript["segments"]:
         caution = "[낮은 확신] " if segment["low_confidence"] else ""
-        lines.append(f"[{segment['start']:.3f}–{segment['end']:.3f}초] {caution}{segment['text']}")
+        lines.append(f"[{segment['start']:.3f}–{segment['end']:.3f}초] {caution}{segment['text'] or MISSED_NOTE}")
     return "\n".join(lines) + "\n"

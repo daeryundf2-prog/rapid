@@ -84,7 +84,7 @@ class BundleBuilderTests(TemporaryFolderTestCase):
         self.assertIn("openpyxl 2.0", problems)
 
     def test_only_a_wheel_for_the_bundled_python_with_every_engine_is_accepted(self) -> None:
-        engines = sorted({f"rapidtriage/native/{engine.module}.cp312-win_amd64.pyd" for engine in ENGINES})
+        engines = sorted({f"rapidtriage/native/{engine.module}.cp312-win_amd64.pyd" for engine in ENGINES} | builder.TINYASR_FILES)
         accepted = self.wheel("rapidtriage-1.2.3-cp312-cp312-win_amd64.whl", engines)
         self.assertEqual(builder.check_project_wheel(accepted), "1.2.3")
         for name, members, reason in (

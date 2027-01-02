@@ -192,13 +192,16 @@ export interface MediaCue {
 export interface TranscriptSegment {
   start: number;
   end: number;
+  /** Empty where the engine heard a voice and wrote no word. */
   text: string;
-  low_confidence: boolean;
+  /** Whisper's own scores; null from an engine that gives none. */
+  low_confidence: boolean | null;
 }
 
 export interface Transcript {
   machine_generated: true;
   note: string;
+  source_damaged: boolean;
   source_sha256: string;
   engine: "tinyasr" | "whisper";
   engine_version: string;
@@ -214,6 +217,9 @@ export type TranscriptLanguage = "ko" | "auto";
 
 export interface TranscriptStatus {
   tinyasr: "ready" | "model-missing" | "runtime-missing";
+  ffmpeg: boolean;
+  /** The one transcription the server does at a time; `here` when it is of this file, `seconds` how far it got. */
+  running: { here: boolean; seconds: number } | null;
   transcript: Transcript | null;
 }
 
@@ -758,6 +764,12 @@ export function generateTranscript(
   language: TranscriptLanguage,
 ): Promise<Transcript> {
   return api<Transcript>(`${runBase(runId)}/source-transcript?${query({ path, language })}`, {
+    method: "POST",
+  });
+}
+
+export function cancelTranscript(runId: string, path: string): Promise<{ stopping: boolean }> {
+  return api<{ stopping: boolean }>(`${runBase(runId)}/source-transcript-cancel?${query({ path })}`, {
     method: "POST",
   });
 }

@@ -10,6 +10,7 @@ const NOTE = "기계가 받아 적은 글, 사람이 들어 확인해야 함";
 const transcript: Transcript = {
   machine_generated: true,
   note: NOTE,
+  source_damaged: false,
   source_sha256: "a".repeat(64),
   engine: "tinyasr",
   engine_version: "10",
@@ -21,6 +22,7 @@ const transcript: Transcript = {
   segments: [
     { start: 1.25, end: 3.5, text: "녹음 내용을 확인합니다", low_confidence: true },
     { start: 4, end: 5, text: "다른 내용입니다", low_confidence: false },
+    { start: 6, end: 9, text: "", low_confidence: null },
   ],
 };
 
@@ -97,6 +99,7 @@ describe("local media transcription", () => {
     expect(generation?.url.searchParams.get("path")).toBe(PATH);
     expect(generation?.url.searchParams.get("language")).toBe("ko");
     expect(generation?.init?.body).toBeUndefined();
+    expect(screen.getByText(/말소리가 있지만 적지 못함/)).toBeTruthy();
     expect(screen.getByText(transcript.source_sha256)).toBeTruthy();
     expect(screen.getByText("c".repeat(64))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "받아쓰기 보고서 받기" }));
@@ -164,7 +167,7 @@ describe("local media transcription", () => {
     const cues = screen.getByRole("list", { name: "받아쓰기 구간" });
     expect(within(cues).getAllByRole("listitem")).toHaveLength(30);
     fireEvent.click(screen.getByRole("button", { name: "다음 구간" }));
-    expect(screen.getByRole("status").textContent).toContain("31~60");
+    expect(screen.getByText(/31~60/)).toBeTruthy();
     box.focus();
     expect(fireEvent.keyDown(box, { key: "]" })).toBe(true);
     expect(player.playbackRate).toBe(1);
@@ -180,6 +183,60 @@ describe("local media transcription", () => {
     fireEvent.change(box, { target: { value: "없는 구간" } });
     expect(screen.getByText("검색 결과가 없습니다.")).toBeTruthy();
     expect(screen.queryByText(/감지된 말소리가 없습니다/)).toBeNull();
+  });
+
+  it("picks up a job that is already running for this file, stops it, and waits for one of another file", async () => {
+    vi.spyOn(window, "setInterval").mockImplementation(((run: () => void) =>
+      window.setTimeout(run, 20)) as never);
+    let running: unknown = { here: true, seconds: 750.4 };
+    const calls = installFetch({
+      "source-file": audio,
+      "source-transcript": () => ({ tinyasr: "ready", ffmpeg: true, running, transcript: null }),
+      "source-transcript-cancel": () => ({ stopping: true }),
+    });
+    showMedia();
+    fireEvent.click(screen.getByText("받아쓰기"));
+    expect(await screen.findByText(/00:12:30까지 적었습니다/)).toBeTruthy();
+    const start = screen.getByRole("button", { name: "받아쓰기 시작" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    running = { here: false, seconds: 0 };
+    fireEvent.click(screen.getByRole("button", { name: "받아쓰기 멈추기" }));
+    expect(calls.some((call) => call.url.pathname.endsWith("/source-transcript-cancel"))).toBe(true);
+    expect(await screen.findByText(/다른 녹음을 받아쓰는 중입니다/)).toBeTruthy();
+    expect(start.disabled).toBe(true);
+  });
+
+  it("keeps the job of a request that broke off and shows its result", async () => {
+    vi.spyOn(window, "setInterval").mockImplementation(((run: () => void) =>
+      window.setTimeout(run, 20)) as never);
+    let asked = 0;
+    installFetch({
+      "source-file": audio,
+      "source-transcript": (_url, init) => {
+        if (init?.method === "POST") throw new TypeError("Failed to fetch");
+        asked += 1;
+        if (asked === 1) return { tinyasr: "ready", ffmpeg: true, running: null, transcript: null };
+        if (asked === 2)
+          return { tinyasr: "ready", ffmpeg: true, running: { here: true, seconds: 5 }, transcript: null };
+        return { tinyasr: "ready", ffmpeg: true, running: null, transcript };
+      },
+    });
+    showMedia();
+    fireEvent.click(screen.getByText("받아쓰기"));
+    fireEvent.click(await screen.findByRole("button", { name: "받아쓰기 시작" }));
+    expect(await screen.findByText(transcript.generated_at)).toBeTruthy();
+    expect(screen.queryByText(/받아쓰기 실패/)).toBeNull();
+  });
+
+  it("does not start without FFmpeg and says what to install", async () => {
+    installFetch({
+      "source-file": audio,
+      "source-transcript": () => ({ tinyasr: "ready", ffmpeg: false, running: null, transcript: null }),
+    });
+    showMedia();
+    fireEvent.click(screen.getByText("받아쓰기"));
+    expect(await screen.findByText(/FFmpeg가 이 컴퓨터에 없어/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "받아쓰기 시작" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps archive members playable without offering direct-file transcription", async () => {

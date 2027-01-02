@@ -78,7 +78,7 @@ path references" step in `.github/workflows/rapidtriage-ci.yml`).
 | --- | --- | --- |
 | 1 | Each commit of a pull request that is no draft | All Python tests on Linux with Python 3.12, the frontend checks, the contract check; the Rust engines when `engines/` changed |
 | 2 | Before the merge, by the label `windows-check` | All Python tests on Windows with Python 3.12 and its Rust engines |
-| 3 | For a release, started by hand | All 23 checks: Python 3.11 and 3.12 on Linux and Windows, the frontend, the contracts, the Rust engines and the wheels; macOS when asked |
+| 3 | For a release, started by hand | All 25 checks: Python 3.11 and 3.12 on Linux and Windows, the frontend, the contracts, the Rust engines and the wheels; macOS when asked |
 
 Stages 1 and 3 are in `.github/workflows/rapidtriage-ci.yml`, stage 2 is in `.github/workflows/before-merge.yml`.
 A newer commit stops the older run of stages 1 and 2.
