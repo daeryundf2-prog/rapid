@@ -249,6 +249,11 @@ class RegexGuardTests(unittest.TestCase):
             GuardedRegex(analyze_regex(r"x$").compiled).search("x" * (ROW_MAX_CHARS + 10) + "y")
         self.assertEqual(GuardedRegex(analyze_regex(r"x$").compiled).search("x" * ROW_MAX_CHARS), (ROW_MAX_CHARS - 1, ROW_MAX_CHARS))
 
+    def test_complete_match_across_several_windows(self) -> None:
+        text = "서문\n시작표시" + "가" * 800 + "종료표시"
+        matcher = GuardedRegex(analyze_regex("시작표시.*종료표시").compiled)
+        self.assertEqual(matcher.search(text), (3, len(text)))
+
 
 class HardeningEngineTests(unittest.TestCase):
     @classmethod

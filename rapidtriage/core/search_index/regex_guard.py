@@ -21,7 +21,7 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
      separator) and ``.*a.*b`` (a mandatory literal) stay allowed.
 
 2. **Bounded matching** (:class:`GuardedRegex`): a row is matched on at most
-   ``ROW_MAX_CHARS`` characters, in windows of ``SLICE_CHARS`` characters
+   ``ROW_MAX_CHARS`` characters, initially in windows of ``SLICE_CHARS`` characters
    (``SLICE_OVERLAP`` overlap, cut at a line end when one is near), so a
    single ``search`` call is bounded; after each call the row's own time
    limit (``ROW_SECONDS``) is checked and a row over it is reported as
@@ -31,9 +31,8 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
    ``\\Z``, ``\\b``, lookaheads) may have read the window end instead of the
    row is re-checked with more text or left to the next window. A row longer
    than ``ROW_MAX_CHARS`` without a match in its first ``ROW_MAX_CHARS``
-   characters is reported as partly checked (:class:`RowTruncated`). A match
-   longer than the overlap that crosses a window boundary is not found
-   (documented limit).
+   characters is reported as partly checked (:class:`RowTruncated`). Wider
+   passes cover matches longer than the overlap within the same deadline.
 
 :func:`analyze_regex` derives the FTS prefilter literal from the same
 parse tree (``\\x44``, ``\\u…``, ``\\N{…}``, octal, ``{,n}``, ``(?x)``,
@@ -533,31 +532,32 @@ class GuardedRegex:
         """
         length = len(text)
         limit = min(length, ROW_MAX_CHARS)
-        found = self._first(text, limit, SLICE_CHARS, time.monotonic() + self.row_seconds)
+        found = self._search_by(text, limit, time.monotonic() + self.row_seconds)
         if found is None and limit < length:
             raise RowTruncated(limit)
         return found
 
     def matches_by(self, text: str, deadline: float) -> bool:
         """Whether the pattern matches anywhere in the whole ``text``; :class:`RowTimeout` when
-        that is not known by ``deadline`` (``time.monotonic``).
+        that is not known by ``deadline`` (``time.monotonic``)."""
+        return self._search_by(text, len(text), deadline) is not None
 
-        One ``search`` call cannot be stopped, so the first pass uses small windows. They miss a
+    def _search_by(self, text: str, limit: int, deadline: float) -> tuple[int, int] | None:
+        """One ``search`` call cannot be stopped, so the first pass uses small windows. They miss a
         match longer than their overlap; wider passes follow, up to the whole text, while the time
         left allows for a pass that takes the square of the growth longer (two repeats that share
         characters are cubic in the window)."""
         size = SLICE_CHARS
         while True:
             began = time.monotonic()
-            if self._first(text, len(text), size, deadline) is not None:
-                return True
-            if size >= len(text) or self.longest + self.read_ahead <= _overlap(size):
-                return False
+            found = self._first(text, limit, size, deadline)
+            if found is not None or size >= limit or self.longest + self.read_ahead <= _overlap(size):
+                return found
             now = time.monotonic()
             growth = math.sqrt(max(0.0, deadline - now) / max(now - began, 1e-6))
             if growth < 2:
                 raise RowTimeout()
-            size = min(len(text), int(size * growth))
+            size = min(limit, int(size * growth))
 
     @functools.cached_property
     def longest(self) -> int:
