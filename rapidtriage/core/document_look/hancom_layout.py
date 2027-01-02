@@ -45,7 +45,7 @@ def _by_number(names: list[str]) -> list[str]:
 
 def draw_hwpx(archive: zipfile.ZipFile, layout: Layout) -> None:
     sections = HwpxSections(archive)
-    if not sections.names:
+    if not sections.parts:
         raise KeyError("no section")
     header = next((name for name in archive.namelist() if name.lower() == "contents/header.xml"), None)
     reader = _Hwpx(layout, None if header is None else read_part(archive, header, MAX_STYLE_BYTES))

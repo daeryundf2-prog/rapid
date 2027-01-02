@@ -67,3 +67,19 @@ class EvidenceTests(unittest.TestCase):
             found = extract_hwpx_text(path)
             self.assertEqual((found.status, found.text), ("error", ""))
             self.assertIn("1개(전체 1개)", found.reason)
+
+    def test_each_hwpx_section_with_the_same_name_is_read_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "변경.hwpx"
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("Contents/section10.xml", section("끝"))
+                archive.writestr("Contents/section2.xml", section("보류"))
+                with self.assertWarns(UserWarning):
+                    archive.writestr("Contents/section2.xml", section("승인"))
+            found = extract_hwpx_text(path)
+            self.assertEqual(found.text, "보류\n승인\n끝")
+            self.assertIn("중복", found.reason)
+            self.assertTrue(found.warnings)
+            pane = document_pane(path, sheet=None, rows=1, columns=1)
+            self.assertEqual([block["runs"][0][0] for block in pane["blocks"]], ["보류", "승인", "끝"])
+            self.assertIn("중복", pane["note"])

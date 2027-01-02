@@ -17,12 +17,12 @@ class TextTooLarge(ValueError):
     """A stream inflates past the extraction limit (docs.TextExtractionTooLarge)."""
 
 
-def read_zip_member(archive: zipfile.ZipFile, name: str, limit: int = MAX_DECOMPRESSED_STREAM_BYTES) -> bytes:
+def read_zip_member(archive: zipfile.ZipFile, name: str | zipfile.ZipInfo, limit: int = MAX_DECOMPRESSED_STREAM_BYTES) -> bytes:
     """One whole member; ``TextTooLarge`` (one of ``ZIP_MEMBER_ERRORS``) when it holds more than ``limit`` bytes."""
-    info = archive.getinfo(name)
+    info = archive.getinfo(name) if isinstance(name, str) else name
     # WHY: zipfile returns no more than the size in the ZIP directory format, so that size bounds the read.
     if info.file_size > limit:
-        raise TextTooLarge(f"{name} expands to {info.file_size:,} bytes, over the {limit:,}-byte limit")
+        raise TextTooLarge(f"{info.filename} expands to {info.file_size:,} bytes, over the {limit:,}-byte limit")
     return archive.read(info)
 
 

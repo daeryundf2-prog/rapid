@@ -183,25 +183,32 @@ def _hwpx_paragraph_text(paragraph: ET.Element, deleted: set[ET.Element]) -> tup
     return "".join(live).strip(), [text for pieces in deletions if (text := "".join(pieces).strip())]
 
 
+_DUPLICATE_NOTE = "구역 번호 중복: 어느 본문이 최신인지 알 수 없음"
+
+
 class HwpxSections:
     """Read each section independently so a damaged one cannot hide the rest of the document."""
 
     def __init__(self, archive: zipfile.ZipFile) -> None:
-        self.names = sorted(
-            (name for name in archive.namelist() if re.fullmatch(r"(?i)contents/section\d+\.xml", name)),
-            key=lambda name: int(re.sub(r"\D", "", name)),
-        )
+        indexed = [
+            (int(match[1]), info)
+            for info in archive.infolist()
+            if (match := re.fullmatch(r"(?i)contents/section(\d+)\.xml", info.filename))
+        ]
+        indexed.sort(key=lambda pair: pair[0])
+        self.parts = [info for _, info in indexed]
+        self.duplicate = len(indexed) != len({number for number, _ in indexed})
         self.warnings: list[str] = []
 
     def read(self, archive: zipfile.ZipFile, limit: int) -> Iterator[ET.Element]:
         zip_error: Exception | None = None
-        for name in self.names:
+        for info in self.parts:
             try:
-                root = safe_xml_fromstring(read_zip_member(archive, name, limit))
+                root = safe_xml_fromstring(read_zip_member(archive, info, limit))
             except collection_index.ChangedDuringCollectionError:
                 raise
             except (*ZIP_MEMBER_ERRORS, ET.ParseError, LookupError) as exc:
-                self.warnings.append(f"{name}: {type(exc).__name__}")
+                self.warnings.append(f"{info.filename}: {type(exc).__name__}")
                 if zip_error is None and isinstance(exc, ZIP_MEMBER_ERRORS):
                     zip_error = exc.with_traceback(None)
                 continue
@@ -211,11 +218,16 @@ class HwpxSections:
 
     @property
     def unreadable(self) -> bool:
-        return bool(self.names) and len(self.warnings) == len(self.names)
+        return bool(self.parts) and len(self.warnings) == len(self.parts)
 
     @property
     def note(self) -> str:
-        return f"읽지 못한 구역 {len(self.warnings)}개(전체 {len(self.names)}개)" if self.warnings else ""
+        notes = []
+        if self.duplicate:
+            notes.append(_DUPLICATE_NOTE)
+        if self.warnings:
+            notes.append(f"읽지 못한 구역 {len(self.warnings)}개(전체 {len(self.parts)}개)")
+        return " · ".join(notes)
 
 
 def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -> DocumentText:
@@ -255,15 +267,19 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 deletions.extend(removed)
                 if line:
                     texts.append(line)
+        if sections.duplicate:
+            warnings.append(_DUPLICATE_NOTE)
         warnings.extend(sections.warnings)
         if sections.unreadable:
             return DocumentText("", status="error", method="hwpx-section-xml", reason=sections.note, warnings=warnings)
-        if not sections.names and "Preview/PrvText.txt" in names:
+        if not sections.parts and "Preview/PrvText.txt" in names:
             preview = read_zip_member(archive, "Preview/PrvText.txt", max_member_bytes)
             texts.append(preview.decode("utf-8", errors="ignore"))
             warnings.append("본문 대신 Preview/PrvText.txt 사용")
     result = finalize("\n".join([*texts, *deletions]), method="hwpx-section-xml", warnings=warnings)
-    notes = [f"{sections.note}: 그 본문은 검색되지 않음"] if sections.note else []
+    notes = []
+    if note := sections.note:
+        notes.append(f"{note}: 그 본문은 검색되지 않음" if sections.warnings else note)
     if deletions:
         notes.append(f"변경 추적으로 삭제된 텍스트 {len(deletions):,}곳: 본문 뒤에 따로 실음(현재 본문 아님)")
     return replace(result, reason=" · ".join(filter(None, [result.reason, *notes]))) if notes else result
