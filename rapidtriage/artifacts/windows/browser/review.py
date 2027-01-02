@@ -22,6 +22,7 @@ from .constants import (
     QC_PREP_BROWSER_SESSION_ITEM,
 )
 from .timeline import browser_timeline_integrity_profile
+from .values import browser_int
 
 
 def browser_analyst_review_profile(
@@ -100,7 +101,7 @@ def browser_validation_checks(
         "history_rows_present": bool(history_rows),
         "download_rows_present": bool(download_rows),
         "typed_url_metadata_present": any("typed_count" in row for row in history_rows),
-        "visit_transition_metadata_present": any("transition" in row for row in history_rows),
+        "visit_transition_metadata_present": any(browser_int(row.get("transition")) is not None for row in history_rows),
         "storage_inventory_present": bool(storage_inventory),
         "sensitive_storage_inventory_present": any(row.get("sensitive") for row in storage_inventory),
         "ai_conversation_candidates_present": bool(conversation_rows),
@@ -508,11 +509,11 @@ def timeline_accuracy_checks(details: Mapping[str, object], checks: Mapping[str,
     downloads = [item for item in details.get("download_rows") or [] if isinstance(item, Mapping)]
     citation_manifest = mapping_field(details, "browser_history_download_citation_manifest")
     item20: list[str] = []
-    if timeline:
+    if any(row.get("timestamp") for row in timeline):
         item20.append("timestamp normalization")
     if details.get("timeline_integrity_profile") or checks.get("timeline_integrity_profile_present"):
         item20.append("timeline integrity profile")
-    if any(str(row.get("transition") or "") for row in timeline) or checks.get("visit_transition_metadata_present"):
+    if any(browser_int(row.get("transition")) is not None for row in timeline) or checks.get("visit_transition_metadata_present"):
         item20.append("transition semantics")
     if any(row.get("target_path") and row.get("source_url") for row in downloads):
         item20.append("download target/source URL linkage")

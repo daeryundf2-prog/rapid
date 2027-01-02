@@ -23,6 +23,7 @@ from rapidtriage.artifacts.windows.browser import (
     cloud_sync,
     cookies,
     firefox,
+    review,
     timeline,
     values,
 )
@@ -53,6 +54,18 @@ class _Temp(unittest.TestCase):
 
 
 class BrowserTimelineTests(unittest.TestCase):
+    def test_missing_evidence_does_not_earn_timeline_credit_but_link_zero_does(self) -> None:
+        for stamp, transition, present in ((None, "", False), (INSTANT, "broken", False), (INSTANT, 0, True)):
+            with self.subTest(transition=transition):
+                rows = [{"timestamp": stamp, "transition": transition}]
+                checks = review.browser_validation_checks(
+                    history_rows=rows, download_rows=[], storage_inventory=[], conversation_rows=[], unified_timeline=rows,
+                )
+                earned = review.timeline_accuracy_checks({"unified_timeline": rows}, checks)
+                self.assertEqual("timestamp normalization" in earned, stamp is not None)
+                self.assertEqual(checks["visit_transition_metadata_present"], present)
+                self.assertEqual("transition semantics" in earned, present)
+
     def test_depth_counts_dated_and_undated_entries_like_the_integrity_profile(self) -> None:
         rows = [{"timestamp": INSTANT, "timeline_type": "visit"}, {"timestamp": None, "timeline_type": "download"}]
         integrity = timeline.browser_timeline_integrity_profile(rows)

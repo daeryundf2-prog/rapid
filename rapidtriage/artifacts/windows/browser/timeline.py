@@ -16,7 +16,7 @@ from .constants import (
     PARSER_VERSION,
 )
 from .urls import detect_ai_service, extract_query_hint, normalize_host, safe_parse_url
-from .values import _resolved_browser_path, count_field
+from .values import _resolved_browser_path, browser_int, count_field
 
 
 def build_browser_history_download_citation_manifest(
@@ -143,7 +143,7 @@ def build_browser_timeline_depth_manifest(
 ) -> dict[str, object]:
     timeline_type_counts = count_field(unified_timeline, "timeline_type")
     timestamp_count = int(timeline_integrity_profile["timestamped_count"])
-    transition_count = sum(1 for row in unified_timeline if row.get("transition"))
+    transition_count = sum(1 for row in unified_timeline if browser_int(row.get("transition")) is not None)
     source_table_counts = count_field(unified_timeline, "source_table")
     manifest: dict[str, object] = {
         "manifest_version": "browser-timeline-depth-manifest-v1",
