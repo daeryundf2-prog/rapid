@@ -153,7 +153,7 @@ class PackedFilesTests(unittest.TestCase):
             for number in range(6):
                 path = Path(tmp) / str(number)
                 path.write_bytes(bytes([number]) * 100)
-                members.append(send.Member(str(number), path, 100, 0))
+                members.append(send.Member(str(number), path, 100, path.stat().st_mtime_ns))
             opened: list[str] = []
             real = send._open
             with mock.patch.object(send, "_BYTES_AHEAD", 250), mock.patch.object(send, "_open", lambda path: opened.append(path.name) or real(path)):
