@@ -16,6 +16,7 @@ from .constants import (
     MAX_OLE_STREAMS,
 )
 from .destlist import (
+    destlist_path_conflict,
     enrich_destinations_with_destlist_candidates,
     parse_destlist_metadata,
     unique_stream_starts,
@@ -296,9 +297,12 @@ def jumplist_entry_payloads(
         stream_name = str(entry.get("lnk_stream_name") or "").casefold()
         if stream_name in starts and owners[stream_name] == 1:
             index = starts[stream_name]
-            joined.add(index)
             destination = destinations[index]
-            payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
+            if destlist_path_conflict(entry, destination):
+                payload["destlist_path_conflict"] = True
+            else:
+                joined.add(index)
+                payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
         payload["timestamp"] = str(entry.get("last_modified_at") or "")
         # The DestList FILETIME to the tick (row time sort, timeline order).
         payload["timestamp_100ns"] = str(entry.get("last_modified_at_100ns") or "")

@@ -6,6 +6,7 @@ import re
 import struct
 import uuid
 from collections.abc import Mapping, Sequence
+from pathlib import PureWindowsPath
 
 from ....core.filetime import filetime_to_iso_7
 from ..._shared import filetime_to_iso, stable_json_sha256
@@ -538,6 +539,15 @@ def unique_stream_starts(destinations: Sequence[Mapping[str, object]]) -> dict[s
     return {name: index for name, index in starts.items() if index >= 0}
 
 
+def destlist_path_conflict(entry: Mapping[str, object], destination: Mapping[str, object]) -> bool:
+    recorded = str(entry.get("path") or entry.get("path_candidate") or "")
+    target = str(destination.get("target_path") or "")
+    if not recorded or not target or recorded == target:
+        return False
+    left, right = PureWindowsPath(recorded), PureWindowsPath(target)
+    return left.is_absolute() and right.is_absolute() and left != right
+
+
 def enrich_destinations_with_destlist_candidates(
     destinations: list[dict[str, object]],
     destlist_candidates: object,
@@ -561,6 +571,9 @@ def enrich_destinations_with_destlist_candidates(
         if len(matches) != 1:
             continue
         match = matches[0]
+        if destlist_path_conflict(match, destinations[index]):
+            destinations[index]["destlist_path_conflict"] = True
+            continue
         destinations[index].update(
             {
                 "destlist_entry_index_candidate": match.get("index"),
