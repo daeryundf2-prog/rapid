@@ -59,6 +59,8 @@ class DiscNode(FatNode):
     content_error: str = ""
     interleave: tuple[tuple[int, int], ...] = ()
     """ISO file unit and gap in blocks per section. Empty for contiguous sections."""
+    past_partition: bool = False
+    """Whether the content goes on behind the end that the disc states for its partition."""
 
     def data_extents(self, block_size: int) -> Iterator[Extent]:
         """Expand interleaved units only while reading, including on UDF/ISO bridge discs."""

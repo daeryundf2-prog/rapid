@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import binascii
 import datetime as dt
 import json
 import random
@@ -151,16 +152,34 @@ class UdfTests(DiscCase):
                 self.assertEqual(self.end_of(whole[:size]), found)
                 self.assertEqual(self.files(), files)
 
-    def test_a_file_cannot_continue_into_bytes_after_its_partition(self) -> None:
+    def test_a_file_that_ends_behind_its_partition_is_kept_and_marked(self) -> None:
         disc = UdfDisc("RW", rewritable=True)
         body = b"A" * BLOCK + b"old"
         disc.stored[body] = 20
         disc.session({"끝.txt": body, "메모.txt": MEMO})
         disc.blocks += [bytes(BLOCK)] * (20 - len(disc.blocks)) + [body[:BLOCK]]
-        result = self.extract(disc.image() + b"new".ljust(BLOCK, b"\0"))
+        image = disc.image() + b"old".ljust(BLOCK, b"\0")
+        result = self.extract(image)
+        self.assertEqual(self.files(), {"끝.txt": body, "메모.txt": MEMO})
+        self.assertEqual(result["stats"]["fat_out_of_volume"], 0)
+        self.assertEqual({row["source_path"]: row.get("content_past_partition", False) for row in self.rows()}, {"끝.txt": True, "메모.txt": False})
+        notes = e01_native.fat_extraction_notes(result["fat_extraction"], result["stats"])
+        self.assertTrue(any("파일 1개는 끝부분이 디스크에 적힌 파티션 밖" in note for note in notes))
+
+        second = bytearray(image)
+        descriptor = bytearray(image[32 * BLOCK : 33 * BLOCK])
+        struct.pack_into("<H", descriptor, 22, 2)
+        struct.pack_into("<II", descriptor, 188, START + len(disc.blocks), 1)
+        struct.pack_into("<I", descriptor, 12, 34)
+        struct.pack_into("<H", descriptor, 8, binascii.crc_hqx(bytes(descriptor[16 : 16 + struct.unpack_from("<H", descriptor, 10)[0]]), 0))
+        descriptor[4] = (sum(descriptor[:16]) - descriptor[4]) & 0xFF
+        second[34 * BLOCK : 35 * BLOCK] = descriptor
+        result = self.extract(bytes(second))
         self.assertEqual(self.files(), {"메모.txt": MEMO})
         self.assertEqual(result["stats"]["fat_out_of_volume"], 1)
-        self.assertEqual(self.rows()[0]["source_path"], "끝.txt")
+
+        self.extract(image[:-BLOCK])
+        self.assertEqual(self.files(), {"메모.txt": MEMO})
 
     def test_random_damage_ends_in_a_result_or_a_refusal(self) -> None:
         clean = self.disc().image()

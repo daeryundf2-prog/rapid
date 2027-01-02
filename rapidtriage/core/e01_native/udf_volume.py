@@ -306,7 +306,7 @@ class UdfVolume(DiscVolume):
     def _virtual_owner(self) -> int:
         return self._real(next(number for number, kind in self._maps if kind == _VIRTUAL))
 
-    def _place(self, block: int, reference: int, *, blocks: int = 1) -> int:
+    def _place(self, block: int, reference: int) -> int:
         """Block on the disc of logical ``block`` of the partition ``reference``."""
         if reference >= len(self._maps):
             raise FatEntryError(OUT_OF_VOLUME)
@@ -320,9 +320,17 @@ class UdfVolume(DiscVolume):
         if number not in self._partitions:
             raise FatEntryError(OUT_OF_VOLUME)
         start, length = self._partitions[number]
-        if block + blocks > length:
+        if block >= length:
             raise FatEntryError(OUT_OF_VOLUME)
         return start + block
+
+    def _runs_past_partition(self, first: int, length: int) -> bool:
+        """Whether an extent that begins in a partition ends behind it. Bytes of another partition are never part of the file."""
+        end = first + self.clusters_for(length)
+        past = any(start <= first < start + size < end for start, size in self._partitions.values())
+        if past and any(first < start < end for start, _size in self._partitions.values()):
+            raise FatEntryError(OUT_OF_VOLUME)
+        return past
 
     def _metadata_place(self, block: int, reference: int) -> int:
         """UDF 2.50 section 2.2.10: the blocks of the metadata file, one after another, are the partition."""
@@ -359,7 +367,7 @@ class UdfVolume(DiscVolume):
                 for index in range(self.clusters_for(length)):
                     yield self._place(block + index, target), min(self.cluster_size, length - index * self.cluster_size)
             else:
-                yield self._place(block, target, blocks=self.clusters_for(length)), length
+                yield self._place(block, target), length
 
     def _node(self, data: bytes, place: int, reference: int, name: str, entry_offset: int) -> DiscNode:
         """The file whose (extended) file entry is ``data`` (ECMA-167 4/14.9, 4/14.17)."""
@@ -391,8 +399,10 @@ class UdfVolume(DiscVolume):
         else:
             try:
                 extents = []
-                for extent in self._extents(descriptors, kind, reference):
-                    extents.append(extent)
+                for first, length in self._extents(descriptors, kind, reference):
+                    extents.append((first, length))
+                    # WHY: evidence: the stated partition or file size is wrong. The bytes in the image are kept, and the file is marked.
+                    node.past_partition |= first is not None and self._runs_past_partition(first, length)
                     if len(extents) > _MAX_EXTENTS:
                         raise FatEntryError(INVALID_ENTRY)
                 node.extents = tuple(extents)
@@ -428,6 +438,7 @@ class UdfVolume(DiscVolume):
             node.size, node.extents, node.inline, node.inline_offset = former.size, former.extents, former.inline, former.inline_offset
             node.content_error = former.content_error
             node.interleave = former.interleave
+            node.past_partition = former.past_partition
         return node
 
     def fill_from(self, earlier: Iterable[UdfVolume], listed: Mapping[str, DiscNode]) -> None:

@@ -86,6 +86,7 @@ _FAT_COUNTERS = (
     "deleted_foreign",
     "fat_label_files",
     "fat_zoneless_time_files",
+    "past_partition_files",
 )
 _SKIP_TEXT_KO = {
     CHAIN_LOOP: "클러스터 체인이 되돌아와 끝나지 않는 항목",
@@ -240,9 +241,17 @@ class _FatWalk:
         if node.size > self.volume.heap_bytes:
             self._skip(OUT_OF_VOLUME, source, node)
         elif self._write(node, target, source, node.size, self.volume.read_file(node, self.claims)):
-            facts = {"volume_label_entry": True} if node.label_entry else {}
-            self.stats["fat_label_files"] += node.label_entry
+            facts = self._past_partition(node)
+            if node.label_entry:
+                facts["volume_label_entry"] = True
+                self.stats["fat_label_files"] += 1
             self._record(STATUS_ALLOCATED, node, source, output_path=self._relative(target), **facts)
+
+    def _past_partition(self, node: FatNode) -> dict[str, object]:
+        if not isinstance(node, DiscNode) or not node.past_partition:
+            return {}
+        self.stats["past_partition_files"] += 1
+        return {"content_past_partition": True}
 
     def _relative(self, target: _OutputEntry) -> str:
         root = self.names.root.path
@@ -441,6 +450,7 @@ class _FatWalk:
             start_cluster_doubtful=node.first_cluster_doubtful,
             checksum_failed=node.checksum_failed,
             orphan=orphan,
+            **self._past_partition(node),
         )
         if len(self.recovered) < FAT_REPORT_LIMIT:
             self.recovered.append(row)
@@ -616,6 +626,12 @@ def fat_extraction_notes(facts: Mapping[str, Any], stats: Mapping[str, int]) -> 
             f"파일 {stats['uninitialized_tail_files']:,}개는 크기보다 앞부분까지만 기록됐습니다(exFAT ValidDataLength). 그 뒤는 Windows에서처럼 "
             "0으로 채웠고, 같은 위치의 클러스터에 남아 있을 수 있는 이전 파일의 내용은 넣지 않았습니다. "
             "목록은 native_uninitialized_tails에 있습니다(앞 1,000개)."
+        )
+    if stats["past_partition_files"]:
+        notes.append(
+            f"파일 {stats['past_partition_files']:,}개는 끝부분이 디스크에 적힌 파티션 밖에 있습니다. 적힌 파티션 크기나 파일 크기가 틀린 것입니다. "
+            "이미지에 있는 내용을 끝까지 꺼냈지만 끝부분은 다른 자료일 수 있으니 내용을 확인하세요. "
+            f"목록은 {FAT_ENTRY_LOG_NAME}에 있습니다(content_past_partition)."
         )
     skipped = [f"{_SKIP_TEXT_KO[reason]} {stats[reason]:,}개" for reason in SKIP_REASONS if stats[reason]]
     if skipped:
