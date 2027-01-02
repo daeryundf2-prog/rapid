@@ -137,7 +137,17 @@ def is_large(row: Mapping[str, Any]) -> bool:
 
 def holds_data(row: Mapping[str, Any]) -> bool:
     """Whether a partition that was left out can lack evidence: a large one with a file system, not one of the system itself."""
-    return is_large(row) and row.get("description") not in _OF_THE_SYSTEM and bool(row.get(RECOGNIZED_KEY))
+    kind = row.get("partition_type", row.get("description"))
+    return is_large(row) and kind not in _OF_THE_SYSTEM and bool(row.get(RECOGNIZED_KEY))
+
+
+def identify_reported_partitions(handle: Any, partitions: Sequence[dict[str, object]]) -> None:
+    """Keep the name printed by mmls, but check type and filesystem at the same byte offset, including on 4Kn disks."""
+    types = {row["byte_offset"]: row["description"] for row in native_partition_table(handle)[0]}
+    identify_partition_filesystems(handle, partitions)
+    for row in partitions:
+        if row["byte_offset"] in types:
+            row["partition_type"] = types[row["byte_offset"]]
 
 
 def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, object]]) -> None:

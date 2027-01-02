@@ -608,6 +608,7 @@ def _run_extract_stage(
                 max_file_count=options.max_file_count,
                 overwrite=options.overwrite,
                 payload=payload,
+                manifest_name=manifest.name,
                 **selection,
             )
 

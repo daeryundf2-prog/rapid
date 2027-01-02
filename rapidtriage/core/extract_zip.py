@@ -85,7 +85,7 @@ def _write_verified_member(
         raise ExtractZipError("extract member bytes differ from the manifest")
 
 
-def _archive_digest(path: Path, maximum: int) -> str:
+def _archive_digest(path: Path, maximum: int, *, expected_size: int | None = None) -> str:
     with open_approved(path) as stream:
         digest = hashlib.sha256()
         count = 0
@@ -94,6 +94,8 @@ def _archive_digest(path: Path, maximum: int) -> str:
             if count > maximum:
                 raise ExtractZipError("archive bytes exceed the serialized size limit", 413)
             digest.update(chunk)
+    if expected_size is not None and count != expected_size:
+        raise ExtractZipError("extract member size differs from the manifest")
     return digest.hexdigest()
 
 
@@ -107,8 +109,8 @@ def single_extract_file(folder: Path, *, max_bytes: int) -> Path | None:
     raw, members = _read_manifest(folder, max_bytes)
     if json.loads(raw).get("list_only") is not True or len(members) != 1:
         return None
-    ((name, (_size, digest)),) = members.items()
-    if _archive_digest(folder / name, max_bytes) != digest:
+    ((name, (size, digest)),) = members.items()
+    if _archive_digest(folder / name, max_bytes, expected_size=size) != digest:
         raise ExtractZipError("extract member bytes differ from the manifest")
     return folder / name
 

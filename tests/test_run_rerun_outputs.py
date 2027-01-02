@@ -37,6 +37,27 @@ class RunRerunOutputTests(unittest.TestCase):
     def run_cli(self, *extra: str) -> int:
         return main(["run", str(self.root), "--mode", "fraud", "--output-dir", str(self.out), *extra])
 
+    def test_a_copy_named_like_the_manifest_survives_extraction_and_resume(self) -> None:
+        for name in (MANIFEST, "copy-1.json"):
+            (self.root / name).write_text(json.dumps({"payment": name}), encoding="utf-8")
+        for options in ((), ("--resume",)):
+            self.assertEqual(self.run_cli("--extract", *options), 0)
+            for stage in ("docs-extract", "files-extract"):
+                manifest = self.out / stage / MANIFEST
+                payload = read_json(manifest)
+                self.assertEqual(len(payload["entries"]), 2)
+                for row in payload["entries"]:
+                    target = manifest.parent / row["relative_path"]
+                    self.assertEqual(target, Path(row["extracted_path"]))
+                    self.assertEqual(target.read_bytes(), Path(row["original_path"]).read_bytes())
+                    self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), row["sha256"])
+                    if not options and Path(row["original_path"]).name == MANIFEST:
+                        # Reproduce the old manifest on disk before resuming.
+                        target.unlink()
+                        row.update(relative_path=MANIFEST, extracted_path=str(manifest))
+                if not options:
+                    manifest.write_text(json.dumps(payload), encoding="utf-8")
+
     def test_the_results_of_an_earlier_run_are_not_replaced_unasked(self) -> None:
         build_run_fixture(self.root)
         self.assertEqual(self.run_cli(), 0)

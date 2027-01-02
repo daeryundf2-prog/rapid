@@ -4,20 +4,79 @@ from __future__ import annotations
 
 import argparse
 import csv
+import errno
 import getpass
 import json
 import os
-from collections.abc import Mapping
+import stat
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
+from ..core.audit import audit_path_for, compute_sha256
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
 from ..core.evidence_text import PLAIN_ERRORS, json_text
+from ..core.json_stream import read_member
+from ..core.local_paths import path_within
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 
 
 def resolved_path(value: str | Path) -> Path:
     return Path(value).expanduser().resolve()
+
+
+def _unchanged_reports(outputs: tuple[Path, ...]) -> bool:
+    """A scan may refresh its own reports in the input folder when the previous audit still matches."""
+    *reports, audit = outputs
+    if not reports or audit != audit_path_for(reports[0]):
+        return False
+    try:
+        recorded = read_member(audit, "integrity")["generated_outputs"]
+        return len(recorded) == len(reports) and all(
+            path.stat().st_nlink == 1 and row["path"] == str(path) and row["sha256"] == compute_sha256(path)
+            for path, row in zip(reports, recorded)
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def check_output_paths(parser: argparse.ArgumentParser, outputs: tuple[Path, ...], inputs: Iterable[Path]) -> None:
+    """Compare file identities before writing any result, including automatically named files."""
+    if len(set(outputs)) != len(outputs):
+        parser.error("결과와 보고서, 감사 기록은 서로 다른 파일로 지정하세요.")
+    destinations = []
+    for target in outputs:
+        try:
+            info = target.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            parser.error(f"출력 파일을 확인할 수 없습니다. {exc}")
+        if any(os.path.samestat(info, previous) for _, previous in destinations):
+            parser.error(f"결과와 보고서, 감사 기록이 같은 파일을 가리킵니다. {target}")
+        destinations.append((target, info))
+    if not destinations:
+        return
+    for source in inputs:
+        try:
+            original = source.stat()
+        except OSError as exc:
+            # An optional SQLite sidecar may be absent or too long to exist.
+            if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG) or getattr(exc, "winerror", None) == 206:
+                continue
+            parser.error(f"원본 파일을 확인할 수 없습니다. {exc}")
+        if stat.S_ISDIR(original.st_mode) and any(path_within(str(target), str(source)) for target, _ in destinations):
+            if not _unchanged_reports(outputs):
+                parser.error(f"결과나 감사 기록이 증거 폴더 안의 기존 파일을 덮어씁니다. 다른 이름을 지정하세요. {source}")
+        for target, destination in destinations:
+            if os.path.samestat(destination, original):
+                parser.error(f"결과나 감사 기록이 원본 파일 또는 추출한 파일을 덮어씁니다. 다른 이름을 지정하세요. {target}")
+
+
+def checked_audit_path(parser: argparse.ArgumentParser, output: Path, *inputs: Path) -> Path:
+    audit = audit_path_for(output)
+    check_output_paths(parser, (output, audit), inputs)
+    return audit
 
 
 def typed_evidence_path(value: str) -> str:
@@ -239,6 +298,8 @@ __all__ = [
     "add_rules_argument",
     "add_web_arguments",
     "build_source_read_review_note",
+    "check_output_paths",
+    "checked_audit_path",
     "load_image_workflow_rows",
     "load_source_read_review_package",
     "optional_path",

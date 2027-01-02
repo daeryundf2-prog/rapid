@@ -49,9 +49,14 @@ from .e01_extract_engine import (
     load_extract_extension,
 )
 from .ewf_chunks import EwfDamageError, structure_digest
+from .extraction_failures.recovery import extraction_path_too_long
 from .extraction_failures.stage_files import (
+    DELETED_SWEEP_DIR,
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
+    WINDOWS_MAX_DIR_PATH,
+    WINDOWS_MAX_PATH,
+    windows_path_length,
 )
 from .local_paths import lexically_within, names_remote_or_device, path_within
 from .native_engines import E01_MATERIALIZE_ENV, PYTHON
@@ -68,12 +73,8 @@ SERVER_LOG_NAME = "rapidtriage-lazy-tree.log"
 _STATS_INTERVAL_SECONDS = 5
 _STOP_WAIT_SECONDS = 600
 """A hard disk empties about 100 files a second when their directory entries are no longer in memory."""
-PLAN_VERSION = "e01-lazy-tree-v4"
+PLAN_VERSION = "e01-lazy-tree-v5"
 _FILETIME_UNIX_EPOCH_TICKS = 116_444_736_000_000_000
-# WHY: the same NTFS output floors as the Rust extraction (engines/rust/crates/rapid-extract/src/names.rs):
-# without the Windows long-path opt-in, mkdir fails from 248 characters and open from MAX_PATH.
-_DIR_PATH_FLOOR = 248
-_FILE_PATH_FLOOR = 260
 _KEY_ENV = "RAPIDTRIAGE_ON_DEMAND_KEY"
 _CREATE_THREADS = 8
 _READ_CHUNK = 8 << 20
@@ -243,7 +244,7 @@ def tree_resume_problem(extract_dir: Path, recorded_files: object, added: Sequen
     plan_path = plan_path_for(extract_dir)
     try:
         meta = read_plan_meta(plan_path)
-        if meta.get("version") != PLAN_VERSION or os.path.normcase(str(meta.get("extract_dir"))) != os.path.normcase(os.fspath(extract_dir)):
+        if meta.get("version") not in (PLAN_VERSION, "e01-lazy-tree-v4") or os.path.normcase(str(meta.get("extract_dir"))) != os.path.normcase(os.fspath(extract_dir)):
             return "준비한 파일 목록이 다른 버전이나 다른 폴더의 것입니다"
         with contextlib.closing(_open_plan(plan_path)) as con:
             if con.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
@@ -251,8 +252,18 @@ def tree_resume_problem(extract_dir: Path, recorded_files: object, added: Sequen
             files, size, heads_end = con.execute(
                 "SELECT count(*) FILTER (WHERE NOT is_dir), coalesce(sum(size), 0), coalesce(max(head_offset + head_stored), 0) FROM entries"
             ).fetchone()
-        if recorded_files not in (None, files) or os.stat(extract_dir.parent / E01_CATALOG_FILE_NAME).st_size < heads_end:
+        catalog = extract_dir.parent / E01_CATALOG_FILE_NAME
+        if recorded_files not in (None, files) or catalog.stat().st_size < heads_end:
             return "준비한 파일 목록이 끝까지 적히지 않았습니다"
+        if meta["version"] == "e01-lazy-tree-v4":
+            # v4 did not count files left out by the Windows path limit. The catalog still lists them.
+            readable = 0
+            for row in catalog_rows(catalog):
+                if not isinstance(row.fields, dict) or not row.fields.get("path"):
+                    return "이전 파일 목록을 확인할 수 없습니다. 새 출력 폴더에 다시 처리하세요"
+                readable += row.fields.get("error") is None
+            if readable != files:
+                return "이전 버전에서 긴 경로 등으로 빠진 파일이 있을 수 있습니다. 경로가 짧은 새 출력 폴더에 다시 처리하세요"
     except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
         return f"준비한 파일 목록을 읽을 수 없습니다({type(exc).__name__})"
     if missing := missing_segment(meta):
@@ -290,11 +301,6 @@ def _ticks_to_ns(ticks: int | None) -> int | None:
 
 def _long_paths_blocked() -> bool:
     return not ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled() if sys.platform == "win32" else False
-
-
-def _path_length(extract_dir: Path, relpath: str) -> int:
-    absolute = os.path.abspath(os.path.join(extract_dir, *relpath.split("/")))
-    return len(absolute.encode("utf-16-le")) // 2
 
 
 class PlanEntry(NamedTuple):
@@ -344,18 +350,18 @@ def catalog_rows(catalog_path: Path) -> Iterator[CatalogRow]:
             position += len(line)
 
 
-def plan_entries(folders: Iterable[str], catalog: Iterable[CatalogRow], *, extract_dir: Path | None = None) -> Iterator[PlanEntry]:
+def plan_entries(
+    folders: Iterable[str], catalog: Iterable[CatalogRow], *, extract_dir: Path | None = None, counts: Counter[str] | None = None,
+) -> Iterator[PlanEntry]:
     """The folders, then the files of the catalog rows; a file that could not be read is left out, as in a full extraction.
 
     A record whose runs end before its declared size yields only the bytes the catalog pass read. Under ``extract_dir`` on
     Windows without the long-path opt-in, a folder from 248 or a file from 260 characters is left out too: a full extraction
     cannot create it either.
     """
-    limited_root = extract_dir if extract_dir is not None and _long_paths_blocked() else None
-
-    def refused(relpath: str, floor: int) -> bool:
-        return limited_root is not None and _path_length(limited_root, relpath) >= floor
-
+    limited_root = Path(os.path.abspath(extract_dir)) if extract_dir is not None and _long_paths_blocked() else None
+    if counts is None:
+        counts = Counter()
     known = {""}
 
     def folder_and_parents(relpath: str) -> Iterator[PlanEntry]:
@@ -365,14 +371,28 @@ def plan_entries(folders: Iterable[str], catalog: Iterable[CatalogRow], *, extra
             yield PlanEntry(relpath, True, 0)
 
     for relpath in folders:
-        if not refused(relpath, _DIR_PATH_FLOOR):
+        if limited_root is None or windows_path_length(os.path.join(limited_root, relpath)) < WINDOWS_MAX_DIR_PATH:
             yield from folder_and_parents(relpath)
     for row, head_offset, head_stored in catalog:
         relpath = str(row["path"])
-        parent = posixpath.dirname(relpath)
-        if row.get("error") is not None or refused(relpath, _FILE_PATH_FLOOR) or (parent and refused(parent, _DIR_PATH_FLOOR)):
+        failed = row.get("error") is not None
+        if failed or (limited_root is not None and extraction_path_too_long(limited_root, relpath)):
+            deleted = relpath.startswith(DELETED_SWEEP_DIR + "/")
+            counts["errors"] += 1
+            counts["deleted_read_errors"] += deleted
+            if not failed:
+                counts["long_path_skips"] += 1
+                if not deleted and limited_root is not None:
+                    # A parent can reach the mkdir limit while the file name still fits MAX_PATH.
+                    if windows_path_length(os.path.join(limited_root, relpath)) >= WINDOWS_MAX_PATH:
+                        key, units = "shortest_skipped_path_units", windows_path_length(relpath)
+                    else:
+                        key, units = "shortest_skipped_parent_units", windows_path_length(posixpath.dirname(relpath))
+                    counts[key] = min(units, counts.get(key, units))
             continue
-        yield from folder_and_parents(parent)
+        if "declared_size" in row:
+            counts["short_files"] += 1
+        yield from folder_and_parents(posixpath.dirname(relpath))
         size = int(row["size"])
         entry = PlanEntry(
             relpath, False, size, _ticks_to_ns(row.get("accessed_ticks")), _ticks_to_ns(row.get("modified_ticks")),
@@ -552,9 +572,6 @@ class OnDemandTree:
         self._image = image
         self._limit = limit_bytes
         self._marker = extract_dir.parent / FILLED_FILE_NAME
-        cut_off = self._marker.exists()
-        self._claim = self._claim_tree(cut_off)
-        self._plan = _open_plan(plan_path_for(extract_dir))
         self._lock = threading.Lock()
         self._filled: OrderedDict[str, _Filled] = OrderedDict()
         self._asked_at = time.monotonic()
@@ -563,8 +580,15 @@ class OnDemandTree:
         """Files that another program did not share for the whole wait: the next reader does not wait as long again."""
         self._ahead_bytes = 0
         self._ahead_taken = threading.Condition(self._lock)
-        if cut_off:
-            self._empty_all()
+        cut_off = self._marker.exists()
+        with contextlib.ExitStack() as opening:
+            self._claim = self._claim_tree(cut_off)
+            opening.callback(self._claim.close)
+            self._plan = _open_plan(plan_path_for(extract_dir))
+            opening.callback(self._plan.close)
+            if cut_off:
+                self._empty_all()
+            opening.pop_all()
 
     def _claim_tree(self, cut_off: bool) -> placeholder_files.Handle:
         try:
@@ -578,9 +602,12 @@ class OnDemandTree:
         return os.path.join(self._root, *entry.relpath.split("/"))
 
     def _empty_all(self) -> None:
+        def refuse_incomplete_walk(error: OSError) -> None:
+            raise error
+
         # WHY: provenance: a file filled before a crash or power cut may hold zeros where its data never reached the disk, and nothing on
         # it says so. WHY: evidence: nothing is emptied that the image does not hold, whatever folder this process was started for.
-        for folder, _folders, names in os.walk(self._root):
+        for folder, _folders, names in os.walk(self._root, onerror=refuse_incomplete_walk):
             for name in names:
                 path = os.path.join(folder, name)
                 if getattr(os.lstat(path), "st_reparse_tag", 0) == placeholder_files.PLACEHOLDER_TAG:
@@ -1176,23 +1203,13 @@ def _say(answer: Mapping[str, object]) -> None:
 
 def _lay_out(extract_dir: Path, meta: Mapping[str, object], catalog_path: Path, catalog: Mapping[str, Any]) -> dict[str, object]:
     """Write the plan and the placeholders of a tree; what the tree holds."""
-    from .e01_native import DELETED_SWEEP_DIR
-
     started = time.monotonic()
     plan_path = plan_path_for(extract_dir)
     read: Counter[str] = Counter()
 
-    def counted(rows: Iterable[CatalogRow]) -> Iterator[CatalogRow]:
-        for row in rows:
-            if row.fields.get("error") is not None:
-                read["errors"] += 1
-                read["deleted_read_errors"] += str(row.fields["path"]).startswith(DELETED_SWEEP_DIR + "/")
-            read["short_files"] += "declared_size" in row.fields
-            yield row
-
     rows = catalog_rows(catalog_path)
     try:
-        write_plan(plan_path, plan_entries(catalog["folders"], counted(rows), extract_dir=extract_dir), meta)
+        write_plan(plan_path, plan_entries(catalog["folders"], rows, extract_dir=extract_dir, counts=read), meta)
         planned_at = time.monotonic()
         create_placeholders(plan_path, extract_dir)
     except (sqlite3.IntegrityError, FileExistsError) as exc:
@@ -1212,7 +1229,7 @@ def _lay_out(extract_dir: Path, meta: Mapping[str, object], catalog_path: Path, 
     report = catalog["report"]
     stats = {**report["stats"], "files": files, "bytes": size, "deleted_files": deleted}
     for name, count in read.items():
-        stats[name] += count
+        stats[name] = stats.get(name, 0) + count
     seconds = {"plan": round(planned_at - started, 1), "placeholders": round(placed_at - planned_at, 1)}
     return {"entries": planned, "mft_bytes": catalog["mft_bytes"], "seconds": seconds, "report": {**report, "stats": stats}}
 

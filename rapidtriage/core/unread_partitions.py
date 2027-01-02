@@ -10,14 +10,11 @@ from pathlib import Path
 
 from .disk_image import DiskImageExtractionResult
 from .e01 import E01ExtractionResult
-from .e01_native import (
-    identify_partition_filesystems,
-    native_partition_table,
-    open_image_media,
-)
+from .e01_native import open_image_media
 from .e01_native.partitions import (
     RECOGNIZED_KEY,
     holds_data,
+    identify_reported_partitions,
     is_large,
 )
 from .report_evidence import FILESYSTEM_NAMES, size_text
@@ -70,10 +67,7 @@ def _look_again(image: Path, left_out: list[dict[str, object]]) -> bool:
     earlier versions kept no more."""
     try:
         with open_image_media(image) as (handle, _kind):
-            described = {row["start_sector"]: row["description"] for row in native_partition_table(handle)[0]}
-            for row in left_out:
-                row["description"] = described.get(row.get("start_sector"), row.get("description"))
-            identify_partition_filesystems(handle, left_out)
+            identify_reported_partitions(handle, left_out)
             damage = getattr(handle, "damage", None)
             return not handle.parts_problem and not (damage and damage.damaged_sectors())
     except Exception:
