@@ -4,11 +4,10 @@
  * screen (the dispatcher owns the keys; the commands own the action).
  */
 
-import { type RefObject, useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { announce } from "../../a11y";
 import { registerCommands } from "../../commands/registry";
 import { KEY_MAP } from "../../contracts/command";
-import { useAppStore } from "../../state/store";
 import { formatTimeRange, type TimezoneChoice } from "../../utils/time";
 import { setTimeRange } from "../filters/filterStore";
 import { type MsRange, panRange, toIsoBounds, zoomOutRange } from "./timelineRange";
@@ -16,7 +15,7 @@ import { type MsRange, panRange, toIsoBounds, zoomOutRange } from "./timelineRan
 const NOT_TIMELINE = "타임라인에서만 쓸 수 있습니다";
 const NO_RANGE = "먼저 시간 범위를 고르세요 (막대를 누르거나 시각을 입력)";
 
-export interface StripState {
+interface StripState {
   range: MsRange | null;
   extent: MsRange | null;
   /** Display zone the strip reads its times in (announcements name ranges the same way). */
@@ -37,18 +36,25 @@ export function applyRange(range: MsRange | null, message: string): void {
 export const rangeText = (range: MsRange, tz: TimezoneChoice) =>
   formatTimeRange(range.fromMs, range.toMs, tz);
 
-export function useTimelineCommands(live: RefObject<StripState>, usable: boolean): void {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new command snapshot makes the buttons re-read `reason`
+export function useTimelineCommands({ range, extent, tz }: StripState) {
+  const { previous, next } = useMemo(
+    () => ({
+      previous: range && extent ? panRange(range, -1, extent) : null,
+      next: range && extent ? panRange(range, 1, extent) : null,
+    }),
+    [range, extent],
+  );
+  const usable = Boolean(range && extent);
+  const previousReason = !usable ? NO_RANGE : previous ? undefined : "이전 방향에 더 볼 구간이 없습니다";
+  const nextReason = !usable ? NO_RANGE : next ? undefined : "다음 방향에 더 볼 구간이 없습니다";
+  const live = useRef({ range, extent, tz, previous, next });
+  live.current = { range, extent, tz, previous, next };
+
   useEffect(() => {
-    const reason = () => {
-      if (useAppStore.getState().route.collection !== "timeline") return NOT_TIMELINE;
-      return live.current.range && live.current.extent ? undefined : NO_RANGE;
-    };
     const pan = (direction: -1 | 1) => {
-      const { range: r, extent: e, tz } = live.current;
-      if (r && e) {
-        const next = panRange(r, direction, e);
-        applyRange(next, `${direction < 0 ? "이전" : "다음"} 구간: ${rangeText(next, tz)}`);
+      const target = direction < 0 ? live.current.previous : live.current.next;
+      if (target) {
+        applyRange(target, `${direction < 0 ? "이전" : "다음"} 구간: ${rangeText(target, live.current.tz)}`);
       }
     };
     return registerCommands([
@@ -58,7 +64,7 @@ export function useTimelineCommands(live: RefObject<StripState>, usable: boolean
         group: "grid",
         icon: "chevron-left",
         shortcut: KEY_MAP.timelinePrev,
-        disabledReason: reason,
+        disabledReason: ({ collection }) => (collection === "timeline" ? previousReason : NOT_TIMELINE),
         run: () => pan(-1),
       },
       {
@@ -67,7 +73,7 @@ export function useTimelineCommands(live: RefObject<StripState>, usable: boolean
         group: "grid",
         icon: "chevron-right",
         shortcut: KEY_MAP.timelineNext,
-        disabledReason: reason,
+        disabledReason: ({ collection }) => (collection === "timeline" ? nextReason : NOT_TIMELINE),
         run: () => pan(1),
       },
       {
@@ -76,7 +82,8 @@ export function useTimelineCommands(live: RefObject<StripState>, usable: boolean
         group: "grid",
         icon: "clock",
         shortcut: KEY_MAP.timelineZoomOut,
-        disabledReason: reason,
+        disabledReason: ({ collection }) =>
+          collection !== "timeline" ? NOT_TIMELINE : usable ? undefined : NO_RANGE,
         run: () => {
           const { range: r, extent: e, tz } = live.current;
           if (!r || !e) return;
@@ -85,5 +92,6 @@ export function useTimelineCommands(live: RefObject<StripState>, usable: boolean
         },
       },
     ]);
-  }, [live, usable]);
+  }, [nextReason, previousReason, usable]);
+  return { previousReason, nextReason };
 }

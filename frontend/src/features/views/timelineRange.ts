@@ -117,11 +117,13 @@ function rangeBars(payload: TimelineHistogramPayload, range: MsRange): TimeBucke
   return buckets;
 }
 
-/** The same-width range before (−1) or after (+1), kept inside the extent. */
-export function panRange(range: MsRange, direction: -1 | 1, extent: MsRange): MsRange {
+/** WHY: evidence: the same-width range before (−1) or after (+1), or null when no evidence lies that way. */
+export function panRange(range: MsRange, direction: -1 | 1, extent: MsRange): MsRange | null {
   const width = range.toMs - range.fromMs;
   let fromMs = range.fromMs + direction * (width + 1);
   fromMs = Math.min(Math.max(fromMs, extent.fromMs), Math.max(extent.toMs - width, extent.fromMs));
+  // WHY: a typed range can be outside the evidence extent, and clamping it there must not reverse the move.
+  if (direction * (fromMs - range.fromMs) <= 0) return null;
   return { fromMs, toMs: fromMs + width };
 }
 

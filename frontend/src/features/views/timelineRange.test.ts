@@ -87,10 +87,17 @@ describe("range steps", () => {
     const hour = { fromMs: 2 * HOUR, toMs: 3 * HOUR - 1 };
     expect(panRange(hour, 1, extent)).toEqual({ fromMs: 3 * HOUR, toMs: 4 * HOUR - 1 });
     expect(panRange(hour, -1, extent)).toEqual({ fromMs: HOUR, toMs: 2 * HOUR - 1 });
-    expect(panRange({ fromMs: 9 * HOUR, toMs: 10 * HOUR - 1 }, 1, extent)).toEqual({
-      fromMs: 9 * HOUR,
-      toMs: 10 * HOUR - 1,
-    });
+    expect(panRange({ fromMs: 9 * HOUR, toMs: 10 * HOUR - 1 }, 1, extent)).toBeNull();
+    expect(panRange({ fromMs: 0, toMs: HOUR - 1 }, -1, extent)).toBeNull();
+  });
+
+  it("pans toward the evidence, never in reverse, from a typed range outside it", () => {
+    const before = { fromMs: -HOUR, toMs: -1 };
+    const after = { fromMs: 10 * HOUR, toMs: 11 * HOUR - 1 };
+    expect(panRange(before, -1, extent)).toBeNull();
+    expect(panRange(before, 1, extent)).toEqual({ fromMs: 0, toMs: HOUR - 1 });
+    expect(panRange(after, 1, extent)).toBeNull();
+    expect(panRange(after, -1, extent)).toEqual({ fromMs: 9 * HOUR, toMs: 10 * HOUR - 1 });
   });
 
   it("zoom out triples around the centre and clears once it covers everything", () => {

@@ -24,6 +24,8 @@
 
 ### Fixed
 
+- 다음 구간 and 이전 구간 of the timeline never go the other way. From a date after the last record, 다음 구간 showed an earlier date. A direction
+  without records is now switched off and says why.
 - `rapidtriage verify` passes the unchanged folder of a case that came from another PC. It failed on the mark that the import puts there.
 - A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
 - A `$MFT` bitmap that cannot be read whole is told: 처리 문제 says that missing files could not be looked for. Nothing was said.

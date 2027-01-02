@@ -1,7 +1,8 @@
 // biome-ignore-all lint/a11y: the strip is an ARIA widget driven through its buttons
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { subscribeCommands } from "../../commands/registry";
+import { runCommand, subscribeCommands } from "../../commands/registry";
+import { parseHash } from "../../router";
 import { resetAppStore } from "../../state/store";
 import { useFilterStore } from "../filters/filterStore";
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
@@ -89,6 +90,36 @@ describe("TimelineStrip", () => {
     expect(useFilterStore.getState().filters.to).toBe("2026-10-01T12:59:59.999Z");
     expect(cols[0]?.getAttribute("data-anchor")).toBeNull();
   });
+
+  it.each([
+    ["09", "이전 구간", "timeline.prev", "다음 구간", "10"],
+    ["13", "다음 구간", "timeline.next", "이전 구간", "12"],
+  ])(
+    "blocks the wrong move from %s:00 by button or command",
+    async (hour, wrong, command, correct, expectedHour) => {
+      installFetch({ "/timeline-histogram": () => jsonResponse(THREE_HOURS) });
+      resetAppStore({ route: parseHash("#/case/r1/explore/timeline") });
+      const from = `2026-10-01T${hour}:00:00.000Z`;
+      useFilterStore.getState().patchFilters({ from, to: `2026-10-01T${hour}:59:59.999Z` });
+      renderStrip();
+
+      const button = await screen.findByRole("button", { name: wrong });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toContain(
+        "더 볼 구간이 없습니다",
+      );
+      fireEvent.click(button);
+      await act(async () => {
+        expect((await runCommand(command)).ok).toBe(false);
+      });
+      expect(useFilterStore.getState().filters.from).toBe(from);
+
+      fireEvent.click(screen.getByRole("button", { name: correct }));
+      await waitFor(() =>
+        expect(useFilterStore.getState().filters.from).toBe(`2026-10-01T${expectedHour}:00:00.000Z`),
+      );
+    },
+  );
 
   it("publishes the range commands when a range appears, not at every bar of a drag", async () => {
     installFetch({ "/timeline-histogram": () => jsonResponse(THREE_HOURS) });
