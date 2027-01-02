@@ -443,6 +443,22 @@ class FreelistTests(DatabaseCase):
                 self.assertEqual(len(rows), len({r["byte_offset"] for r in rows}))
                 self.assertEqual(damage["freelist_pages_unreachable"], 1)
 
+    def test_internal_table_root_is_not_a_freed_leaf(self) -> None:
+        self.build()
+        with contextlib.closing(open_database(self.path)) as db:
+            db.execute("CREATE TABLE counter(id INTEGER PRIMARY KEY AUTOINCREMENT)")
+            db.execute("INSERT INTO counter DEFAULT VALUES")
+            root = db.execute("SELECT rootpage FROM sqlite_schema WHERE name='sqlite_sequence'").fetchone()[0]
+        trunk = self.profile()["trunk_pages"][0]
+        data = bytearray(self.path.read_bytes())
+        struct.pack_into(">I", data, (trunk["page_number"] - 1) * PAGE + 8, root)
+        self.path.write_bytes(data)
+        damage = {}
+        rows = sqlite_freelist_deleted_table_rows(self.path, max_rows=1000, damage=damage)
+        self.assertTrue(rows)
+        self.assertNotIn(root, {row["page_number"] for row in rows})
+        self.assertEqual(damage["freelist_anomalies"], ["freelist-leaf-page-in-use"])
+
     def test_rows_survive_a_trunk_chain_that_is_not_read_to_its_end(self) -> None:
         """1.5: the chain may have any number of trunks; the ones read before a limit or a damage stay valid."""
         inserted = self.build(rows=22000)

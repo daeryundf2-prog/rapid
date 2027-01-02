@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 from typing import BinaryIO
@@ -17,7 +19,6 @@ from .constants import (
 from .schema import (
     sqlite_database_header_profile,
     sqlite_header_text_encoding,
-    sqlite_schema_profile,
 )
 
 
@@ -142,11 +143,13 @@ def sqlite_freelist_deleted_table_rows(
     page_size = int(header_profile.get("page_size") or 0)
     if page_size <= 0:
         return []
-    schema = sqlite_schema_profile(database_path)
     trunk_pages = freelist_profile["trunk_pages"]
     reserved = {1, *(trunk["page_number"] for trunk in trunk_pages)}
-    for group in ("tables", "indexes"):
-        reserved.update(entry["rootpage"] for entry in schema[group] if entry["rootpage"])
+    # The user-facing schema profile excludes internal tables such as sqlite_sequence.
+    # Read just the root numbers, including internal tables and automatic indexes.
+    with contextlib.suppress(sqlite3.Error, OSError):
+        with contextlib.closing(sqlite3.connect(f"{database_path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)) as db:
+            reserved.update(row[0] for row in db.execute("SELECT rootpage FROM sqlite_schema WHERE rootpage > 0"))
     anomalies = [item for item in freelist_profile["anomalies"] if item != "freelist-trunk-preview-limit-reached"]
     leaf_pages: dict[int, None] = {}
     leaf_cut = 0
