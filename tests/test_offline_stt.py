@@ -200,6 +200,7 @@ class TranscriptRouteTests(unittest.TestCase):
             stt, "model_dir", return_value=self.source.parent / "cache",
         ), patch.object(stt, "install_tinyasr_models", side_effect=AssertionError("would write inside evidence")):
             response = self.client.post(self.base_url + "/source-transcript", params={"path": str(outside)})
-            self.assertEqual(response.status_code, 403, response.text)
+            # WHY: on Windows a drive path is looked up below the evidence root, so it is missing (404), not outside (403).
+            self.assertEqual(response.status_code, 404 if outside.drive else 403, response.text)
             response = self.client.post(self.base_url + "/source-transcript-model")
             self.assertEqual(response.status_code, 403, response.text)
