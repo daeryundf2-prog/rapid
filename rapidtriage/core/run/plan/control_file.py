@@ -54,12 +54,21 @@ def read_control_requests_strict(output_dir: Path) -> list[dict[str, object]]:
         raise ControlFileError(MESSAGE_CONTROL_UNREADABLE.format(exc)) from exc
     try:
         payload = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ControlFileError(MESSAGE_CONTROL_UNREADABLE.format(exc)) from exc
     requests = payload.get("requests") if isinstance(payload, Mapping) else None
     if not isinstance(requests, list):
         raise ControlFileError(MESSAGE_CONTROL_UNREADABLE.format("requests 목록이 없습니다"))
-    return [dict(item) for item in requests if isinstance(item, Mapping)]
+    previous = 0
+    for index, item in enumerate(requests, 1):
+        try:
+            seq = int(str(item["seq"])) if isinstance(item, dict) else 0
+        except (KeyError, ValueError):
+            seq = 0
+        if seq <= previous:
+            raise ControlFileError(MESSAGE_CONTROL_UNREADABLE.format(f"{index}번째 요청의 순번이 올바르지 않습니다"))
+        previous = seq
+    return requests
 
 
 _CONTROL_WRITE_LOCK = threading.Lock()
@@ -134,7 +143,7 @@ def append_control_request(
     with _CONTROL_WRITE_LOCK, control_file_lock(output_dir):
         requests = read_control_requests_strict(output_dir)
         request = {
-            "seq": (max((int(item.get("seq") or 0) for item in requests), default=0) + 1),
+            "seq": int(requests[-1]["seq"]) + 1 if requests else 1,
             "action": action,
             "targets": [
                 {key: str(value) for key, value in dict(target).items() if key in {"group", "task"} and value}

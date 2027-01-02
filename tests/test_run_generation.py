@@ -94,3 +94,26 @@ def test_an_import_cannot_replace_a_newer_revision_with_a_stale_read(tmp_path):
         store.import_completed_run(tmp_path)
     assert store.get(first.run_id).summary["mode"] == "hacking"
     assert len(store.import_revisions(first.run_id)) == 1
+
+
+@pytest.mark.parametrize("broken", [None, {"seq": "torn"}, {"seq": 1, "action": "finish"}])
+def test_damaged_control_history_is_kept_intact_when_cancelling(tmp_path, broken):
+    import json
+
+    from rapidtriage.core.jobs import RunControlConflict, RunJob
+    from rapidtriage.core.run.plan import RunControlWatcher, control_path
+
+    store = RunJobStore()
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path))
+    job = store._jobs["running"] = RunJob(run_id="running", request=request, status="running")
+    history = {"version": "run-control-v1", "requests": [{"seq": 1, "action": "skip"}, broken]}
+    path = control_path(tmp_path)
+    path.write_text(json.dumps(history), encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(RunControlConflict):
+        store.cancel(job.run_id)
+    assert not job.cancellation_requested
+    assert path.read_bytes() == before
+    seen = []
+    RunControlWatcher(tmp_path, seen.append).poll()
+    assert seen == []
