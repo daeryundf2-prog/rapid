@@ -35,7 +35,7 @@ _EXPORTED_HASHES = "생성된 전자정보.csv"
 
 # WHY: evidence: the examiner chooses where the files of a shadow copy go, also below a folder of results, so the folder alone proves nothing.
 _RESULTS = re.compile(
-    r"\.?rapidtriage-[^/]+|processing-snapshot\.json|artifacts/(?:manifest-only/)?rapidtriage-artifacts-[^/]+|search/history\.sqlite(?:-wal|-shm|-journal)?"
+    r"\.?rapidtriage-[^/]+|processing-snapshot\.json|rapidforensic-run-validation-package[^/]*\.json|artifacts/(?:manifest-only/)?rapidtriage-artifacts-[^/]+|search/history\.sqlite(?:-wal|-shm|-journal)?"
     r"|report/[^/]+-case-uco[^/]*|validation-diffs/[^/]+\.(?:json|md|csv|txt)|rapidtriage-known-good-feeds/[0-9a-f]{64}[^/]*"
     r"|rapidtriage-reviewer-bundle/rapidtriage-[^/]+"
     rf"|rapidtriage-(?:case-report|reviewer-bundle|artifact-export)-history/[0-9tz-]+/(?:rapidtriage-reviewer-bundle/)?(?:rapidtriage-[^/]+|{re.escape(one_spelling(_EXPORTED_HASHES))})"
@@ -81,6 +81,8 @@ def is_evidence_copy(inside: str) -> bool:
 def unknown_place(inside: str) -> str:
     """What the examiner is told of a copy that is where the program keeps none: its name or its folder; else an empty text."""
     first, *below = inside.split("/")
+    if one_spelling(inside).startswith("analyses/evidence/"):
+        return "analyses/evidence"
     if below and _COPY_FOLDERS.fullmatch(one_spelling(first)):
         return ""
     return "/".join((first, *below[:1])) if one_spelling(first) in _RESULT_FOLDERS else first

@@ -37,7 +37,8 @@ COPIES = (
     "rapidtriage-known-good-feeds/evidence/a.bin", "search/evidence/a.db", "analyses/evidence/a.txt", "gone.bin", "carving/carved-previous-1/a.png", "thumbs/a.jpg", "mobile-inner/a.db", "a-folder-made-later/a",
 )
 RESULTS = (
-    "rapidtriage-case.db", "rapidtriage-run-summary.json", "artifacts/rapidtriage-artifacts-browser.jsonl", "artifacts/manifest-only/rapidtriage-artifacts-a.json",
+    "rapidtriage-case.db", "rapidtriage-run-summary.json", "rapidforensic-run-validation-package.audit.json",
+    "artifacts/rapidtriage-artifacts-browser.jsonl", "artifacts/manifest-only/rapidtriage-artifacts-a.json",
     "analyses/one/ntfs/rapidtriage-ntfs-meta.json", "processing-snapshot.json", "search/history.sqlite",
     "_e01/rapidtriage-e01-stage-status.json", "_e01/_system/deleted_files.jsonl", "_disk_image/ads-map.json", "_disk_image/fls-rpl.txt",
     "_virtual_disk/raw-extract/extraction-failures.json", "files-extract/rapidtriage-extract-manifest.json",
@@ -54,7 +55,7 @@ def test_every_place_is_a_result_or_a_copy() -> None:
     assert told == {
         "a-folder-made-later/a": "a-folder-made-later", "gone.bin": "gone.bin", "artifacts/evidence/Users/gone.bin": "artifacts/evidence",
         "report/evidence/a.txt": "report/evidence", "rapidtriage-known-good-feeds/evidence/a.bin": "rapidtriage-known-good-feeds/evidence",
-        "search/evidence/a.db": "search/evidence",
+        "search/evidence/a.db": "search/evidence", "analyses/evidence/a.txt": "analyses/evidence",
     }
 
 

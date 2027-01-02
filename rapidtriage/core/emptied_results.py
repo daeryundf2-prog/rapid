@@ -15,7 +15,8 @@ EMPTIED_NAME = "rapidtriage-emptied-results.json"
 
 
 def read_emptied(folder: Path) -> Mapping[str, Mapping[str, str]]:
-    """``files``: the SHA-256 of a file now and before, by its path below the folder of the run; ``marks``: the same for row outputs."""
+    """``files``: the SHA-256 of a file now and before, by its path below the folder of the run; ``marks`` and
+    ``rows``: the same for the content mark of a row output and for the SHA-256 of a whole row."""
     path = folder / EMPTIED_NAME
     try:
         found = os.stat(path)
@@ -32,7 +33,7 @@ def _read(path: str, _size: int, _mtime_ns: int) -> Mapping[str, Mapping[str, st
         return {}
     if not isinstance(payload, Mapping):
         return {}
-    return {name: value for name in ("files", "marks") if isinstance(value := payload.get(name), Mapping)}
+    return {name: value for name in ("files", "marks", "rows") if isinstance(value := payload.get(name), Mapping)}
 
 
 def mark_before(path: Path, mark: str) -> str:
@@ -43,6 +44,19 @@ def mark_before(path: Path, mark: str) -> str:
 def sha256_before(path: Path, digest: str) -> str:
     """The SHA-256 that the result at ``path`` had when the run wrote it."""
     return _before(path, "files", digest)
+
+
+def row_sha256_before(path: Path, digest: str) -> str:
+    """The SHA-256 that a row of the output at ``path`` had when the run wrote it."""
+    return _before(path, "rows", digest)
+
+
+def is_row(path: Path, now: str, recorded: object) -> bool:
+    """Whether the row with the SHA-256 ``now``, read from the output at ``path``, is the one that was recorded.
+
+    WHY: provenance: the case DB, the notes and the bookmarks keep the SHA-256 of the row as the run wrote it. Only a row that is, in every other
+    value, the one that the export wrote has the SHA-256 that the list names, so a row that was changed afterwards does not fit."""
+    return now == recorded or bool(recorded) and row_sha256_before(path, now) == recorded
 
 
 def _before(path: Path, kind: str, now: str) -> str:

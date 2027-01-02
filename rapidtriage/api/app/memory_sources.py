@@ -24,6 +24,7 @@ from ...core.case import (
 )
 from ...core.case_db.case_memory import UNRESOLVED_TARGET, MemorySource
 from ...core.case_db.run_locator import location_source, parse_ordinal
+from ...core.emptied_results import EMPTIED_NAME, is_row
 from ...core.jobs import OutputJsonCache, RunJobStore
 from .analyses import read_analysis_row
 from .json_rows import JsonLayoutError, large_output_index
@@ -131,5 +132,7 @@ def check_source(rows: RunRows, source: Mapping[str, object]) -> dict[str, objec
     if row is None:
         return {"status": "row-missing", "row_sha256_matches": False}
     current = describe_row(row, locator)
-    matches = current["row_sha256"] == source.get("row_sha256")
+    matches = current["row_sha256"] == source.get("row_sha256") or (
+        rows.output_dir is not None and is_row(rows.output_dir / EMPTIED_NAME, current["row_sha256"], source.get("row_sha256"))
+    )
     return {"status": "ok" if matches else "hash-mismatch", "row_sha256_matches": matches, "current": current}

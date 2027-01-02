@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -69,6 +70,7 @@ _TEMPORARY = re.compile(
     r"\.?rapidtriage[-.].*\.(?:tmp|part|lock)|\..+\.[0-9a-f]{32}\.(?:tmp|part)|\.[0-9a-f]{12}\.part"
     r"|rapidtriage-(?:.+\.tmp\.sqlite3|search\.db\.building)(?:-wal|-shm|-journal)?", re.DOTALL
 )
+_EMPTYING = "결과에서 작은 그림 빼기"
 FAT32_LIMIT = 4 * 1024**3 - 1
 _ZERO = "0" * 64
 _OPENED_AHEAD, _OPENERS = 64, 8
@@ -330,27 +332,34 @@ def write_package(
     package: _Package | None = None
     try:
         members = list(plan.members)
-        rows_now: dict[str, dict[str, str]] = {}
         pictures = attachments = 0
-        for number, run in enumerate(plan.runs, start=1) if not plan.extracted else ():
+        # WHY: each byte is counted once for every time that it is read: to take the pictures out, to copy, to pack and to hash.
+        copied, again = sum(member.size for member in plan.databases), 0 if plan.extracted else 1
+        texts = again * sum(member.size for member in members if member.name.endswith((".json", ".jsonl")) and member.name.startswith("runs/"))
+        total, done = texts + (1 + again) * copied + plan.size + plan.size // 3, 0
+
+        def advance(size: int) -> None:
+            nonlocal done
             stop_if(cancelled)
-            progress("결과에서 작은 그림 빼기", 0, 1)
+            done += size
+            progress(_EMPTYING, done, total)
+
+        for number, run in enumerate(plan.runs, start=1) if not plan.extracted else ():
+            advance(0)
             place, folder = f"runs/{number}/", work / f"emptied-{number}"
             folder.mkdir()
             results = {member.name.removeprefix(place): member for member in members if member.name.startswith(place)}
             try:
-                made = empty_results(run.folder, results, folder, lambda: stop_if(cancelled))
+                made = empty_results(run.folder, results, folder, advance)
             except (OSError, ValueError) as exc:
                 raise PackageError(f"결과에서 작은 그림을 뺄 수 없습니다({os_problem(exc)}): 처리 작업 {run.run_id}") from exc
             pictures, attachments = pictures + made.pictures, attachments + made.attachments
-            rows_now[place] = made.rows
             members = [member for member in members if member.name.removeprefix(place) not in made.files or not member.name.startswith(place)]
             members += [
                 Member(place + name, copy, (found := copy.stat()).st_size, results[name].mtime_ns if name in results else found.st_mtime_ns)
                 for name, copy in made.files.items()
             ]
-        copied = sum(member.size for member in plan.databases)
-        total, done = copied + plan.size + plan.size // 3, 0
+        done = texts
         for number, (name, source, size, mtime_ns) in enumerate(plan.databases):
             stop_if(cancelled)
             progress("데이터베이스 복사", done, total)
@@ -358,11 +367,13 @@ def write_package(
             try:
                 copy_database(source, copy)
                 if not plan.extracted:
-                    empty_database(copy, rows_now.get("/".join(name.split("/", 2)[:2]) + "/", {}), lambda: stop_if(cancelled))
+                    done += size
+                    empty_database(copy, functools.partial(_part_done, progress, done, size, total), cancelled)
                 problem = database_problem(copy, cancelled)
             except OSError as exc:
                 raise _unreadable(name, exc) from exc
             except (sqlite3.Error, zlib.error, ValueError):
+                stop_if(cancelled)
                 problem = "데이터베이스를 읽을 수 없음"
             if problem:
                 # WHY: evidence: the other PC refuses such a database, and there the examiner can do nothing about it.
@@ -401,7 +412,7 @@ def write_package(
         package = _Package(temporary, manifest())
         for _piece in package.add(CASE_NAME, [case], packed=False):
             pass
-        done = copied
+        done = texts + (1 + again) * copied
         digests: dict[str, tuple[int, str]] = {}
         streams = {f"images/{number}": hashlib.sha256() for number in range(1, len(plan.images) + 1)}
         with closing(_read_ahead(members)) as ahead:
@@ -452,6 +463,10 @@ def write_package(
         notes.append(str(exc))
     return {"path": str(destination), "size": size, "sha256": whole.hexdigest(), "files": len(entries), "left_out": plan.left_out, "notes": notes,
             "pictures_left_out": pictures, "attachments_left_out": attachments}
+
+
+def _part_done(progress: Progress, start: int, size: int, total: int, part: float) -> None:
+    progress(_EMPTYING, start + int(size * part), total)
 
 
 def _put_in_place(made: Path, destination: Path) -> None:

@@ -346,7 +346,7 @@ class CaseMoves:
         needed = plan.size + sum(member.size for member in plan.databases) + _SPARE_BYTES
         if not plan.extracted:
             # WHY: format: the results and databases that hold small pictures are written again beside the case file first.
-            needed += plan.size
+            needed += sum(member.size for member in (*plan.members, *plan.databases) if not member.name.startswith("images/"))
         if shutil.disk_usage(folder).free < needed:
             raise HTTPException(status_code=422, detail=f"빈 공간이 모자랍니다. {needed / 1024**3:.1f} GB가 있어야 합니다")
         if drive_file_system(folder).upper() in ("FAT", "FAT32") and plan.size > FAT32_LIMIT:

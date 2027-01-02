@@ -39,6 +39,7 @@ from ..case_db.row_links import follow_rows
 from ..case_db.run_attribution import import_receipt, imports_of_outputs
 from ..case_db.run_locator import RunLocatorIndex, location_source, parse_ordinal
 from ..case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from ..emptied_results import EMPTIED_NAME, is_row
 from ..evidence_state import NO_STATE, EvidenceState
 from ..evidence_text import stored_path
 from ..filetime import parse_iso_utc
@@ -205,7 +206,7 @@ def _same_row_in_place(
         if name not in payloads:
             payloads[name] = load_source_payload(Path(str(outputs[name])))
         row = resolve_case_source_row(payloads[name], source_command=str(payloads[name].get("command") or ""), source_pointer=pointer)
-        return (name, pointer) if source_row_sha256(row) == reference.get("row_sha256") else None
+        return (name, pointer) if is_row(Path(str(outputs[name])), source_row_sha256(row), reference.get("row_sha256")) else None
     except (OSError, CaseBookmarkError):
         return None
 
@@ -344,4 +345,5 @@ def _artifact_row(connection: sqlite3.Connection, index: RunLocatorIndex, output
         return None
     data = json.loads(artifact_row_data_json(row))
     data.pop("source_locator", None)
-    return int(row["id"]) if (data.get("indexed_row_sha256") or source_row_sha256(data)) == digest else None
+    now = str(data.get("indexed_row_sha256") or source_row_sha256(data))
+    return int(row["id"]) if now == digest or index.output_dir is not None and is_row(index.output_dir / EMPTIED_NAME, now, digest) else None

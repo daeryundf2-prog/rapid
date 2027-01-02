@@ -3,27 +3,39 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import io
 import json
 import random
 import re
+import shutil
 import sqlite3
+import threading
 import time
 import zipfile
 import zlib
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from rapidtriage.api.app.case_moves import CaseMoves
+from rapidtriage.api.app.runops.submission import run_case_memory_appendix
 from rapidtriage.core.artifact_profiles import read_payload_record
 from rapidtriage.core.case import source_row_sha256
 from rapidtriage.core.case_db.schema import register_case_db_functions
+from rapidtriage.core.case_package import PackageStopped, plan_export, write_package
 from rapidtriage.core.case_package.copies import is_evidence_copy
-from rapidtriage.core.case_package.emptied import _rewrite, without_embedded
+from rapidtriage.core.case_package.emptied import _rewrite
+from rapidtriage.core.case_package.send import ExportPlan, Member, RunToSend
 from rapidtriage.core.deliverable_verify import verify_deliverable
+from rapidtriage.core.emptied_results import is_row
+from rapidtriage.core.sqlite_files import open_read_only
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 from tests.ntfs_volume_gen import VolumeBuilder, build_disk_image
 from tests.r5_l1_fixtures import psd_bytes
@@ -124,20 +136,73 @@ def _with_pin(files: dict[str, bytes]) -> set[str]:
 def _cited_row_is_there(folder: Path, reference: dict[str, str]) -> bool:
     output = folder / "artifacts" / re.split(r"[\\/]", reference["file"])[-1]
     row = read_payload_record(json.loads(output.read_bytes()), int(reference["pointer"].rpartition("/")[2]), payload_path=output)
-    return source_row_sha256(row) == reference["row_sha256"]
+    return is_row(output, source_row_sha256(row), reference["row_sha256"])
+
+
+def _recorded(folder: Path) -> tuple[object, ...]:
+    """Every SHA-256 of a row that the case DB recorded, and what guards it."""
+    with closing(open_read_only(folder / "rapidtriage-case.db")) as connection:
+        register_case_db_functions(connection)
+        return (
+            connection.execute("SELECT entry_id, ordinal, row_sha256 FROM case_memory_source ORDER BY 1, 2").fetchall(),
+            [re.findall(r'"indexed_row_sha256": ?"(\w+)"', text) for (text,) in connection.execute("SELECT rt_artifact_data(data_json, data_blob, data_codec) FROM artifact ORDER BY id")],
+            connection.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name").fetchall(),
+        )
 
 
 def _told(client: TestClient, run: str, folder: Path) -> dict[str, object]:
     """What a PC says of the decisions on the rows, and whether the rows are still the ones that were decided on."""
     url = f"/api/runs/{run}"
-    marks, memory = _ok(client.get(f"{url}/review-map"))["marks"], json.dumps(_ok(client.get(f"{url}/memory/RUN-MEM-000001")))
+    marks, notes = _ok(client.get(f"{url}/review-map"))["marks"], [_ok(client.get(f"{url}/memory/RUN-MEM-00000{number}")) for number in (1, 2)]
+    store = client.store  # type: ignore[attr-defined]
     return {
         "marks": sorted((mark["collection"], mark["kind"], mark["locator"], mark["note"]) for mark in marks),
         "bookmarks": [_cited_row_is_there(folder, bookmark["reference"]) for bookmark in json.loads((folder / "rapidtriage-case.json").read_bytes())["bookmarks"]],
         "waiting": _ok(client.get(f"{url}/earlier-decisions"))["entries"],
         "index": _ok(client.get(f"{url}/search/index"))["status"],
-        "notes": re.findall(r'"row_sha256_matches": (\w+)', memory),
+        "notes": [(note["verify"]["ok"], note["verify"]["warnings"], [source["row_check"]["status"] for source in note["sources"]]) for note in notes],
+        "appendix": run_case_memory_appendix(store, run, store.get(run).summary),
     }
+
+
+def _tells_how_far_it_is_and_stops_at_any_point(run: Path, usb: Path) -> None:
+    plan = plan_export({"case": {"case_number": "1"}, "evidence": [], "audit": []}, [RunToSend("r", run, "E-1")], [], extracted=False)
+    told: list[tuple[str, int, int]] = []
+
+    def write(name: str, stop_at: int | None) -> None:
+        cancelled = threading.Event()
+
+        def progress(*step: object) -> None:
+            told.append(step)  # type: ignore[arg-type]
+            if len(told) - 1 == stop_at:
+                cancelled.set()
+
+        write_package(plan, usb / name, actor="", created_at="", progress=progress, cancelled=cancelled)
+
+    write("whole.rapidcase", None)
+    (usb / "whole.rapidcase").unlink()
+    parts = [done / total for _step, done, total in told]
+    assert parts == sorted(parts) and parts[-1] <= 1
+    emptying = [number for number, (step, _done, _total) in enumerate(told) if step == "결과에서 작은 그림 빼기"]
+    assert len({parts[number] for number in emptying}) > 5
+    there = set(usb.iterdir())
+    # WHY: format: the last but one of these steps stands right before the whole database is written again.
+    for stop_at in (emptying[0], emptying[len(emptying) // 2], emptying[-2], emptying[-1]):
+        told.clear()
+        with pytest.raises(PackageStopped):
+            write("stopped.rapidcase", stop_at)
+        assert len(told) <= stop_at + 2 and set(usb.iterdir()) == there
+
+
+def test_an_image_that_goes_along_is_not_counted_twice_for_the_free_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    giga = 1024**3
+    plan = ExportPlan({"evidence": []}, [], [], False, members=[Member("images/1/disk.raw", tmp_path, 500 * giga, 0), Member("runs/1/a.json", tmp_path, giga, 0)])
+    moves = object.__new__(CaseMoves)
+    monkeypatch.setattr(moves, "_check_folder", lambda _folder: None, raising=False)
+    for free, fits in ((504 * giga, True), (502 * giga, False)):
+        monkeypatch.setattr(shutil, "disk_usage", lambda _folder, free=free: SimpleNamespace(free=free))
+        with nullcontext() if fits else pytest.raises(HTTPException, match="빈 공간"):
+            moves._check_destination(tmp_path / "a.rapidcase", plan)
 
 
 def test_the_records_go_along_without_small_pictures_and_still_fit_the_decisions(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
@@ -149,12 +214,21 @@ def test_the_records_go_along_without_small_pictures_and_still_fit_the_decisions
     run = _ok(here.post(f"/api/cases/{case}/runs", json=wanted))["run"]["run_id"]
     url = f"/api/runs/{run}"
     opened = _ok(here.post(f"{url}/case-db/ensure", json={}))
-    rows = [{"collection": "artifacts", "kind": kind, "locator": f"/artifacts/{number}"} for kind, number in (("media-image", 0), ("media-image", 1), ("email", 0))]
+
+    def holding(kind: str, *texts: bytes) -> int:
+        lines = (folder / "artifacts" / f"rapidtriage-artifacts-{kind}.jsonl").read_bytes().splitlines()
+        return next(number for number, line in enumerate(lines) if all(text in line for text in texts))
+
+    drawing, mail = holding("media-image", b"drawing.psd", b"data:image/"), holding("email", PIN.hex().encode())
+    # WHY: format: opencv, which decodes the other photos, is not installed everywhere; the picture in a PSD file needs no decoder.
+    photo = holding("media-image", b"small.png", *([b"data:image/"] if importlib.util.find_spec("cv2") else []))
+    rows = [{"collection": "artifacts", "kind": kind, "locator": f"/artifacts/{number}"} for kind, number in (("media-image", drawing), ("media-image", photo), ("email", mail))]
     judged = {"database": opened["database"], "case_id": opened["case_id"], "run_id": run, "status": "relevant", "note": "판정", "targets": rows}
     _ok(here.post("/api/case-db/review-batch", json=judged))
     for row in rows:
         _ok(here.post(f"{url}/bookmarks", json={"source": f"artifacts_{row['kind']}", "pointer": row["locator"], "note": "북마크", "include_in_report": True}))
-    _ok(here.post(f"{url}/memory", json={"entries": [{"kind": "fact", "text": "사진", "claim_level": "observed", "sources": [rows[0]]}]}))
+    _ok(here.post(f"{url}/memory", json={"entries": [{"kind": "fact", "text": "사진과 메일", "claim_level": "observed", "sources": [row]} for row in (rows[0], rows[2])]}))
+    assert here.get(f"{url}/validation-package/file").status_code == 200
     for kind in ("csv", "json", "xlsx", "html"):
         _analysed(here, run, _ok(here.post(f"{url}/selection-export", json={"rows": rows, "format": kind})))
     _analysed(here, run, _ok(here.post(f"{url}/artifact-export")))
@@ -183,12 +257,18 @@ def test_the_records_go_along_without_small_pictures_and_still_fit_the_decisions
     assert (made["pictures_left_out"], made["attachments_left_out"]) == (left["pictures"], left["attachments"]) == (len(shown), 1)
     assert lasting(_tree(folder)) == before
 
+    _tells_how_far_it_is_and_stops_at_any_point(folder, tmp_path / "usb")
+    assert lasting(_tree(folder)) == before
+
     result = _import(there, package)["result"]  # type: ignore[arg-type]
     received, [new] = Path(result["folder"]) / "runs" / "1", result["run_ids"]
     ours = _told(here, run, folder)
-    assert len(ours["marks"]) >= 3 and ours["bookmarks"] == [True] * 3 and ours["notes"] == ["true"]  # type: ignore[arg-type, union-attr]
+    assert len(ours["marks"]) >= 3 and ours["bookmarks"] == [True] * 3 and ours["notes"] == [(True, [], ["ok"])] * 2  # type: ignore[arg-type, union-attr]
     assert (ours["waiting"], ours["index"]) == ([], "ready")
+    assert "작성 당시와 같음" in ours["appendix"] and "흔적" not in ours["appendix"]  # type: ignore[operator]
     assert _told(there, new, received) == ours
+    assert _recorded(received) == _recorded(folder)
+    assert "runs/1/rapidforensic-run-validation-package.json" in sent
 
     def damaged() -> list[str]:
         return [entry["name"] for entry in verify_deliverable(received)["items"] if entry["status"] in ("changed", "missing", "unreadable")]  # type: ignore[index, union-attr]
@@ -200,8 +280,14 @@ def test_the_records_go_along_without_small_pictures_and_still_fit_the_decisions
     assert _told(third, onward["run_ids"][0], Path(onward["folder"]) / "runs" / "1") == ours
     assert not [entry for entry in verify_deliverable(Path(onward["folder"]) / "runs" / "1")["items"] if entry["status"] == "changed"]  # type: ignore[index, union-attr]
     records = received / "artifacts" / "rapidtriage-artifacts-media-image.jsonl"
-    records.write_bytes(records.read_bytes().replace(b"large.jpg", b"other.jpg"))
+    lines = records.read_bytes().split(b"\n")
+    assert b"Pictures" in lines[drawing]
+    lines[drawing] = lines[drawing].replace(b"Pictures", b"Picturez")
+    records.write_bytes(b"\n".join(lines))
     assert damaged() == ["artifacts/rapidtriage-artifacts-media-image.jsonl"]
+    changed = _told(there, new, received)
+    assert changed["notes"] == [(False, [{"locator": f"/artifacts/{drawing}", "type": "hash-mismatch"}], ["hash-mismatch"]), (True, [], ["ok"])]
+    assert changed["bookmarks"] != [True] * 3 and "작성 당시와 다름" in changed["appendix"]  # type: ignore[operator]
 
 
 def test_a_value_is_taken_out_wherever_the_file_is_cut_and_evidence_text_stays(tmp_path: Path) -> None:
@@ -211,7 +297,7 @@ def test_a_value_is_taken_out_wherever_the_file_is_cut_and_evidence_text_stays(t
     for spare in (0, 1, 7, 30, 40, 70_000, 80_030, 80_050, 80_090):
         source, target = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
         source.write_bytes(b" " * (1024 * 1024 - spare) + row * 3)
-        _rewrite(source, target, without_embedded)
+        _rewrite(source, target)
         content = target.read_bytes()
         assert len(content) == source.stat().st_size
         found = [json.loads(line) for line in content.decode().splitlines()]
