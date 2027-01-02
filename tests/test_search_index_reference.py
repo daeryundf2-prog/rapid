@@ -44,6 +44,17 @@ class IndexedRowsCase(unittest.TestCase):
 
 
 class IndexedTextTests(IndexedRowsCase):
+    def test_interrupted_negative_keeps_checked_rows_inside_the_last_batch(self) -> None:
+        from rapidtriage.core.search_index.engine.budget import Interrupted
+        from rapidtriage.core.search_index.regex_guard import GuardedRegex, RowTimeout
+
+        self.build([{"details": {"message": "검토용"}}] * 5)
+        outcomes = [None, (0, 1), RowTimeout(), None, Interrupted("시간 한도")]
+        with mock.patch.object(GuardedRegex, "search", side_effect=outcomes):
+            result = self.query("검토용 NOT re:/제./")
+        self.assertFalse(result["page"]["total_exact"])
+        self.assertEqual([row["locator"] for row in result["rows"]], ["/artifacts/0", "/artifacts/3"])
+
     def test_text_behind_a_nul_character_is_searchable(self) -> None:
         self.build([{"details": {"message": "앞부분\x00숨은단어 뒤"}}, {"details": {"message": "무관"}}])
         for keyword in ("앞부분", "숨은단어", "hidden OR 숨은단어"):

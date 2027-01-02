@@ -254,16 +254,20 @@ class SearchIndex:
             else:
                 sql = "SELECT doc_id, text FROM search_doc WHERE text IS NOT NULL ORDER BY doc_id"
                 params = []
-            cursor = self.connection.execute(sql, params)
+            cursor = self.connection.cursor()
             found: list[tuple[int]] = []
             checked = 0
             try:
+                cursor.execute(sql, params)
                 while True:
                     chunk = cursor.fetchmany(REGEX_FETCH)
                     if not chunk:
                         job.checked_through = 2**63 - 1
                         break
                     for doc_id, text in chunk:
+                        # The candidates are ordered. Earlier gaps failed the
+                        # literal filter and are also confirmed nonmatches.
+                        job.checked_through = doc_id - 1
                         checked += 1
                         if checked % REGEX_CHECK_ROWS == 0:
                             self.budget.check()
@@ -293,7 +297,7 @@ class SearchIndex:
                 raise
             finally:
                 cursor.close()
-                if found and job.positive:
+                if found:
                     self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?)", found)
 
     def materialize(self, where: str, params: list[object], *, table: str = "m") -> tuple[int, bool]:
