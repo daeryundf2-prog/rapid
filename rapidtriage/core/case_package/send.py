@@ -25,6 +25,7 @@ from ..evidence_text import json_text
 from ..files import MOBILE_INNER_DIR_NAME
 from ..run.output_claim import RUN_LOCK_NAME
 from ..run_summary_file import (
+    RECEIVED_FILES_NAME,
     RECEIVED_NAME,
     RUN_SUMMARY_NAME,
     read_run_summary_bytes,
@@ -55,8 +56,9 @@ from .contents import (
     remove_folder,
     stop_if,
 )
-from .copies import is_evidence_copy, unknown_folder
+from .copies import is_evidence_copy, is_export_of_rows, unknown_place
 from .databases import database_problem, is_database
+from .emptied import empty_database, empty_results
 from .images import image_notes, stale_hash
 
 _PACKED_ALREADY = frozenset(
@@ -188,14 +190,17 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
                 plan.extracted_bytes += size
                 plan.extracted_count += 1
                 if not extracted:
-                    if not in_image and (folder := unknown_folder(inside)):
-                        unknown.add(f"runs/{number}/{folder}")
+                    if not in_image and (place := unknown_place(inside)):
+                        unknown.add(f"runs/{number}/{place}")
                     continue
             if in_image:
                 add(plan.members, name, entry.path, found)
                 continue
+            if not extracted and is_export_of_rows(inside):
+                plan.left_out.append(left_out(name, "내보낸 목록에 작은 그림이나 첨부의 내용이 있을 수 있어 담지 않음. 받는 PC에서 다시 내보낼 수 있음"))
+                continue
             if only_for_one_pc(inside):
-                if "/" in inside or not inside.startswith((RUN_LOCK_NAME, RECEIVED_NAME)):
+                if "/" in inside or not inside.startswith((RUN_LOCK_NAME, RECEIVED_NAME, RECEIVED_FILES_NAME)):
                     plan.left_out.append(left_out(name, "원본 이미지를 바로 읽는 기록이라 이 PC에서만 씀"))
                 continue
             if _TEMPORARY.fullmatch(entry.name):
@@ -216,7 +221,7 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
             except OSError as exc:
                 raise _unreadable(name, exc) from exc
             add(plan.databases if size and own_database else plan.members, name, entry.path, found)
-        plan.left_out += [left_out(name, "증거의 사본일 수 있는 모르는 폴더") for name in sorted(unknown)]
+        plan.left_out += [left_out(name, "증거의 사본일 수 있어 담지 않음") for name in sorted(unknown)]
     for number, image in enumerate(images, start=1):
         for part in image.parts:
             add(plan.members, f"images/{number}/{part.name}", part, part.stat())
@@ -325,6 +330,25 @@ def write_package(
     package: _Package | None = None
     try:
         members = list(plan.members)
+        rows_now: dict[str, dict[str, str]] = {}
+        pictures = attachments = 0
+        for number, run in enumerate(plan.runs, start=1) if not plan.extracted else ():
+            stop_if(cancelled)
+            progress("결과에서 작은 그림 빼기", 0, 1)
+            place, folder = f"runs/{number}/", work / f"emptied-{number}"
+            folder.mkdir()
+            results = {member.name.removeprefix(place): member for member in members if member.name.startswith(place)}
+            try:
+                made = empty_results(run.folder, results, folder, lambda: stop_if(cancelled))
+            except (OSError, ValueError) as exc:
+                raise PackageError(f"결과에서 작은 그림을 뺄 수 없습니다({os_problem(exc)}): 처리 작업 {run.run_id}") from exc
+            pictures, attachments = pictures + made.pictures, attachments + made.attachments
+            rows_now[place] = made.rows
+            members = [member for member in members if member.name.removeprefix(place) not in made.files or not member.name.startswith(place)]
+            members += [
+                Member(place + name, copy, (found := copy.stat()).st_size, results[name].mtime_ns if name in results else found.st_mtime_ns)
+                for name, copy in made.files.items()
+            ]
         copied = sum(member.size for member in plan.databases)
         total, done = copied + plan.size + plan.size // 3, 0
         for number, (name, source, size, mtime_ns) in enumerate(plan.databases):
@@ -333,10 +357,12 @@ def write_package(
             copy = work / f"{number}.db"
             try:
                 copy_database(source, copy)
+                if not plan.extracted:
+                    empty_database(copy, rows_now.get("/".join(name.split("/", 2)[:2]) + "/", {}), lambda: stop_if(cancelled))
                 problem = database_problem(copy, cancelled)
             except OSError as exc:
                 raise _unreadable(name, exc) from exc
-            except sqlite3.Error:
+            except (sqlite3.Error, zlib.error, ValueError):
                 problem = "데이터베이스를 읽을 수 없음"
             if problem:
                 # WHY: evidence: the other PC refuses such a database, and there the examiner can do nothing about it.
@@ -354,7 +380,7 @@ def write_package(
         packed = {member.name for member in members}
         head = {
             "kind": KIND, "format": FORMAT, "version": __version__, "created_at": created_at, "actor": actor, "extracted_files": plan.extracted,
-            "copies_left_out": {"files": 0 if plan.extracted else plan.extracted_count, "size": 0 if plan.extracted else plan.extracted_bytes},
+            "copies_left_out": {"files": 0 if plan.extracted else plan.extracted_count, "size": 0 if plan.extracted else plan.extracted_bytes, "pictures": pictures, "attachments": attachments},
             "case_number": str(plan.case["case"]["case_number"]),  # type: ignore[index]
             "evidence": len(plan.case["evidence"]),  # type: ignore[arg-type]
             "runs": [{"folder": f"runs/{number}", "run_id": run.run_id, "evidence": run.evidence, "earlier": list(run.earlier)} for number, run in enumerate(plan.runs, start=1)],
@@ -424,7 +450,8 @@ def write_package(
     except PackageError as exc:
         # WHY: evidence: the case file is complete here; the copies of its databases that stayed are named, not taken for a failure.
         notes.append(str(exc))
-    return {"path": str(destination), "size": size, "sha256": whole.hexdigest(), "files": len(entries), "left_out": plan.left_out, "notes": notes}
+    return {"path": str(destination), "size": size, "sha256": whole.hexdigest(), "files": len(entries), "left_out": plan.left_out, "notes": notes,
+            "pictures_left_out": pictures, "attachments_left_out": attachments}
 
 
 def _put_in_place(made: Path, destination: Path) -> None:

@@ -275,13 +275,14 @@ class CaseMoves:
             "size_bytes": plan.size, "file_count": len(plan.members) + len(plan.databases) + 2, "runs": len(plan.runs), "images": len(plan.images),
             "extracted_bytes": plan.extracted_bytes, "extracted_count": plan.extracted_count, "left_out": plan.left_out[:200], "left_out_count": len(plan.left_out),
             "folder_evidence": sum(kind not in _IMAGES for kind in kinds), "notes": len(rows["notes"]),  # type: ignore[arg-type]
-            "folder_report_items": self._folder_report_items(rows, plan),
+            "folder_report_items": self._report_items(rows, plan, of_images=False),
+            "image_report_items": 0 if extracted else self._report_items(rows, plan, of_images=True),
             "suggested_path": str(default_output_parent(Path("/")) / f"{evidence_slug(number)}{SUFFIX}"),
         }  # fmt: skip
 
-    def _folder_report_items(self, rows: Mapping[str, object], plan: ExportPlan) -> int:
-        """How many marked items of folder evidence no report on the other PC can hold, because their files stay here."""
-        folders = {item["citation_id"] for item in rows["evidence"] if item["source_type"] not in _IMAGES}  # type: ignore[attr-defined]
+    def _report_items(self, rows: Mapping[str, object], plan: ExportPlan, *, of_images: bool) -> int:
+        """How many marked items no report on the other PC can hold, because their files stay here."""
+        folders = {item["citation_id"] for item in rows["evidence"] if (item["source_type"] in _IMAGES) == of_images}  # type: ignore[attr-defined]
         return sum(int(str(review_counts(self._store, run.run_id)["report_candidates"])) for run in plan.runs if run.evidence in folders)
 
     def export(self, case_id: str, *, path: str, extracted: bool, images: bool, actor: str) -> dict[str, object]:
@@ -343,6 +344,9 @@ class CaseMoves:
             if place and not Path(place).is_dir() and path_within(str(folder), str(Path(place).parent)):
                 raise HTTPException(status_code=422, detail="증거가 있는 폴더에는 저장하지 않습니다. 다른 폴더를 고르세요")
         needed = plan.size + sum(member.size for member in plan.databases) + _SPARE_BYTES
+        if not plan.extracted:
+            # WHY: format: the results and databases that hold small pictures are written again beside the case file first.
+            needed += plan.size
         if shutil.disk_usage(folder).free < needed:
             raise HTTPException(status_code=422, detail=f"빈 공간이 모자랍니다. {needed / 1024**3:.1f} GB가 있어야 합니다")
         if drive_file_system(folder).upper() in ("FAT", "FAT32") and plan.size > FAT32_LIMIT:

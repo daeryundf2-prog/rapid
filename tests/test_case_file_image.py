@@ -178,7 +178,7 @@ def test_the_other_pc_shows_what_the_sender_saw(sent: Sent, pc: Pc) -> None:  # 
     run = folder / "runs" / "1"
 
     ours, theirs = sent.before, _tree(run)
-    assert set(theirs) - set(ours) == {"rapidtriage-received.json"}
+    assert set(theirs) - set(ours) == {"rapidtriage-received.json", "rapidtriage-received-files.json"}
     assert {name for name in set(ours) - set(theirs) if not name.endswith((".lock", ".db-wal", ".db-shm"))} == set()
     other = {name for name in set(ours) & set(theirs) if ours[name] != theirs[name]}
     assert other <= {"rapidtriage-case.db", "rapidtriage-search.db", "search/history.sqlite"}

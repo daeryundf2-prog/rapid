@@ -31,10 +31,20 @@ from ..files.output_dirs import MOBILE_INNER_MARKER_NAME
 from ..selection_export import LIST_NAME
 from .contents import one_spelling
 
-_RESULT_FOLDERS = frozenset({
-    "artifacts", "search", "report", "validation-diffs", "rapidtriage-known-good-feeds", "rapidtriage-case-report-history", "rapidtriage-reviewer-bundle",
-    "rapidtriage-reviewer-bundle-history", "rapidtriage-artifact-export-history",
-})
+_EXPORTED_HASHES = "생성된 전자정보.csv"
+
+# WHY: evidence: the examiner chooses where the files of a shadow copy go, also below a folder of results, so the folder alone proves nothing.
+_RESULTS = re.compile(
+    r"\.?rapidtriage-[^/]+|processing-snapshot\.json|artifacts/(?:manifest-only/)?rapidtriage-artifacts-[^/]+|search/history\.sqlite(?:-wal|-shm|-journal)?"
+    r"|report/[^/]+-case-uco[^/]*|validation-diffs/[^/]+\.(?:json|md|csv|txt)|rapidtriage-known-good-feeds/[0-9a-f]{64}[^/]*"
+    r"|rapidtriage-reviewer-bundle/rapidtriage-[^/]+"
+    rf"|rapidtriage-(?:case-report|reviewer-bundle|artifact-export)-history/[0-9tz-]+/(?:rapidtriage-reviewer-bundle/)?(?:rapidtriage-[^/]+|{re.escape(one_spelling(_EXPORTED_HASHES))})"
+    rf"|{re.escape(one_spelling(_EXPORTED_HASHES))}"
+)
+_EXPORTS = re.compile(
+    rf"extract/selection-[^/]+/{re.escape(LIST_NAME)}\.(?:xlsx|csv|html|json)|rapidtriage-artifacts-records\.parquet"
+    r"|(?:rapidtriage-artifact-export-history/[^/]+/)?rapidtriage-artifact-export\.(?:xlsx|csv|json|zip)"
+)
 _IMAGE_FOLDERS = ("_e01", "_disk_image", "_archive_image", "_virtual_disk", "_virtual_disk/raw-extract")
 # WHY: evidence: the catalog of an image is not here, because it holds the first 4 KB of every file.
 _IMAGE_RECORDS = (
@@ -50,8 +60,12 @@ _RECORDS = frozenset(one_spelling(name) for name in (
 _MANIFEST = re.escape(one_spelling(DEFAULT_EXTRACT_MANIFEST_NAME))
 _RECORD_PLACES = re.compile(
     rf"(?:docs|files)-extract(?:-previous-[0-9]+)?/{_MANIFEST}|extract/[^/]+\.audit\.json|extract/[^/]+/{_MANIFEST}"
-    rf"|extract/selection-[^/]+/{re.escape(LIST_NAME)}\.(?:xlsx|csv|html|json)|analyses/[^/]+(?:/[^/]+)?|carving/[^/]+"
+    rf"|extract/selection-[^/]+/{re.escape(LIST_NAME)}\.(?:xlsx|csv|html|json)|analyses/(?!evidence/)[^/]+(?:/[^/]+)?|analyses/[^/]+/ntfs/rapidtriage-ntfs-meta\.json|carving/rapidtriage-[^/]+"
 )
+_RESULT_FOLDERS = frozenset({
+    "artifacts", "search", "report", "validation-diffs", "rapidtriage-known-good-feeds", "rapidtriage-reviewer-bundle", "rapidtriage-case-report-history",
+    "rapidtriage-reviewer-bundle-history", "rapidtriage-artifact-export-history",
+})
 _COPY_FOLDERS = re.compile(
     r"(?:_e01|_disk_image|_archive_image|_virtual_disk|docs-extract|files-extract)(?:-previous-[0-9]+)?|extract|analyses|carving|thumbs"
     rf"|{re.escape(one_spelling(MOBILE_INNER_DIR_NAME))}"
@@ -61,11 +75,17 @@ _COPY_FOLDERS = re.compile(
 def is_evidence_copy(inside: str) -> bool:
     """Whether the file at this path below the folder of a run is, or may be, a copy of evidence."""
     name = one_spelling(inside)
-    folder, below, _ = name.partition("/")
-    return bool(below) and folder not in _RESULT_FOLDERS and name not in _RECORDS and not _RECORD_PLACES.fullmatch(name)
+    return not _RESULTS.fullmatch(name) and name not in _RECORDS and not _RECORD_PLACES.fullmatch(name)
 
 
-def unknown_folder(inside: str) -> str:
-    """The first folder of the path when the program does not know what it keeps there, or an empty text."""
-    folder, below, _ = inside.partition("/")
-    return folder if below and one_spelling(folder) not in _RESULT_FOLDERS and not _COPY_FOLDERS.fullmatch(one_spelling(folder)) else ""
+def unknown_place(inside: str) -> str:
+    """What the examiner is told of a copy that is where the program keeps none: its name or its folder; else an empty text."""
+    first, *below = inside.split("/")
+    if below and _COPY_FOLDERS.fullmatch(one_spelling(first)):
+        return ""
+    return "/".join((first, *below[:1])) if one_spelling(first) in _RESULT_FOLDERS else first
+
+
+def is_export_of_rows(inside: str) -> bool:
+    """Whether the file is an export whose rows hold what the records hold, in a format or with a hash list that is not written again."""
+    return bool(_EXPORTS.fullmatch(one_spelling(inside)))

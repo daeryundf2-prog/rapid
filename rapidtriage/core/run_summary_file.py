@@ -124,6 +124,8 @@ RECEIVED_KEY = "received_from_another_pc"
 PATHS_THERE_KEY = "paths_on_the_other_pc"
 RECEIVED_NAME = "rapidtriage-received.json"
 """Stands in the folder of a run that came in a case file from another PC, with the SHA-256 of that file."""
+RECEIVED_FILES_NAME = "rapidtriage-received-files.json"
+"""Beside it: the SHA-256 of every file of the run in the case file."""
 _PLACE = re.compile(r"\s*(?:[A-Za-z]:|[\\/~%]|\.{1,2}(?:[\\/]|$)|file:)", re.IGNORECASE)
 _DATABASE_OUTPUTS = frozenset({"case_db", "previous_case_db", "summary"})
 _RUN_PLACES = frozenset({"root", "scan_scope_root", "analysis_root", "stage_dir"})

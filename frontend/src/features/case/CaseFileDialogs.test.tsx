@@ -25,6 +25,7 @@ const plan = {
   left_out_count: 0,
   folder_evidence: 1,
   folder_report_items: 2,
+  image_report_items: 3,
   notes: 0,
   suggested_path: "C:\\Users\\kim\\Documents\\RapidTriage\\2026-1.rapidcase",
 };
@@ -35,7 +36,7 @@ const contents = {
   actor: "김검사",
   version: "0.2.2",
   extracted_files: false,
-  copies_left_out: { files: 1200, size: 2048 },
+  copies_left_out: { files: 1200, size: 2048, pictures: 40, attachments: 5 },
   runs: 1,
   evidence: 1,
   images: 0,
@@ -66,6 +67,8 @@ test("the notice about personal data stands before the start, and the end shows 
         size: 5,
         sha256: "ab".repeat(32),
         images: 1,
+        pictures_left_out: 40,
+        attachments_left_out: 5,
         notes: ["disk.E01: 처리할 때와 SHA-256이 다름"],
       },
     },
@@ -75,10 +78,12 @@ test("the notice about personal data stands before the start, and the end shows 
   fireEvent.click(screen.getByRole("checkbox", { name: /증거에서 꺼낸 파일/ }));
   expect(screen.getByText(/원본 보기와 미리보기가 열리지 않습니다/)).toBeTruthy();
   await screen.findByText(/\(폴더, 추출 파일\) 1개의 원본은 담지 않습니다/);
-  expect(screen.getByText(/사진 목록용 작은 그림입니다/).textContent).toContain("1,200개, 2");
+  expect(screen.getByText(/사진의 작은 그림입니다/).textContent).toContain("1,200개, 2");
+  expect(screen.getByText(/표시한 항목이 3개 있습니다/).textContent).toContain("이 PC에서 먼저 만드세요");
   expect(screen.getByText(/표시한 항목이 2개 있습니다/).textContent).toContain("이 PC에서 먼저 만드세요");
   fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
   expect(await screen.findByText("ab".repeat(32))).toBeTruthy();
+  expect(screen.getByText(/작은 그림 40개와 첨부의 첫 부분 5개/)).toBeTruthy();
   expect(screen.getByText("disk.E01: 처리할 때와 SHA-256이 다름")).toBeTruthy();
   expect(files.exportCaseFile).toHaveBeenCalledWith("case-1", {
     path: plan.suggested_path,
@@ -155,7 +160,7 @@ test("a small file that fills the drive, and what stayed on the other PC, are to
     target: { value: "C:\\a.rapidcase" },
   });
   expect((await screen.findByText(/드라이브를 채우려고/)).textContent).toContain("900");
-  expect(screen.getByText("보낸 PC에서 담지 못한 것 7개")).toBeTruthy();
+  expect(screen.getByText("보낸 PC에서 담지 않은 것 7개")).toBeTruthy();
   expect(screen.getByText("runs/1/NUL: Windows 장치 이름")).toBeTruthy();
 });
 

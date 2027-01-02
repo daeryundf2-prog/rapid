@@ -236,6 +236,12 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
             <dt>SHA-256</dt>
             <dd className="mono break-all">{done.sha256}</dd>
           </dl>
+          {done.pictures_left_out || done.attachments_left_out ? (
+            <p>
+              기록에서 작은 그림 {(done.pictures_left_out ?? 0).toLocaleString()}개와 첨부의 첫 부분{" "}
+              {(done.attachments_left_out ?? 0).toLocaleString()}개를 뺐습니다. 이 PC의 사건은 그대로입니다.
+            </p>
+          ) : null}
           {notes.map((note) => (
             <p key={note} className="case-output-check" data-level="warn">
               {note}
@@ -269,7 +275,7 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
               증거에서 꺼낸 파일
             </label>
             <p className="case-help">
-              이미지에서 꺼낸 파일, 추출하거나 복구한 파일, 사진 목록용 작은 그림입니다.
+              이미지에서 꺼낸 파일, 추출하거나 복구한 파일, 사진의 작은 그림입니다.
               {plan.data?.extracted_count
                 ? ` ${plan.data.extracted_count.toLocaleString()}개, ${formatBytes(plan.data.extracted_bytes)}`
                 : ""}
@@ -277,8 +283,9 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
             {!extracted && (
               <p className="case-output-check" data-level="warn">
                 빼면 받는 PC에서 원본 보기와 미리보기가 열리지 않습니다. 목록과 검색은 됩니다. 파일 내용을
-                보려면 그 PC에서 원본 이미지로 다시 처리해야 합니다. 문서와 메일에서 읽은 글, 보고서에 넣은
-                사진, 일부 사진 기록에 든 작은 그림은 결과라서 그대로 담깁니다.
+                보려면 그 PC에서 원본 이미지로 다시 처리해야 합니다. 기록 안에 든 사진의 작은 그림과 메일
+                첨부의 첫 부분, 전에 내보낸 목록도 뺍니다. 문서와 메일에서 읽은 글, 이미 만든 보고서에 넣은
+                사진은 결과라서 그대로 담깁니다.
               </p>
             )}
             <label className="case-check">
@@ -305,7 +312,13 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
                   만드세요.
                 </p>
               )}
-              <LeftOut label="담지 못하는 것" items={plan.data.left_out} count={plan.data.left_out_count} />
+              {plan.data.image_report_items > 0 && (
+                <p className="case-output-check" data-level="warn">
+                  보고서에 넣기로 표시한 항목이 {plan.data.image_report_items}개 있습니다. 꺼낸 파일을 빼면
+                  받는 PC에서는 이 항목이 든 보고서를 만들 수 없으니, 보고서는 이 PC에서 먼저 만드세요.
+                </p>
+              )}
+              <LeftOut label="담지 않는 것" items={plan.data.left_out} count={plan.data.left_out_count} />
             </div>
           ) : null}
           {plan.error ? <ErrorText>{messageOf(plan.error)}</ErrorText> : null}
@@ -450,7 +463,7 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
                   드라이브를 채우려고 만든 파일일 수 있으니, 보낸 사람에게 크기를 확인한 뒤 가져오세요.
                 </p>
               )}
-              <LeftOut label="보낸 PC에서 담지 못한 것" items={found.left_out} count={found.left_out_count} />
+              <LeftOut label="보낸 PC에서 담지 않은 것" items={found.left_out} count={found.left_out_count} />
               {!found.extracted_files && (
                 <p className="case-output-check" data-level="warn">
                   보낸 사람이 증거에서 꺼낸 파일
@@ -458,7 +471,9 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
                     ? ` ${found.copies_left_out.files.toLocaleString()}개(${formatBytes(found.copies_left_out.size)})`
                     : ""}
                   를 뺐습니다. 추출하거나 복구한 파일도 없어 원본 보기, 미리보기, 추출한 파일 받기가 되지
-                  않습니다. 파일 내용을 보려면 원본 이미지로 다시 처리하세요.
+                  않습니다. 기록에서도 작은 그림 {found.copies_left_out.pictures.toLocaleString()}개와 첨부의
+                  첫 부분 {found.copies_left_out.attachments.toLocaleString()}개를 뺐습니다. 파일 내용을
+                  보려면 원본 이미지로 다시 처리하세요.
                 </p>
               )}
               {found.same_number && (

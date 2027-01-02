@@ -13,7 +13,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from rapidtriage.core.case_package.copies import is_evidence_copy, unknown_folder
+from rapidtriage.core.case_package.copies import is_evidence_copy, unknown_place
+from rapidtriage.core.vsc import extract_vsc_changes
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 from tests.ntfs_volume_gen import VolumeBuilder, build_disk_image
 from tests.test_case_file_image import _ok
@@ -32,10 +33,12 @@ COPIES = (
     "_virtual_disk/raw-extract-previous-1/filesystem/a.txt", "docs-extract/a.txt", "files-extract/Users/a.txt", "files-extract-previous-2/a.txt",
     "files-extract/Users/rapidtriage-extract-manifest.json", "extract/one/a.txt", "extract/one/선택 목록.csv", "extract/one-0123.zip",
     "extract/selection-1/원본 파일/1.jpg", "analyses/one/carved/a.png", "analyses/one/ntfs/MFT.bin", "analyses/one/unalloc/Bitmap.bin",
-    "analyses/one/extract/a.txt", "carving/carved/a.png", "carving/carved-previous-1/a.png", "thumbs/a.jpg", "mobile-inner/a.db", "a-folder-made-later/a",
+    "analyses/one/extract/a.txt", "carving/carved/a.png", "artifacts/evidence/Users/gone.bin", "report/evidence/a.txt",
+    "rapidtriage-known-good-feeds/evidence/a.bin", "search/evidence/a.db", "analyses/evidence/a.txt", "gone.bin", "carving/carved-previous-1/a.png", "thumbs/a.jpg", "mobile-inner/a.db", "a-folder-made-later/a",
 )
 RESULTS = (
-    "rapidtriage-case.db", "rapidtriage-run-summary.json", "artifacts/browser.jsonl", "artifacts/manifest-only/a.json", "search/history.sqlite",
+    "rapidtriage-case.db", "rapidtriage-run-summary.json", "artifacts/rapidtriage-artifacts-browser.jsonl", "artifacts/manifest-only/rapidtriage-artifacts-a.json",
+    "analyses/one/ntfs/rapidtriage-ntfs-meta.json", "processing-snapshot.json", "search/history.sqlite",
     "_e01/rapidtriage-e01-stage-status.json", "_e01/_system/deleted_files.jsonl", "_disk_image/ads-map.json", "_disk_image/fls-rpl.txt",
     "_virtual_disk/raw-extract/extraction-failures.json", "files-extract/rapidtriage-extract-manifest.json",
     "docs-extract-previous-1/rapidtriage-extract-manifest.json", "extract/one/rapidtriage-extract-manifest.json", "extract/selection-1/선택 목록.xlsx",
@@ -47,7 +50,12 @@ RESULTS = (
 def test_every_place_is_a_result_or_a_copy() -> None:
     assert [name for name in COPIES if not is_evidence_copy(name)] == []
     assert [name for name in RESULTS if is_evidence_copy(name)] == []
-    assert [name for name in (*COPIES, *RESULTS) if unknown_folder(name)] == ["a-folder-made-later/a"]
+    told = {name: place for name in COPIES if (place := unknown_place(name))}
+    assert told == {
+        "a-folder-made-later/a": "a-folder-made-later", "gone.bin": "gone.bin", "artifacts/evidence/Users/gone.bin": "artifacts/evidence",
+        "report/evidence/a.txt": "report/evidence", "rapidtriage-known-good-feeds/evidence/a.bin": "rapidtriage-known-good-feeds/evidence",
+        "search/evidence/a.db": "search/evidence",
+    }
 
 
 def _evidence(image: Path) -> dict[str, bytes]:
@@ -89,6 +97,10 @@ def _analysed(client: TestClient, run: str, answer: dict) -> None:
     assert state["status"] == "completed", state
 
 
+def _tree(root: Path) -> dict[str, bytes]:
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
 def test_no_copy_of_the_evidence_goes_along_when_the_examiner_leaves_them_out(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
     here, there, folder = pc("sender"), pc("receiver"), tmp_path / "run"
     pieces = _evidence(tmp_path / "증거" / "disk.raw")
@@ -110,14 +122,17 @@ def test_no_copy_of_the_evidence_goes_along_when_the_examiner_leaves_them_out(pc
         _ok(here.post(f"{url}/case-report", json={}))
         _ok(here.post(f"{url}/reviewer-bundle", json={}))
 
-    def tree(root: Path) -> dict[str, bytes]:
-        return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
-
-    made = tree(folder)
-    assert [name for name in made if unknown_folder(name)] == [], "a new folder of a run is listed in case_package/copies.py"
+    made = _tree(folder)
+    assert [name for name in made if is_evidence_copy(name) and unknown_place(name)] == [], "a new folder of a run is listed in case_package/copies.py"
     kept = _holders(made, pieces)
     assert set(kept) == set(pieces)
     assert {path.split("/")[0] for paths in kept.values() for path in paths} >= {"_disk_image", "analyses", "extract"}
+    live, shadow = tmp_path / "지금", tmp_path / "섀도 복사본"
+    for place, size in ((live, 10), (shadow, 120)):
+        (place / "Users").mkdir(parents=True)
+        (place / "Users" / "plain.bin").write_bytes(pieces["file"][:size])
+    copied = extract_vsc_changes(live, [shadow], folder / "artifacts")
+    assert copied["copied"], copied["summary"]
     (folder / "a-folder-made-later").mkdir()
     (folder / "a-folder-made-later" / "copy.bin").write_bytes(pieces["file"])
 
@@ -128,18 +143,20 @@ def test_no_copy_of_the_evidence_goes_along_when_the_examiner_leaves_them_out(pc
     with zipfile.ZipFile(package) as archive:  # type: ignore[call-overload]
         sent = {name: archive.read(name) for name in archive.namelist()}
     assert _holders(sent, pieces) == {}
-    stayed = [name for name in tree(folder) if is_evidence_copy(name)]
+    stayed = [name for name in _tree(folder) if is_evidence_copy(name)]
     assert {name.removeprefix("runs/1/") for name in sent if name.startswith("runs/1/")}.isdisjoint(stayed)
     assert not any("/thumbs/" in name for name in sent)
     size = sum((folder / name).stat().st_size for name in stayed)
     assert (planned["extracted_count"], planned["extracted_bytes"]) == (len(stayed), size)
-    assert json.loads(sent["rapidcase.json"])["copies_left_out"] == {"files": len(stayed), "size": size}
+    left = json.loads(sent["rapidcase.json"])["copies_left_out"]
+    assert (left["files"], left["size"]) == (len(stayed), size)
 
     told = _ok(there.post("/api/case-files/inspect", json={"path": str(package)}))
-    assert (told["extracted_files"], told["copies_left_out"]) == (False, {"files": len(stayed), "size": size})
-    assert [entry["name"] for entry in told["left_out"]] == ["runs/1/a-folder-made-later"]
+    assert (told["extracted_files"], told["copies_left_out"]) == (False, left)
+    names = [entry["name"] for entry in told["left_out"]]
+    assert names[0].endswith("/선택 목록.csv") and names[1:] == ["runs/1/a-folder-made-later", "runs/1/artifacts/evidence"]
     result = _import(there, package)["result"]  # type: ignore[arg-type]
-    assert _holders(tree(Path(result["folder"])), pieces) == {}
+    assert _holders(_tree(Path(result["folder"])), pieces) == {}
     [received] = result["run_ids"]
     assert there.get(f"/api/runs/{received}/files").json()["candidates"]
     assert there.get(extract.replace(run, received)).status_code == 409
