@@ -316,6 +316,9 @@ def _resolve_field(
                 for position, item in enumerate(items):
                     # WHY: a Safari download is a copy of a macos-quarantine-event row; its evidence is not History.db.
                     if isinstance(item, Mapping) and item.get("download_evidence") != "macos-quarantine":
+                        # Each MFT time names one attribute type. Skip unrelated attributes before building their keys.
+                        if part == "attributes[]" and parts[index + 1] not in item:
+                            continue
                         item_identity = _record_identity(item, row_only=part == "downloads[]") or f"[{position}]"
                         yield from walk(item, index + 1, item, f"{identity}/{part[:-2]}:{item_identity}")
             return
