@@ -65,6 +65,17 @@ class MobileChatDatabaseTests(unittest.TestCase):
         self.assertEqual(candidates, [("history", 1)])
         self.assertEqual(details["tables_skipped"], 1)
 
+    def test_large_schema_checks_real_columns_before_selecting_a_table(self) -> None:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            for i in range(MAX_SQLITE_TABLES):
+                db.execute(f"CREATE TABLE aux{i:03d} (id)")
+            db.execute("CREATE TABLE extra (body, label DEFAULT 'thread_id')")
+            db.execute('CREATE TABLE history ("THREAD_ID", Body)')
+        details = collect_chat_app_database_inventory(self.path).details
+        self.assertEqual([t["table"] for t in details["table_summaries"] if t["message_table_candidate"]], ["history"])
+        self.assertEqual(details["tables_skipped"], 2)
+
     def test_exact_name_leads_even_when_all_tables_have_message_columns(self) -> None:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN")

@@ -292,6 +292,9 @@ def mobile_screen_time_review_profile(app_name: str, duration_present: bool, scr
     }
 
 
+CHAT_LINK_COLUMNS = ("chat_id", "thread_id", "conversation_id", "from_jid", "recipient", "remote_jid")
+
+
 def chat_table_is_message_candidate(table_name: str, columns: Iterable[str], profile_tables: Iterable[str]) -> bool:
     lowered_table = table_name.lower()
     lowered_columns = {column.lower() for column in columns}
@@ -299,7 +302,7 @@ def chat_table_is_message_candidate(table_name: str, columns: Iterable[str], pro
         return True
     return bool(
         lowered_columns.intersection({"message", "text", "body", "content", "timestamp", "date", "sender", "author"})
-        and lowered_columns.intersection({"chat_id", "thread_id", "conversation_id", "from_jid", "recipient", "remote_jid"})
+        and lowered_columns.intersection(CHAT_LINK_COLUMNS)
     )
 
 

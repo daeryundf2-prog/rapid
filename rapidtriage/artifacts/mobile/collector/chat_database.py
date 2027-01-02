@@ -14,6 +14,7 @@ from ..._shared import sqlite_table_names
 from ..constants import MAX_SQLITE_TABLES
 from ..detect import chat_profile_message_tables, detect_chat_service, service_family
 from ..helpers import (
+    CHAT_LINK_COLUMNS,
     chat_app_blockers,
     chat_app_gap_ids,
     chat_table_is_message_candidate,
@@ -43,6 +44,12 @@ def _inventory_names(connection: sqlite3.Connection, tables: list[str], profile:
     if len(tables) <= MAX_SQLITE_TABLES:
         return tables
 
+    # A regular table must declare its link column. Skip a PRAGMA per unrelated table,
+    # but always verify possible matches (including virtual tables) against actual columns.
+    possible = {
+        name for name, sql in connection.execute("SELECT name, lower(sql) FROM sqlite_master WHERE type='table'")
+        if not sql or "virtual" in sql or any(key in sql for key in CHAT_LINK_COLUMNS)
+    }
     exact = [name for name in tables if name.lower() in profile]
     candidates = []
     others = []
@@ -51,7 +58,9 @@ def _inventory_names(connection: sqlite3.Connection, tables: list[str], profile:
             break
         if name.lower() in profile:
             continue
-        if chat_table_is_message_candidate(name, (), profile) or chat_table_is_message_candidate(name, sqlite_columns(connection, name), ()):
+        if chat_table_is_message_candidate(name, (), profile) or (
+            name in possible and chat_table_is_message_candidate(name, sqlite_columns(connection, name), ())
+        ):
             candidates.append(name)
         elif len(others) < MAX_SQLITE_TABLES:
             others.append(name)
