@@ -50,12 +50,24 @@ class _TablePoint:
     table: str
     row_number: int = 1
     after_column: str = ""
-    after_rowid: int | None = None
+    rowid: int | None = None
+
+    @classmethod
+    def from_state(cls, item: Mapping[str, object]) -> _TablePoint:
+        key = item.get("rowid")
+        return cls(
+            str(item["table"]),
+            max(1, optional_int_for_api(item.get("next_row_number")) or 1),
+            str(item.get("after_column") or ""),
+            key if type(key) is int and -(2**63) <= key < 2**63 else None,
+        )
 
     def as_state(self) -> dict[str, object]:
         state: dict[str, object] = {"table": self.table, "next_row_number": self.row_number}
         if self.after_column:
             state["after_column"] = self.after_column
+        if self.rowid is not None:
+            state["rowid"] = self.rowid
         return state
 
 
@@ -72,16 +84,8 @@ def _scan_plan(
     if not resume.get("table"):
         return [], [_TablePoint(table) for table in tables], True
     pending = resume.get("pending_tables")
-    last = resume.get("rowid") if resume.get("reason") == "sqlite-table-time-budget" else None
-    if not isinstance(last, int) or not -(2**63) <= last < 2**63:
-        last = None
     starts = {
-        str(item["table"]): _TablePoint(
-            str(item["table"]),
-            max(1, optional_int_for_api(item.get("next_row_number")) or 1),
-            str(item.get("after_column") or ""),
-            last if item is resume else None,
-        )
+        str(item["table"]): _TablePoint.from_state(item)
         for item in [resume, *(pending if isinstance(pending, list) else [])]
     }
     positions = {table: index for index, table in enumerate(tables)}
@@ -108,6 +112,7 @@ class _SearchState:
     resume_state: dict[str, object] | None = None
     cut_points: list[dict[str, object]] = field(default_factory=list)
     next_row_number: int = 1
+    last_rowid: int | None = None
 
     def resume_point(self, point: _TablePoint, reason: str) -> dict[str, object]:
         return {
@@ -221,12 +226,13 @@ def _search_table(
     # Scan in table order so an interrupted rowid scan can seek past the last completed row.
     page_sql = " NOT INDEXED"
     params: list[object] = []
-    if table_offset and start.after_rowid is not None and connection.execute(
+    if table_offset and start.rowid is not None and connection.execute(
         "SELECT 1 FROM sqlite_master WHERE name = ? AND type = 'table' AND sql LIKE 'CREATE TABLE %'", (table,),
     ).fetchone():
         if key := sqlite_table_rowid_name(connection, table):
-            page_sql += f" WHERE {key} > ?"
-            params.append(start.after_rowid)
+            # A result limit can leave more columns of the same row to search.
+            page_sql += f" WHERE {key} >= ?" if resumed_column else f" WHERE {key} > ?"
+            params.append(start.rowid)
             table_offset = 0
     if scan_limit > 0:
         page_sql += " LIMIT ?"
@@ -236,7 +242,6 @@ def _search_table(
     if table_offset:
         page_sql += " OFFSET ?"
         params.append(table_offset)
-    last_rowid = None
     try:
         with budget.statement_limit(SQLITE_SEARCH_TABLE_SECONDS) as table_budget:
             # WHY: most tables without a text type hold no text at all; SQLite tells that from the record headers of
@@ -255,12 +260,12 @@ def _search_table(
                     row_number = start_row_number + page_row_index
                     if scan_limit > 0 and page_row_index >= scan_limit:
                         state.truncated_tables.append(table)
-                        cut = _TablePoint(table, row_number)
+                        cut = _TablePoint(table, row_number, rowid=state.last_rowid)
                         state.cut_points.append(cut.as_state())
                         state.resume_state = state.resume_point(cut, "sqlite-row-scan-limit")
                         break
                     state.scanned_rows += 1
-                    last_rowid = row[0] if rowid_available else None
+                    state.last_rowid = row[0] if rowid_available else None
                     state.next_row_number = row_number + 1
                     row_matches = _row_matches(
                         row,
@@ -303,10 +308,8 @@ def _search_table(
         if state.next_row_number > start_row_number:
             # WHY: a table still returning evidence rows is not dropped; the SQLite search stops here and
             # the resume state continues this table from its next row.
-            state.resume_state = state.resume_point(_TablePoint(table, state.next_row_number), "sqlite-table-time-budget")
-            # A long OFFSET can spend the next time slice before returning even one row.
-            if isinstance(last_rowid, int):
-                state.resume_state["rowid"] = last_rowid
+            point = _TablePoint(table, state.next_row_number, rowid=state.last_rowid)
+            state.resume_state = state.resume_point(point, "sqlite-table-time-budget")
             return True
         # WHY: a runaway evidence SQLite VIEW that returned no row is skipped and disclosed so the remaining tables are still searched.
         state.skipped_tables.append(
@@ -348,6 +351,7 @@ def search_sqlite_file(
                 if len(state.matches) >= limit:
                     break
                 state.next_row_number = start.row_number
+                state.last_rowid = None
                 table_started_at = time.monotonic()
                 stopped = _search_table(
                     connection,
@@ -369,7 +373,7 @@ def search_sqlite_file(
             state.time_budget_exceeded = True
             state.truncated_tables.append(start.table)
             no_row_read = state.next_row_number == start.row_number
-            resume_at: _TablePoint | None = start if no_row_read else _TablePoint(start.table, state.next_row_number)
+            resume_at: _TablePoint | None = start if no_row_read else _TablePoint(start.table, state.next_row_number, rowid=state.last_rowid)
             # WHY: a table that had most of the request budget and yielded no row would pin the resume point
             # forever; skip it (disclosed) so the evidence in later tables is still reached.
             if no_row_read and time.monotonic() - table_started_at >= budget.request.seconds / 2:

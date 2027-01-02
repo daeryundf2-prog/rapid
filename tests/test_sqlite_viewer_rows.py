@@ -22,6 +22,7 @@ try:
         build_source_search,
         encode_source_search_resume_token,
     )
+    from rapidtriage.api.app.runops.resume_tokens import decode_source_search_resume_token
     from rapidtriage.api.app.runops.text_scan import (
         search_plain_text_file,
         search_text_content,
@@ -376,6 +377,21 @@ class KeywordSearchTests(_DatabaseCase):
             build_source_search(self.path, ["needle"], sqlite_resume_token=old)
         self.assertEqual(raised.exception.status_code, 400)
         self.assertIn("검색을 처음부터 다시 실행하세요", raised.exception.detail)
+
+    def test_row_limit_keeps_the_last_sqlite_key_of_each_pending_table(self) -> None:
+        self.create("".join(
+            f"CREATE TABLE {name} (rowid TEXT, v TEXT);"
+            f"INSERT INTO {name} (_rowid_, rowid, v) VALUES ({first}, 'label', 'needle'), (47, 'label', 'needle');"
+            for name, first in (("a", -8), ("b", 0))
+        ))
+        first = build_source_search(self.path, ["needle"], sqlite_row_scan_limit=1)
+        token = first["summary"]["sqlite_resume_token"]
+        state = decode_source_search_resume_token(token, source_path=self.path, keywords=["needle"])
+        points = [state, *state["pending_tables"]]
+        self.assertEqual({p["table"]: p["rowid"] for p in points}, {"a": -8, "b": 0})
+        rest = build_source_search(self.path, ["needle"], sqlite_row_scan_limit=1, sqlite_resume_token=token)
+        self.assertEqual([(m["line"], m["rowid"]) for m in rest["matches"]], [("a:2", 47), ("b:2", 47)])
+        self.assertFalse(rest["truncated"])
 
     def test_resume_point_of_a_table_that_is_gone_is_not_a_clean_empty_result(self) -> None:
         self.create("CREATE TABLE a (v TEXT)", "a", [("needle",)])
