@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..compare import stable_payload_sha256
 from ..forensic_accuracy import build_accuracy_gate
+from ..report_run_record import mapping
 from ..submission import compute_hashes
 from ..validation_state import move_unrecorded_slots
 from .constants import (
@@ -393,13 +394,14 @@ def court_exhibit_core_accuracy_gates(
     satisfied = ["verification steps emitted"]
     if exhibits and all(item.get("exhibit_id") for item in exhibits):
         satisfied.append("exhibit IDs assigned")
-    if any(item.get("sha256") for item in exhibits):
+    if exhibits and all(item.get("sha256") for item in exhibits):
         satisfied.append("selected evidence hashes preserved")
     if exhibits and all(item.get("exhibit_row_hash") for item in exhibits):
         satisfied.append("exhibit row hashes emitted")
     if output_hashes:
         satisfied.append("generated output hashes captured")
-    if any(item.get("source_reference") for item in exhibits):
+    references = (mapping(item.get("source_reference")) for item in exhibits)
+    if exhibits and all(ref.get("file") or ref.get("case_db") or ref.get("recorded_path") for ref in references):
         satisfied.append("source references preserved")
     if exhibit_manifest and exhibit_manifest.get("selected_evidence_manifest_hash"):
         satisfied.append("selected evidence manifest hash emitted")

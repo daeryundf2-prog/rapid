@@ -105,3 +105,26 @@ def test_bundle_folders_that_differ_after_a_dot_keep_their_own_archive(tmp_path:
         assert bundle["archive_hashes"]["sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
         with zipfile.ZipFile(archive) as members:
             assert archive.stem in members.read("rapidtriage-case-report.md").decode("utf-8")
+
+
+def test_a_deleted_file_without_content_does_not_count_as_hashed(tmp_path: Path) -> None:
+    from rapidtriage.core.case import source_row_sha256
+
+    case = _case(tmp_path)
+    payload = json.loads(case.read_bytes())
+    path = str(tmp_path / "evidence" / "lost.txt")
+    row = {"path": path, "name": "lost.txt", "is_deleted": True, "recovery": {"original_size": 6442450955, "recovered_size": 0}}
+    listing = tmp_path / "rapidtriage-files.json"
+    listing.write_text(json.dumps({"command": "files", "candidates": [row]}), encoding="utf-8")
+    payload["bookmarks"].append({
+        "bookmark_id": "B-2", "snapshot": {"path": path}, "review": {"include_in_report": True},
+        "reference": {"file": str(listing), "command": "files", "pointer": "/candidates/0", "row_sha256": source_row_sha256(row)},
+    })
+    bundle = build_submission_bundle(case_json=case, case_payload=payload, output_dir=tmp_path / "bundle", allowed_roots=[tmp_path / "evidence"])
+    matrix = bundle["submission_readiness_matrix"]
+    assert matrix["usable_count"] == sum(row["usable"] for row in matrix["rows"]) == 4
+    index = json.loads(Path(bundle["outputs"]["court_exhibit_index"]).read_bytes())
+    assert [bool(item["sha256"]) for item in index["exhibits"]] == [True, False]
+    checks = index["core_accuracy_gates"][0]["satisfied_checks"]
+    assert "selected evidence hashes preserved" not in checks
+    assert "source references preserved" not in checks
