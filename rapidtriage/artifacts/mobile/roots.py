@@ -236,10 +236,14 @@ def _table_kind(path: Path) -> str:
             _, encoding = detect_and_decode_text(stream.read(_HEAD_BYTES), final=False)
             stream.seek(0)
             with io.TextIOWrapper(stream, encoding=encoding, errors="replace", newline="") as text:
-                # Finish a logical record even when it spans the sample boundary.
-                for row in csv_rows(iter(text.readline, "")):
+                # A damaged first record can identify a phone table. Only the strict reader publishes rows.
+                remaining = _HEAD_BYTES
+                for row in csv_rows(text, strict=False):
                     rows.append(row)
-                    if len(rows) >= 200 or text.tell() >= _HEAD_BYTES:
+                    if len(rows) == 1 and (table := phone_table(path.name, rows, alone=True)):
+                        return table.kind
+                    remaining -= sum(len(cell) for cell in row.values() if isinstance(cell, str))
+                    if len(rows) >= 200 or remaining <= 0:
                         break
     except OSError:
         return ""

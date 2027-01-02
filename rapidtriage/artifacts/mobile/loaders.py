@@ -57,8 +57,8 @@ def csv_encoding(stream: BinaryIO, *, errors: list[str] | None = None) -> str:
         stream.seek(0)
 
 
-def csv_rows(lines: Iterable[str], *, errors: list[str] | None = None) -> Iterable[dict[str, object]]:
-    reader = csv.DictReader(lines, restkey=CSV_EXTRA_FIELDS_KEY, strict=True)
+def csv_rows(lines: Iterable[str], *, errors: list[str] | None = None, strict: bool = True) -> Iterable[dict[str, object]]:
+    reader = csv.DictReader(lines, restkey=CSV_EXTRA_FIELDS_KEY, strict=strict)
     fields = list(reader.fieldnames or [])
     positions: dict[str, list[int]] = {}
     for index, field in enumerate(fields):
