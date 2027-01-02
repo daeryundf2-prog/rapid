@@ -58,8 +58,8 @@ def epoch_ms(moment: dt.datetime) -> int:
     return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
 
 
-def parse_ts_ms(value: object) -> int | None:
-    """ISO 8601 text -> epoch milliseconds (UTC). Naive values are read as UTC."""
+def parse_ts(value: object) -> dt.datetime | None:
+    """Parse ISO 8601 text, preserving whether the timestamp states its own offset."""
     if value is None or isinstance(value, bool):
         return None
     text = str(value).strip()
@@ -69,19 +69,9 @@ def parse_ts_ms(value: object) -> int | None:
         text = text[:-1] + "+00:00"
     text = _FRACTION_RE.sub(r"\1", text)
     try:
-        parsed = dt.datetime.fromisoformat(text)
+        return dt.datetime.fromisoformat(text)
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    try:
-        millis = epoch_ms(parsed)
-    except (OverflowError, ValueError):
-        return None
-    # 1601..9999 sanity window (FILETIME zero, far-future garbage are not times).
-    if millis < -11_644_473_600_000 or millis > 253_402_300_799_000:
-        return None
-    return millis
 
 
 Zone = dt.timedelta | dt.tzinfo

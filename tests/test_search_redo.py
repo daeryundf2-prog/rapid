@@ -156,6 +156,19 @@ class OutputTests(unittest.TestCase):
         self.save("files", candidates=[], inventory=[{"name": "Security.evtx", "path": "logs/Security.evtx"}])
         self.assertEqual(self.search("files", "Security.evtx")["matches"][0]["pointer"], "/inventory/0")
 
+    def test_file_time_uses_the_row_offset_only_without_an_explicit_offset(self):
+        self.save("files", candidates=[
+            dict(path="east.txt", fs_created_at="2025-05-28 12:00", fs_timezone="+09:00"),
+            dict(path="west.txt", fs_created_at="2025-05-27T23:30:00", fs_timezone="-0330"),
+            dict(path="explicit.txt", fs_created_at="2025-05-28T03:00Z", fs_timezone="+09:00"),
+            dict(path="invalid.txt", fs_created_at="2025-05-28T12:00:00", fs_timezone="+99:00"),
+        ])
+        self.build()
+        rows = self.query("time:2025-05-28T03:00Z")["rows"]
+        self.assertCountEqual([row["path"] for row in rows], ["east.txt", "west.txt", "explicit.txt"])
+        self.assertEqual(self.query("time:2025-05-28T12:00Z")["rows"], [])
+        self.assertEqual(self.query("invalid.txt")["rows"][0]["ts_wall"], "2025-05-28T12:00:00")
+
     def test_search_preserves_artifact_positions_across_unread_records(self):
         from tests.search_index_fixture import write_kind
 
