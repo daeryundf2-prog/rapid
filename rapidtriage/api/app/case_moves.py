@@ -45,7 +45,7 @@ from ...core.case_package.send import (
 from ...core.e01.segments import discover_e01_segments
 from ...core.evidence.raw_and_iso import discover_raw_parts_for_guidance
 from ...core.evidence_state import drive_file_system
-from ...core.jobs import ACTIVE_JOB_STATUSES, RunJob, RunJobStore
+from ...core.jobs import ACTIVE_JOB_STATUSES, RunControlConflict, RunJob, RunJobStore
 from ...core.jobs.output_dirs import default_output_parent
 from ...core.jobs.steps import now_iso
 from ...core.local_paths import path_within
@@ -308,6 +308,12 @@ class CaseMoves:
             }  # fmt: skip
 
             def complete(sha256: str, size: int) -> None:
+                # A worker can take over after planning, between reads of otherwise stable files.
+                for run in plan.runs:
+                    try:
+                        self._store.get_for_outputs(run.run_id)
+                    except (KeyError, RunControlConflict) as exc:
+                        raise PackageError(f"내보내는 동안 처리 작업 {run.run_id}의 결과가 바뀌었습니다. 다시 내보내세요") from exc
                 params.update(sha256=sha256, size_bytes=size)
                 self._note_folder("export", work_folder, {"case_id": case_id, "actor": actor, "params": params})
 

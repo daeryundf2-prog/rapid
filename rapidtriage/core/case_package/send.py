@@ -306,7 +306,7 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
             raise _unreadable(member.name, exc) from exc
         if not (
             initial.st_size == size == final.st_size == member.size
-            and initial.st_mtime_ns == final.st_mtime_ns
+            and member.mtime_ns == initial.st_mtime_ns == final.st_mtime_ns
             and initial.st_ctime_ns == final.st_ctime_ns
         ):
             raise PackageError(f"담는 동안 파일이 바뀌었습니다: {member.name}. 처리나 분석이 끝난 뒤 다시 하세요")
@@ -350,6 +350,8 @@ def write_package(
     package: _Package | None = None
     try:
         members = list(plan.members)
+        # Private copies have their own write times. Only the manifest uses the original times.
+        original_times: dict[str, int] = {}
         pictures = attachments = 0
         # WHY: each byte is counted once for every time that it is read: to take the pictures out, to copy, to pack and to hash.
         copied, again = sum(member.size for member in plan.databases), 0 if plan.extracted else 1
@@ -373,10 +375,14 @@ def write_package(
                 raise PackageError(f"결과에서 작은 그림을 뺄 수 없습니다({os_problem(exc)}): 처리 작업 {run.run_id}") from exc
             pictures, attachments = pictures + made.pictures, attachments + made.attachments
             members = [member for member in members if member.name.removeprefix(place) not in made.files or not member.name.startswith(place)]
-            members += [
-                Member(place + name, copy, (found := copy.stat()).st_size, results[name].mtime_ns if name in results else found.st_mtime_ns)
-                for name, copy in made.files.items()
-            ]
+            for name, copy in made.files.items():
+                if original := results.get(name):
+                    current = original.source.stat()
+                    if (current.st_size, current.st_mtime_ns) != (original.size, original.mtime_ns):
+                        raise PackageError(f"작은 그림을 빼는 동안 파일이 바뀌었습니다: {original.name}. 처리가 끝난 뒤 다시 하세요")
+                    original_times[original.name] = original.mtime_ns
+                found = copy.stat()
+                members.append(Member(place + name, copy, found.st_size, found.st_mtime_ns))
         done = texts
         for number, (name, source, size, mtime_ns) in enumerate(plan.databases):
             stop_if(cancelled)
@@ -396,7 +402,9 @@ def write_package(
             if problem:
                 # WHY: evidence: the other PC refuses such a database, and there the examiner can do nothing about it.
                 raise PackageError(f"다른 PC에서 받을 수 없는 데이터베이스가 있습니다({problem}): {name.split('/', 2)[2]}")
-            members.append(Member(name, copy, copy.stat().st_size, mtime_ns))
+            original_times[name] = mtime_ns
+            found = copy.stat()
+            members.append(Member(name, copy, found.st_size, found.st_mtime_ns))
             done += size
         # WHY: EWF: the files of an image keep their order, in which they are one stream of bytes with one digest.
         images = [member for member in members if member.name.startswith("images/")]
@@ -405,7 +413,10 @@ def write_package(
         if len(case) > MAX_CASE_BYTES:
             raise PackageError(f"메모와 감사 기록이 {MAX_CASE_BYTES // 1024**2} MB를 넘어 사건 파일에 담을 수 없습니다")
         entries: list[dict[str, object]] = [{"path": CASE_NAME, "size": len(case), "sha256": hashlib.sha256(case).hexdigest()}]
-        entries += [{"path": member.name, "size": member.size, "sha256": _ZERO, "mtime_ns": member.mtime_ns} for member in members]
+        entries += [
+            {"path": member.name, "size": member.size, "sha256": _ZERO, "mtime_ns": original_times.get(member.name, member.mtime_ns)}
+            for member in members
+        ]
         packed = {member.name for member in members}
         head = {
             "kind": KIND, "format": FORMAT, "version": __version__, "created_at": created_at, "actor": actor, "extracted_files": plan.extracted,

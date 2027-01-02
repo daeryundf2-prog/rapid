@@ -137,6 +137,35 @@ def test_a_small_file_growing_after_its_first_read_is_refused(tmp_path: Path) ->
     assert list(usb.iterdir()) == []
 
 
+@pytest.mark.parametrize("extracted", [True, False])
+def test_a_same_size_change_after_planning_cannot_keep_the_old_file_time(tmp_path: Path, extracted: bool) -> None:
+    source = tmp_path / "run" / "preview.json"
+    plan = _plan(tmp_path, {"preview.json": b'{"bounded_preview_hex":"aa"}'})
+    plan.extracted = extracted
+    source.write_bytes(b'{"bounded_preview_hex":"bb"}')
+    os.utime(source, (1_700_000_000,) * 2)
+    usb = _usb(tmp_path)
+    with pytest.raises(PackageError, match="preview.json"):
+        _write(plan, usb / "changed.rapidcase")
+    assert list(usb.iterdir()) == []
+
+
+def test_an_export_cannot_publish_after_its_run_loses_the_folder(sent: Sent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    here, case_id, run_id, _path = sent
+    usb = _usb(tmp_path)
+    job = here.store.get(run_id)  # type: ignore[attr-defined]
+    original = send._Package.finish
+
+    def takeover(package, manifest):
+        monkeypatch.setattr(job, "superseded_by", "replacement")
+        original(package, manifest)
+
+    monkeypatch.setattr(send._Package, "finish", takeover)
+    assert here.post(f"/api/cases/{case_id}/file", json={"path": str(usb / "changed.rapidcase")}).status_code == 202
+    assert run_id in _ended(here, "failed")["error"]  # type: ignore[index]
+    assert list(usb.iterdir()) == []
+
+
 def test_a_same_size_rewrite_during_export_does_not_mix_versions(tmp_path: Path) -> None:
     source, usb = tmp_path / "run" / "a.bin", _usb(tmp_path)
     plan = _plan(tmp_path, {"a.bin": b"A" * (2 * send.CHUNK)})
