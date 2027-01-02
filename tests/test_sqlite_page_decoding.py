@@ -424,6 +424,25 @@ class FreelistTests(DatabaseCase):
         cut = {row["rowid"]: row for row in sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)}
         self.assertEqual(cut, {key: row for key, row in whole.items() if row["page_number"] != last_page})
 
+    def test_damaged_leaf_pointers_cannot_turn_live_or_repeated_rows_into_deletions(self) -> None:
+        self.build()
+        with contextlib.closing(open_database(self.path)) as db:
+            db.execute("INSERT INTO history VALUES(700, 'https://live.example/', 1)")
+            root = db.execute("SELECT rootpage FROM sqlite_schema WHERE name='history'").fetchone()[0]
+        trunk = self.profile()["trunk_pages"][0]
+        data = bytearray(self.path.read_bytes())
+        pointer = (trunk["page_number"] - 1) * PAGE + 8
+        for page in (1, root, trunk["page_number"], trunk["leaf_pages_preview"][1], 0, len(data) // PAGE + 1):
+            with self.subTest(page=page):
+                struct.pack_into(">I", data, pointer, page)
+                self.path.write_bytes(data)
+                damage = {}
+                rows = sqlite_freelist_deleted_table_rows(self.path, max_rows=1000, damage=damage)
+                self.assertTrue(rows)
+                self.assertFalse(any(r["page_number"] in (1, root) for r in rows))
+                self.assertEqual(len(rows), len({r["byte_offset"] for r in rows}))
+                self.assertEqual(damage["freelist_pages_unreachable"], 1)
+
     def test_rows_survive_a_trunk_chain_that_is_not_read_to_its_end(self) -> None:
         """1.5: the chain may have any number of trunks; the ones read before a limit or a damage stay valid."""
         inserted = self.build(rows=22000)
