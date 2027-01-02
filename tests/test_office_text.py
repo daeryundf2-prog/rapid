@@ -147,3 +147,15 @@ def test_index_recovers_a_previously_empty_presentation_with_a_named_slide(tmp_p
     build_search_index(tmp_path, {"root": str(tmp_path), "outputs": {"docs": str(docs)}})
     with closing(sqlite3.connect(tmp_path / INDEX_FILE_NAME)) as db:
         assert db.execute("SELECT count(*) FROM search_doc WHERE collection='docs' AND text LIKE '%오전회의%'").fetchone() == (1,)
+
+
+def test_number_formats_cannot_interrupt_the_search_of_later_cells_or_files(tmp_path: Path) -> None:
+    path = tmp_path / "금액.xlsx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/styles.xml", '<styleSheet><numFmts><numFmt numFmtId="166" formatCode="#,##0.00000000000000000000"/>'
+                        '</numFmts><cellXfs><xf numFmtId="166"/></cellXfs></styleSheet>')
+        archive.writestr("xl/worksheets/sheet1.xml", '<worksheet><sheetData><row><c><v>1234567890</v></c><c><v>1E+9999999</v></c>'
+                        '<c t="inlineStr"><is><t>완료</t></is></c></row></sheetData></worksheet>')
+    (tmp_path / "확인.txt").write_text("완료", encoding="utf-8")
+    assert len(run_docs_search(tmp_path, ["완료"], manifest={})["results"]) == 2
+    assert "1,234,567,890.00000000000000000000 1E+9999999 완료" in extract_document_text(path, "xlsx").text

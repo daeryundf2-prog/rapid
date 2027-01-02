@@ -8,7 +8,7 @@ import zipfile
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from ..safe_xml import safe_xml_fromstring
 
@@ -57,11 +57,11 @@ class CellFormats:
             return ""
         try:
             number = Decimal(value)
+            if not number.is_finite():
+                return ""
+            text = _number(number, known) if known.kind == "number" else self._moment(float(number), known.kind)
         except ArithmeticError:
             return ""
-        if not number.is_finite():
-            return ""
-        text = _number(number, known) if known.kind == "number" else self._moment(float(number), known.kind)
         return "" if text == value else text
 
     def _moment(self, number: float, kind: str) -> str:
@@ -82,11 +82,12 @@ class CellFormats:
 
 
 def _number(number: Decimal, known: _Format) -> str:
-    if abs(number) >= Decimal(10) ** 25:
+    if number.copy_abs() >= Decimal("1e25"):
         return ""
-    number = number.scaleb(2 * known.percent - 3 * known.thousands)
-    # WHY: format: spreadsheets round a half away from zero.
-    text = f"{abs(number).quantize(Decimal(1).scaleb(-known.most), ROUND_HALF_UP):{',' if known.grouped else ''}f}"
+    # Allow the integer digits, percent scaling and a carry as well as the requested decimal places.
+    with localcontext(prec=max(len(number.as_tuple().digits), 28 + known.most), rounding=ROUND_HALF_UP):
+        number = number.scaleb(2 * known.percent - 3 * known.thousands)
+        text = f"{abs(number):{',' if known.grouped else ''}.{known.most}f}"
     whole, point, rest = text.partition(".")
     kept = rest[: known.least] + rest[known.least :].rstrip("0")
     sign = "-" if number < 0 and text.strip("0.,") else ""
