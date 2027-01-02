@@ -175,6 +175,9 @@ def after_hours_sql(column: str, offset: str) -> str:
     return f"({clock} >= {AFTER_HOURS_START * 3600} OR {clock} < {AFTER_HOURS_END * 3600})"
 
 
+_TEXT_SCAN = "SELECT doc_id FROM search_doc WHERE text IS NOT NULL"
+
+
 class Compiler:
     """``mode="set"`` for the whole index, ``mode="row"`` for checking known candidates."""
 
@@ -202,6 +205,8 @@ class Compiler:
                 sql, params = self._terms[key]
                 bindings.extend(params)
                 if key in self._text:
+                    # WHY: Only rows with unread text are asked here, so a short word must not scan the text of the whole index again.
+                    sql = sql.replace(_TEXT_SCAN, f"{_TEXT_SCAN} AND doc_id = d.group_id")
                     # WHY: A prefix can prove a hit but cannot rule out a match in unread bytes.
                     complete = "d.truncated = 0"
                     if job := self._regex_jobs.get(key):
@@ -256,7 +261,7 @@ class Compiler:
             sql = "SELECT rowid FROM search_text WHERE text LIKE ?"
             params = [f"%{literal}%"]
         else:
-            sql = "SELECT doc_id FROM search_doc WHERE text IS NOT NULL AND instr(lower(text), ?) > 0"
+            sql = f"{_TEXT_SCAN} AND instr(lower(text), ?) > 0"
             params = [ascii_lower(literal)]
         if extra:
             sql += " AND " + extra.format(text="text")

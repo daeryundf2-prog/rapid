@@ -25,6 +25,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core.analysis_state import TERMINAL_STATUSES
+from rapidtriage.core.evidence_text import EvidenceConnection
 from rapidtriage.core.search_index import build as build_module
 from rapidtriage.core.search_index import engine, staleness
 from rapidtriage.core.search_index.build import (
@@ -598,6 +599,21 @@ class PayloadFieldTests(unittest.TestCase):
             self.assertIsNone(result["page"]["next_cursor"])
             self.assertEqual(result["truncated"], incomplete)
             self.assertEqual(bool(result["truncated_reason"]), incomplete)
+
+    def test_checking_unread_text_for_a_short_word_reads_only_the_cut_rows(self) -> None:
+        plans: list[str] = []
+        execute = EvidenceConnection.execute
+
+        def explained(connection, sql, *params):
+            if "WITH decisions" in sql:
+                plans.extend(str(row[3]) for row in execute(connection, "EXPLAIN QUERY PLAN " + sql, *params))
+            return execute(connection, sql, *params)
+
+        with mock.patch.object(EvidenceConnection, "execute", explained):
+            result = self.run_q("송금")
+        self.assertFalse(result["page"]["total_exact"])
+        self.assertTrue(plans)
+        self.assertEqual([step for step in plans if step == "SCAN search_doc"], [])
 
     def test_text_caps_affect_search_and_count_even_without_hits(self) -> None:
         terms = ["TAILMARKER", "eventid:4104 NOT TAILMARKER", "eventid:4104", "in:files TAILMARKER"]
