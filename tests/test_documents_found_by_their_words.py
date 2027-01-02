@@ -95,6 +95,16 @@ class TextTests(_Folder):
         self.assertEqual(extract_document_text(path, "docx").text, "정산\n\n금액 1000\n\n9")
         self.assertIn("금액 [추적 삭제: 9]1000", str(build_source_preview("r", path)["text"]))
 
+    def test_duplicate_headers_are_read_individually_even_when_one_is_broken(self) -> None:
+        path = docx(self.root / "a.docx", "본문", header1=paragraph("첫머리말"))
+        with zipfile.ZipFile(path, "a") as archive, self.assertWarnsRegex(UserWarning, "Duplicate name"):
+            archive.writestr("word/header1.xml", "</broken>")
+            archive.writestr("word/header1.xml", f"<w:x {W}>{paragraph('끝머리말')}</w:x>")
+        result = extract_document_text(path, "docx")
+        self.assertIn("첫머리말", result.text)
+        self.assertIn("끝머리말", result.text)
+        self.assertIn("읽지 못한 문서 부분 1개", str(result.reason))
+
     def test_a_damaged_side_part_costs_only_itself(self) -> None:
         path = docx(self.root / "a.docx", "본문낱말", header1="</broken>", footnotes=paragraph("각주낱말"))
         text = extract_document_text(path, "docx").text

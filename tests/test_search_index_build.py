@@ -704,6 +704,19 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual([Path(row["path"]).name for row in result["rows"]], [notice.name])
         self.assertFalse(result["page"]["total_exact"])
 
+    def test_v5_body_is_read_again_for_previously_silent_header_damage(self) -> None:
+        from tests.test_documents_found_by_their_words import docx
+
+        path = docx(self.fixture["evidence"] / "word.docx", "Remaining", header1="</broken>")
+        row = dict(path=str(path), kind="docx", text_status="ok")
+        Path(self.summary["outputs"]["docs"]).write_text(json.dumps({"candidates": [row]}), encoding="utf-8")
+        case = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(case).import_run_output(self.summary, case_id="v5", hash_files=False, document_texts=[(str(path), "Remaining", None)])
+        with closing(sqlite3.connect(case)) as db, db:
+            db.execute("UPDATE schema_info SET value='shared-values-and-revision-fields-v5' WHERE key LIKE 'office_text_revision:%'")
+        build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT count(*) FROM search_doc WHERE text LIKE '%Remaining%' AND truncated=1"), 1)
+
     def test_readable_fragments_do_not_prove_absence_in_a_rebuilt_or_cached_body(self) -> None:
         from rapidtriage.core.docs import extract_document_text
         from tests.test_documents_found_by_their_words import docx

@@ -147,24 +147,24 @@ def _side_text(
     flat: list[str] = []
     left, room = min(_SIDE_PART_BYTES, max_total_bytes or _SIDE_PART_BYTES), _SIDE_TEXT_CHARS
     cut = False
-    members = sorted(set(archive.namelist()), key=_part_order)
+    members = sorted(archive.infolist(), key=lambda item: _part_order(item.filename))
     for pattern, label in _SIDE_PARTS[kind]:
         found: dict[str, tuple[str, str]] = {}
-        for name in members:
-            if not re.fullmatch(pattern, name):
+        for member in members:
+            if not re.fullmatch(pattern, member.filename):
                 continue
-            size = archive.getinfo(name).file_size
+            size = member.file_size
             if size > left or room <= 0:
                 cut = True
                 continue
             left -= size
             try:
-                _check_zip_member_limits(archive, [name], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count)
-                root = safe_xml_fromstring(archive.read(name))
+                _check_zip_member_limits(archive, [member], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count)
+                root = safe_xml_fromstring(archive.read(member))
             except collection_index.ChangedDuringCollectionError:
                 raise
             except Exception as exc:
-                unreadable[archive.getinfo(name)] = exc.with_traceback(None)
+                unreadable[member] = exc.with_traceback(None)
                 continue
             for preview, words, original in _side_lines(root, kind):
                 if preview not in found and room > 0:

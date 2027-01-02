@@ -82,7 +82,7 @@ TEXT_EXTS = {
 }
 HTML_EXTS = {"htm", "html"}
 OFFICE_OPEN_XML_EXTS = {"docx", "pptx", "xlsx"}
-OFFICE_SEARCH_TEXT_VERSION = "shared-values-and-revision-fields-v5"
+OFFICE_SEARCH_TEXT_VERSION = "shared-values-and-revision-fields-v6"
 OFFICE_SEARCH_TEXT_KINDS = (
     "cell", "docx", "docm", "dotx", "xlsx", "xlsm", "hwp", "hwt", "hwpx", "msg", "pdf", "pptx", "pptm", "ppsx", "show",
     "odp", "ods", "odt", "rtf",
