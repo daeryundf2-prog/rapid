@@ -13,7 +13,13 @@ from typing import Any
 
 from .fat_extraction import WALKED_FILESYSTEMS, fat_family_filesystem
 from .iso_volume import is_iso
-from .media import EwfSectorReader, NativeImageError, ewf_sector_size, open_image_media
+from .media import (
+    EwfSectorReader,
+    NativeImageError,
+    RawMediaHandle,
+    ewf_sector_size,
+    open_image_media,
+)
 from .udf_volume import UDF_RECOGNITION_BYTES, UDF_RECOGNITION_OFFSET, is_udf
 
 GPT_HEADER_SIGNATURE = b"EFI PART"
@@ -331,8 +337,15 @@ def _read_gpt_copy(reader: EwfSectorReader, sector_size: int, lba: int, source: 
     reader.seek(entry_lba * sector_size)
     entries = reader.read(entry_count * entry_size)
     checked = header[:16] + bytes(4) + header[20:header_size] if 92 <= header_size <= len(header) else b""
-    valid = zlib.crc32(checked) == header_crc and zlib.crc32(entries) == entries_crc
+    valid = (
+        bool(checked) and entry_count > 0 and len(entries) == entry_count * entry_size
+        and zlib.crc32(checked) == header_crc and zlib.crc32(entries) == entries_crc
+    )
     return GptTable(source, alternate, first_usable, last_usable, entry_count, entry_size, entries, valid)
+
+
+def _protective_mbr(sector0: bytes) -> bool:
+    return any(ptype == MBR_GPT_PROTECTIVE for _slot, ptype, *_rest in _mbr_entries(sector0))
 
 
 def read_gpt(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> GptTable | None:
@@ -345,7 +358,7 @@ def read_gpt(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> GptTa
     primary = _read_gpt_copy(reader, sector_size, 1, "gpt-primary")
     if primary is not None and primary.checksums_valid:
         return primary
-    if primary is None and all(ptype != MBR_GPT_PROTECTIVE for _slot, ptype, *_rest in _mbr_entries(sector0)):
+    if primary is None and not _protective_mbr(sector0):
         return None
     last_lba = reader.seek(0, io.SEEK_END) // sector_size - 1
     backup = _read_gpt_copy(reader, sector_size, last_lba, "gpt-backup") if last_lba > 1 else None
@@ -407,10 +420,17 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
     sector0 = reader.read(sector_size)
     parts: list[dict[str, object]] = []
     whole_media, filesystem = True, _volume_filesystem(sector0)
-    if len(sector0) == sector_size and struct.unpack_from("<H", sector0, 510)[0] == MBR_BOOT_SIGNATURE:
-        gpt = read_gpt(reader, sector0, sector_size)
+    has_mbr = len(sector0) >= 512 and struct.unpack_from("<H", sector0, 510)[0] == MBR_BOOT_SIGNATURE
+    gpt = read_gpt(reader, sector0, sector_size) if len(sector0) >= 512 else None
+    if gpt is None and has_mbr and isinstance(handle, RawMediaHandle) and sector_size == 512 and _protective_mbr(sector0):
+        # WHY: a RAW disk can lose the only hint of its 4096-byte sectors with its primary GPT. The backup can still prove the layout.
+        backup = read_gpt(reader, sector0, 4096)
+        if backup is not None and backup.checksums_valid:
+            gpt, sector_size = backup, 4096
+    if has_mbr or (gpt is not None and gpt.checksums_valid):
         parts = _gpt_partitions(gpt, sector_size) if gpt is not None else []
-        parts = parts or _mbr_partitions(reader, sector0, sector_size)
+        if not parts and has_mbr:
+            parts = _mbr_partitions(reader, sector0, sector_size)
         whole_media = bool(filesystem) and not any(
             int(row["byte_offset"]) and _partition_filesystem(reader, row) for row in parts
         )
