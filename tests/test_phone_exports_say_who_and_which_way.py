@@ -89,6 +89,15 @@ class PhoneExportTests(unittest.TestCase):
         )
         self.assertEqual(self.provider.not_read, [])
 
+    def test_standalone_messages_accept_numbers_in_sender_and_recipient_columns(self) -> None:
+        for key in ("sender", "from", "recipient", "to"):
+            with self.subTest(key=key):
+                self.put("messages.csv", f"date,text,{key}\n2026-03-10,hi,01000000001\n")
+                role = "sender" if key in ("sender", "from") else "recipient"
+                self.assertEqual(self.facts("mobile-message", role, "message_text"), [("01000000001", "hi")])
+        self.put("messages.csv", "date,text,sender\n2026-03-10,hi,a@example.test\n")
+        self.assertEqual(self.rows("mobile-message"), [])
+
     def test_standalone_message_can_span_the_detection_sample(self) -> None:
         body = "가" * 9_999 + "\n계속"
         for encoding in ("utf-8", "utf-16", "cp949"):

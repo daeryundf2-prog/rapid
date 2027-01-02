@@ -291,7 +291,12 @@ def phone_table(name: str, rows: Sequence[Mapping[str, object]], *, alone: bool 
     others = [key for key in headings if _column(key) == "phonenumber" or key in PARTY_COLUMNS]
     dialled = not others and any(_NUMBER.fullmatch(_cell(row, "번호")) for row in sample)
     if alone:
-        numbers = [*others, *(headings & (_NUMBERS | {"mobile"}) - {"번호"}), *(key for key in headings if _column(key) in _WRITERS), *(["번호"] if dialled else [])]
+        numbers = {
+            key for key in headings
+            if key in (_NUMBERS | _WRITERS | {"mobile"}) - {"번호"} or _column(key) in _WRITERS | {"phonenumber"}
+        }
+        if dialled:
+            numbers.add("번호")
         if not any(_NUMBER.search(_cell(row, key)) for row in sample for key in numbers):
             return None
     return PhoneTable(kind, dialled)
