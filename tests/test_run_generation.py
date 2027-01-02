@@ -74,14 +74,18 @@ def test_import_refuses_a_folder_while_a_run_rewrites_it(tmp_path):
     assert client.post("/api/runs/import", json={"output_dir": str(out)}).json()["summary"]["mode"] == "hacking"
 
 
-def test_an_import_cannot_replace_a_newer_revision_with_a_stale_read(tmp_path):
+@pytest.mark.parametrize("coarse_clock", [False, True])
+def test_an_import_cannot_replace_a_newer_revision_with_a_stale_read(tmp_path, monkeypatch, coarse_clock):
     from rapidtriage.core.jobs import RunControlConflict
     from rapidtriage.core.run_summary_file import read_run_summary_bytes
 
     summary = tmp_path / "rapidtriage-run-summary.json"
-    summary.write_bytes(b'{"mode":"fraud","outputs":{}}')
+    summary.write_bytes(b'{"mode":  "fraud","outputs":{}}' if coarse_clock else b'{"mode":"fraud","outputs":{}}')
     store = RunJobStore()
     first = store.import_completed_run(tmp_path)
+    if coarse_clock:
+        # Simulate a volume where two in-place writes share a timestamp.
+        monkeypatch.setattr("rapidtriage.core.jobs.store.file_revision", lambda stat: (stat.st_dev, stat.st_ino, stat.st_size))
 
     def read_then_replace(path):
         data = read_run_summary_bytes(path)
@@ -94,6 +98,23 @@ def test_an_import_cannot_replace_a_newer_revision_with_a_stale_read(tmp_path):
         store.import_completed_run(tmp_path)
     assert store.get(first.run_id).summary["mode"] == "hacking"
     assert len(store.import_revisions(first.run_id)) == 1
+
+
+def test_sample_import_checks_the_queue_before_rebuilding_its_folder(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from rapidtriage.api.app import create_app
+    from rapidtriage.core.jobs import RunJob
+
+    sample = tmp_path / "sample"
+    store = RunJobStore()
+    request = RunRequest(str(sample / "evidence"), "fraud", str(sample / "run-output"))
+    store._jobs["queued"] = RunJob("queued", request)
+    client = TestClient(create_app(store, require_auth=False))
+    response = client.post("/api/sample-case/run", json={"output_dir": str(sample), "overwrite": True})
+    assert response.status_code == 409
+    assert "queued" in response.json()["detail"]
+    assert not sample.exists()
 
 
 @pytest.mark.parametrize("broken", [None, {"seq": "torn"}, {"seq": 1, "action": "finish"}])

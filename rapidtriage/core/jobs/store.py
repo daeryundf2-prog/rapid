@@ -439,9 +439,12 @@ class RunJobStore:
         :meth:`import_revisions` before the new one is registered.
         """
         summary_path = resolve_run_summary_path(Path(output_dir_or_summary).expanduser())
-        busy = self.busy_output_dir_job(summary_path.parent)
-        if busy:
-            raise RunOutputDirBusy(busy)
+        run_id = imported_run_id(str(summary_path.resolve()))
+        with self._lock:
+            busy = self._busy_output_dir_job_locked(summary_path.parent)
+            if busy:
+                raise RunOutputDirBusy(busy)
+            at_start = self._jobs.get(run_id)
         revision = file_revision(summary_path.stat())
         data = read_run_summary_bytes(summary_path)
         summary = json.loads(data.decode("utf-8"))
@@ -463,7 +466,6 @@ class RunJobStore:
         if received := received_case_sha256(summary_path.parent):
             confine_received_run(summary)
 
-        run_id = imported_run_id(str(summary_path.resolve()))
         request = _imported_run_request(summary)
         if received:
             request = replace(request, root=str(opened_place(summary, request.root)))
@@ -491,9 +493,13 @@ class RunJobStore:
             details["declared_output_dir"] = declared_output_dir
         with self._lock:
             self._raise_if_output_dir_busy_locked(job)
-            if file_revision(summary_path.stat()) != revision:
-                raise RunControlConflict("가져오는 동안 처리 요약이 바뀌었습니다. 다시 가져오세요.")
             existing = self._jobs.get(run_id)
+            # A same-size rewrite can keep the file stamp on a coarse clock.
+            # Another import of identical bytes is still idempotent.
+            if file_revision(summary_path.stat()) != revision or (
+                existing is not at_start and (existing is None or imported_summary_sha256(existing) != digest)
+            ):
+                raise RunControlConflict("가져오는 동안 처리 요약이 바뀌었습니다. 다시 가져오세요.")
             if existing is None:
                 append_job_transition(
                     job, event_type="job-imported", status="completed", message="Completed run imported", details=details
