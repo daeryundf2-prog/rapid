@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..e01_lazy import left_without_content
 from ..files.recorded_times import file_modified
 from ..pst.mailbox import split_item_path, split_mailbox_path
 from ..source_paths import is_relative_to
@@ -68,6 +69,14 @@ def run_source_read(
     if not is_relative_to(source_path, analysis_root):
         raise SourceReadError(f"source file is outside the run analysis root: {source_path}")
 
+    try:
+        with source_path.open("rb") as stream:
+            stream.read(1)
+        problem = left_without_content(source_path)
+    except OSError as exc:
+        problem = exc.strerror or str(exc)
+    if problem:
+        raise SourceReadError(f"{problem} ({source_path})")
     stat = source_path.stat()
     max_chars = normalize_limit(max_chars, default=DEFAULT_MAX_TEXT_CHARS, maximum=MAX_SOURCE_READ_TEXT_CHARS)
     hex_bytes = normalize_limit(hex_bytes, default=DEFAULT_MAX_HEX_BYTES, maximum=MAX_SOURCE_READ_HEX_BYTES)

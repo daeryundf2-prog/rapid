@@ -35,6 +35,76 @@ pub struct Stream {
     metadata: bool,
 }
 
+/// A [`Stream`] of file data as the planned files of a whole volume are kept: millions at a time.
+pub(crate) struct PackedStream {
+    kind: PackedKind,
+    size: i64,
+    valid: i64,
+}
+
+enum PackedKind {
+    Resident(Arc<Vec<u8>>),
+    Runs {
+        runs: Box<[PackedRun]>,
+        cluster: u32,
+    },
+    /// Anything a stream of clusters does not say.
+    Other(Box<Stream>),
+}
+
+/// First cluster, or -1 for a run that is not on the volume, and the count.
+pub(crate) type PackedRun = (i64, i64);
+
+impl PackedStream {
+    pub(crate) fn unpack(&self) -> Stream {
+        let size = self.size as i128;
+        let stream = match &self.kind {
+            PackedKind::Resident(bytes) => Stream {
+                kind: Kind::Resident(bytes.clone()),
+                ..Stream::resident(Vec::new(), size)
+            },
+            PackedKind::Runs { runs, cluster } => Stream::runlist(
+                runs.iter()
+                    .map(|&(lcn, count)| ((lcn >= 0).then_some(lcn as i128), count as i128))
+                    .collect(),
+                size,
+                *cluster as i128,
+            ),
+            PackedKind::Other(stream) => return (**stream).clone(),
+        };
+        stream.with_valid_length(self.valid as i128)
+    }
+
+    /// See [`Stream::valid`].
+    pub(crate) fn valid(&self) -> i128 {
+        match &self.kind {
+            PackedKind::Other(stream) => stream.valid,
+            _ => self.valid as i128,
+        }
+    }
+
+    /// See [`Stream::first_lcn`].
+    pub(crate) fn first_lcn(&self) -> i64 {
+        match &self.kind {
+            PackedKind::Resident(_) => -1,
+            PackedKind::Runs { runs, .. } => runs
+                .iter()
+                .map(|(lcn, _)| *lcn)
+                .find(|lcn| *lcn >= 0)
+                .unwrap_or(-1),
+            PackedKind::Other(stream) => stream.first_lcn() as i64,
+        }
+    }
+
+    /// See [`Stream::runlist_runs`].
+    pub(crate) fn runs(&self) -> Option<&[PackedRun]> {
+        match &self.kind {
+            PackedKind::Runs { runs, .. } => Some(runs),
+            _ => None,
+        }
+    }
+}
+
 fn bisect_right(values: &[i128], x: i128) -> usize {
     let (mut lo, mut hi) = (0usize, values.len());
     while lo < hi {
@@ -49,6 +119,52 @@ fn bisect_right(values: &[i128], x: i128) -> usize {
 }
 
 impl Stream {
+    /// The runs of an uncompressed, non-resident stream that lie on the volume.
+    pub(super) fn clusters(&self) -> Vec<PackedRun> {
+        self.runlist_runs()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&(lcn, count)| Some((lcn?.try_into().ok()?, count.try_into().ok()?)))
+            .collect()
+    }
+
+    pub(crate) fn pack(self) -> PackedStream {
+        let (size, valid) = (self.size, self.valid);
+        let fits = |value: i128| (0..=i64::MAX as i128).contains(&value);
+        let kind = match self.kind {
+            Kind::Resident(bytes) if fits(size) && fits(valid) => PackedKind::Resident(bytes),
+            Kind::Runlist { ref runs, .. }
+                if fits(size)
+                    && fits(valid)
+                    && !self.metadata
+                    && self.align <= u32::MAX as i128
+                    && runs
+                        .iter()
+                        .all(|&(lcn, count)| fits(count) && lcn.is_none_or(fits)) =>
+            {
+                PackedKind::Runs {
+                    runs: runs
+                        .iter()
+                        .map(|&(lcn, count)| (lcn.map_or(-1, |lcn| lcn as i64), count as i64))
+                        .collect(),
+                    cluster: self.align as u32,
+                }
+            }
+            _ => {
+                return PackedStream {
+                    size: size as i64,
+                    valid: valid as i64,
+                    kind: PackedKind::Other(Box::new(self)),
+                }
+            }
+        };
+        PackedStream {
+            kind,
+            size: size as i64,
+            valid: valid as i64,
+        }
+    }
+
     pub(crate) fn resident(bytes: Vec<u8>, size: i128) -> Stream {
         Stream {
             kind: Kind::Resident(Arc::new(bytes)),

@@ -101,6 +101,7 @@ SKIP_REASON_LABELS = {
     "max-file-count": "파일 수 상한",
     "max-extract-size": "추출 크기 상한",
     "missing": "원본 파일 없음",
+    "unreadable": "원본 파일을 읽지 못함",
     "destination-exists": "대상 파일이 이미 있음",
     "destination-outside-output-dir": "대상 경로가 산출물 폴더 밖",
     "secret-redacted": "비밀 값이라 추출하지 않음",

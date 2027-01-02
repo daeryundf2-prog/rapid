@@ -1,46 +1,51 @@
-//! Catalog bindings: the hashing pass, one-file reads and the planned-once image.
+//! Catalog bindings: the hashing pass and the reads of single files.
 
-use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
 use super::media::{open_catalog_source, CatalogMedia};
+use super::{collisions_list, stats_dict, tails_list};
 use crate::extract::{catch_panic, Options};
-use crate::ntfs::Ntfs;
+use crate::ntfs::{Ntfs, Stream};
 use crate::pypath::{paths, PyPath};
 
 fn open_catalog_ntfs(
     segments: &[PathBuf],
     partition_offset: u64,
     partition_size: u64,
+    threads: usize,
 ) -> Result<Ntfs<CatalogMedia>, String> {
     Ntfs::open(open_catalog_source(
         segments,
         partition_offset,
         partition_size,
+        threads,
     )?)
 }
 
-/// The planning walk of every catalog call: relative paths, no caps and nothing written.
-fn catalog_options(include_deleted: bool) -> Options<'static> {
+/// Threads that inflate the chunks of one large read of an on-demand tree's image.
+const DECODERS: usize = 4;
+
+/// The planning walk of every catalog call: relative paths, no caps and nothing written. The
+/// priority paths of an extraction are walked first here too: of two files whose names end up the
+/// same, the one that is reached first keeps the name.
+fn catalog_options(include_deleted: bool, priority_paths: Vec<String>) -> Options<'static> {
     Options {
         extract_dir: PathBuf::new(),
         limit: i128::MAX,
         include_deleted,
-        priority_paths: Vec::new(),
+        priority_paths,
         progress: Box::new(|_| Ok(())),
         progress_every: u64::MAX,
         threads: 1,
         space: None,
-        // WHY: the catalog pass always covers every file, regardless of selective
-        // extraction's skip set, so collection_index can serve a catalog-only file's
-        // listing/content for a path the extraction walk never writes.
-        skip_extensions: HashSet::new(),
         count_refused_reads: false,
     }
 }
@@ -55,9 +60,15 @@ fn catalog_options(include_deleted: bool) -> Options<'static> {
 /// sweep (`_deleted_mft/...` rows), named exactly as `extract_tree`'s own
 /// `include_deleted=True` names them (the same [`Options`]/`Walker` code both go through).
 /// Writes one JSON Lines row per file to `out_path` and returns
-/// `{"files": int, "bytes": int, "errors": int, "seconds": float}`.
+/// `files`, `bytes`, `errors` and `seconds` of the pass, the `folders` the walk would create, and
+/// under `report` what the walk counted and reported, with the keys of [`extract_tree`]'s result:
+/// every file is counted as copied, so what the pass could not read is still to add. With
+/// `mft_path` the `$MFT` stream is written there first (`mft_bytes`); `metadata_not_gathered` says
+/// why the metadata was read where it lies ([`Ntfs::gather_metadata`]), and `failed_reads` counts the
+/// reads of files and metadata that the image refused. `progress` is called with
+/// the files and bytes read so far; what it raises ends the pass.
 #[pyfunction]
-#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false, hash_limit=None))]
+#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false, hash_limit=None, progress=None, mft_path=None, priority_paths=Vec::new()))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn catalog(
     py: Python<'_>,
@@ -68,20 +79,45 @@ pub(super) fn catalog(
     threads: usize,
     include_deleted: bool,
     hash_limit: Option<u64>,
+    progress: Option<Py<PyAny>>,
+    mft_path: Option<PyPath>,
+    priority_paths: Vec<String>,
 ) -> PyResult<Py<PyDict>> {
     let segments = paths(segments);
-    let stats = py
+    let (stats, plan, mft_bytes, unspooled, failed_reads) = py
         .allow_threads(move || {
             catch_panic(move || {
-                let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size)?;
-                let options = catalog_options(include_deleted);
-                crate::catalog::run(
+                let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size, threads)?;
+                let mut options = catalog_options(include_deleted, priority_paths);
+                if let Some(progress) = progress {
+                    options.progress_every = 256;
+                    options.progress = Box::new(move |stats| {
+                        Python::with_gil(|py| {
+                            progress
+                                .call1(py, (stats.files as i64, stats.bytes as i64))
+                                .map(|_| ())
+                                .map_err(|error| error.to_string())
+                        })
+                    });
+                }
+                // Without its spool (no room, say) the pass reads the metadata where it lies.
+                let spool = out_path.0.with_extension("metadata.tmp");
+                let unspooled = ntfs.gather_metadata(&spool).err();
+                let mft_bytes = mft_path.map(|path| write_mft(&ntfs, &path.0)).transpose()?;
+                let (stats, plan) = crate::catalog::run(
                     &ntfs,
-                    &options,
+                    &mut options,
                     &out_path.0,
                     threads,
                     hash_limit.map(i128::from),
-                )
+                )?;
+                let failed_reads = ntfs
+                    .vol
+                    .borrow()
+                    .media()
+                    .failed_reads
+                    .load(Ordering::Relaxed);
+                Ok((stats, plan, mft_bytes, unspooled, failed_reads))
             })
         })
         .map_err(PyRuntimeError::new_err)?;
@@ -90,175 +126,108 @@ pub(super) fn catalog(
     dict.set_item("bytes", i64::try_from(stats.bytes).unwrap_or(i64::MAX))?;
     dict.set_item("errors", i64::try_from(stats.errors).unwrap_or(i64::MAX))?;
     dict.set_item("seconds", stats.seconds)?;
+    dict.set_item("mft_bytes", mft_bytes)?;
+    dict.set_item("metadata_not_gathered", unspooled)?;
+    dict.set_item("failed_reads", failed_reads)?;
+    // The extraction root itself has an empty path and is not a listed folder.
+    let folders: Vec<String> = (plan.dirs.iter())
+        .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+        .filter(|dir| !dir.is_empty())
+        .collect();
+    dict.set_item("folders", folders)?;
+    let report = PyDict::new_bound(py);
+    report.set_item("stats", stats_dict(py, &plan.stats)?)?;
+    report.set_item(
+        "output_name_collisions",
+        collisions_list(py, &plan.collisions)?,
+    )?;
+    report.set_item("uninitialized_tails", tails_list(py, &plan.uninitialized)?)?;
+    dict.set_item("report", report)?;
     Ok(dict.unbind())
 }
 
-/// On-demand read of one catalog-only file (selective extraction never wrote it to `fs/`):
-/// `length` bytes at `offset` of the file named `relative_path` (the exact path a catalog JSONL
-/// row's `path` field carries), in the NTFS volume at `partition_offset`/`partition_size` of the
-/// media `segments` describes. Opens the image fresh each call (`collection_index` calls this
-/// rarely -- a catalog-only file is, by construction, one a collector asked to open in full); the
-/// bytes match exactly what [`extract::extract`] would have written for the same file.
-#[pyfunction]
-#[pyo3(signature = (segments, partition_offset, partition_size, relative_path, offset, length))]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn read_cataloged(
-    py: Python<'_>,
-    segments: Vec<PyPath>,
-    partition_offset: u64,
-    partition_size: u64,
-    relative_path: String,
-    offset: u64,
-    length: usize,
-) -> PyResult<Py<PyBytes>> {
-    let segments = paths(segments);
-    let data = py
-        .allow_threads(move || {
-            catch_panic(move || {
-                let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size)?;
-                let options = catalog_options(false);
-                crate::catalog::read_one(&ntfs, &options, &relative_path, offset.into(), length)
-            })
-        })
-        .map_err(PyRuntimeError::new_err)?;
-    Ok(PyBytes::new_bound(py, &data).unbind())
+/// Writes the volume's `$MFT` data stream (record 0) to `path`, as `NtfsVolumeFacts.dump_mft`
+/// does, stopping at the first short read; returns the bytes written.
+fn write_mft(ntfs: &Ntfs<CatalogMedia>, path: &Path) -> Result<u64, String> {
+    let mut out = BufWriter::new(File::create(path).map_err(|e| e.to_string())?);
+    let mut position: i128 = 0;
+    while position < ntfs.mft.size {
+        let want = (ntfs.mft.size - position).min(8 << 20);
+        let chunk = ntfs.mft.read(&mut *ntfs.vol.borrow_mut(), position, want)?;
+        if chunk.is_empty() {
+            break;
+        }
+        out.write_all(&chunk).map_err(|e| e.to_string())?;
+        position += chunk.len() as i128;
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    Ok(position as u64)
 }
 
-/// One planned-once catalog image: opens the volume and runs [`extract::plan`] a single time
-/// (same plan [`catalog`]/[`read_cataloged`] compute per call), then serves `entries`/`read`
-/// straight from that plan -- no re-walk, no second open. Safe to call from any thread: every
-/// method locks `state` for its own duration (same pattern as [`NtfsImageIndex`] above) and
-/// releases the GIL while it holds the lock, so one slow read never blocks Python's other
-/// threads on the GIL, only on this image's own lock.
+/// The files of one cataloged volume, read by the `record` of their catalog row. Safe to call from
+/// any thread: `read` locks `state` for its own duration and releases the GIL while it waits.
 #[pyclass]
 pub(super) struct CatalogImage {
     state: Mutex<CatalogState>,
 }
 
-/// `entries`'s own row: (relative forward-slash path, is_dir, size, modified_ticks, accessed_ticks).
-type CatalogEntry = (String, bool, u64, Option<i64>, Option<i64>);
-
 struct CatalogState {
     ntfs: Ntfs<CatalogMedia>,
-    /// Every job (file), by its exact relative forward-slash path -- `entries`'s own list, keyed
-    /// for `read`'s O(1) lookup.
-    jobs: HashMap<String, crate::extract::Job>,
-    /// Every planned directory (the root's own entry left out: an empty relative path), then
-    /// every file, in plan order -- a file's own directory is always planned (and so listed)
-    /// before it ([`extract::plan`]'s doc comment).
-    entries: Vec<CatalogEntry>,
-}
-
-impl CatalogImage {
-    fn locked(&self) -> Result<MutexGuard<'_, CatalogState>, String> {
-        self.state
-            .lock()
-            .map_err(|_| "catalog image lock poisoned".to_string())
-    }
+    /// The file read last: a large one is asked for piece by piece.
+    last: Option<(u64, (Stream, i128))>,
 }
 
 #[pymethods]
 impl CatalogImage {
+    /// `mft_copy` is the file the catalog pass wrote the `$MFT` stream to.
     #[new]
-    #[pyo3(signature = (segments, partition_offset, partition_size, include_deleted=false))]
+    #[pyo3(signature = (segments, partition_offset, partition_size, mft_copy=None))]
     fn new(
         py: Python<'_>,
         segments: Vec<PyPath>,
         partition_offset: u64,
         partition_size: u64,
-        include_deleted: bool,
+        mft_copy: Option<PyPath>,
     ) -> PyResult<Self> {
         let segments = paths(segments);
-        // WHY: planning walks the whole NTFS volume (minutes); other Python threads, such as the
-        // catalog pass this open overlaps, keep running meanwhile.
         py.allow_threads(move || {
-            catch_panic(move || -> Result<Self, String> {
-                let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size)?;
-                let options = catalog_options(include_deleted);
-                let (jobs, dirs, _stats, _collisions) = crate::extract::plan(&ntfs, &options)?;
-                let mut entries = Vec::with_capacity(dirs.len() + jobs.len());
-                for dir in &dirs {
-                    let relative = dir.to_string_lossy().replace('\\', "/");
-                    if relative.is_empty() {
-                        continue; // WHY: the extraction root itself, never one of its own listed entries.
-                    }
-                    entries.push((relative, true, 0u64, None, None));
-                }
-                let mut by_path = HashMap::with_capacity(jobs.len());
-                for job in jobs {
-                    let relative = job.key.0.to_string_lossy().replace('\\', "/");
-                    let times = job.times;
-                    entries.push((
-                        relative.clone(),
-                        false,
-                        job.size.max(0) as u64,
-                        times.map(|t| t.modified as i64),
-                        times.map(|t| t.accessed as i64),
-                    ));
-                    by_path.insert(relative, job);
+            catch_panic(move || {
+                let ntfs =
+                    open_catalog_ntfs(&segments, partition_offset, partition_size, DECODERS)?;
+                if let Some(copy) = mft_copy {
+                    ntfs.read_mft_from(&copy.0);
                 }
                 Ok(CatalogImage {
-                    state: Mutex::new(CatalogState {
-                        ntfs,
-                        jobs: by_path,
-                        entries,
-                    }),
+                    state: Mutex::new(CatalogState { ntfs, last: None }),
                 })
             })
         })
         .map_err(PyRuntimeError::new_err)
     }
 
-    /// Every planned directory and file: (relative forward-slash path, is_dir, size,
-    /// modified_ticks, accessed_ticks), directories before their own contents.
-    fn entries(&self, py: Python<'_>) -> PyResult<Vec<CatalogEntry>> {
-        py.allow_threads(|| self.locked().map(|state| state.entries.clone()))
-            .map_err(PyRuntimeError::new_err)
-    }
-
-    /// `length` bytes at `offset` of the file `relative_path` (`entries`'s own path spelling):
-    /// the same bytes [`read_cataloged`]/`extract::copy_into` would write, via this image's
-    /// already-planned job -- no re-walk, no second volume open.
+    /// `length` bytes at `offset` of the file in MFT record `record`: the bytes an extraction
+    /// writes.
     fn read(
         &self,
         py: Python<'_>,
-        relative_path: &str,
+        record: u64,
         offset: u64,
         length: usize,
     ) -> PyResult<Py<PyBytes>> {
         let data = py
             .allow_threads(|| -> Result<Vec<u8>, String> {
-                let state = self.locked()?;
-                let job = state.jobs.get(relative_path).ok_or_else(|| {
-                    format!("no cataloged file at relative path {relative_path:?}")
-                })?;
-                crate::catalog::read_job_bytes(&state.ntfs, job, offset.into(), length)
+                let mut state = self
+                    .state
+                    .lock()
+                    .map_err(|_| "catalog image lock poisoned".to_string())?;
+                let CatalogState { ntfs, last } = &mut *state;
+                if last.as_ref().is_none_or(|(held, _)| *held != record) {
+                    *last = Some((record, crate::catalog::record_data(ntfs, record)?));
+                }
+                let (_, data) = last.as_ref().expect("the record's data was just found");
+                crate::catalog::read_data(ntfs, data, offset.into(), length)
             })
             .map_err(PyRuntimeError::new_err)?;
         Ok(PyBytes::new_bound(py, &data).unbind())
-    }
-
-    /// Write the volume's `$MFT` data stream (record 0) to `path`, as `NtfsVolumeFacts.dump_mft`
-    /// does, stopping at the first short read; returns the bytes written.
-    fn write_mft(&self, py: Python<'_>, path: PyPath) -> PyResult<u64> {
-        py.allow_threads(|| -> Result<u64, String> {
-            let state = self.locked()?;
-            let ntfs = &state.ntfs;
-            let mut out =
-                std::io::BufWriter::new(File::create(&path.0).map_err(|e| e.to_string())?);
-            let mut position: i128 = 0;
-            while position < ntfs.mft.size {
-                let want = (ntfs.mft.size - position).min(8 << 20);
-                let chunk = ntfs.mft.read(&mut *ntfs.vol.borrow_mut(), position, want)?;
-                if chunk.is_empty() {
-                    break;
-                }
-                std::io::Write::write_all(&mut out, &chunk).map_err(|e| e.to_string())?;
-                position += chunk.len() as i128;
-            }
-            std::io::Write::flush(&mut out).map_err(|e| e.to_string())?;
-            Ok(position as u64)
-        })
-        .map_err(PyRuntimeError::new_err)
     }
 }

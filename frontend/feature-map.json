@@ -10425,6 +10425,17 @@
       "api": [],
       "context": "features/case/RunOptionsFields.tsx#RunOptionsFields"
     },
+    "run-options-fields.checkbox.form-read-image-on-demand": {
+      "label": "form.readImageOnDemand",
+      "kind": "action",
+      "selector": {
+        "testId": "run-options-fields.checkbox.form-read-image-on-demand"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunOptionsFields.tsx#RunOptionsFields"
+    },
     "run-options-fields.checkbox.form-read-only": {
       "label": "form.readOnly",
       "kind": "action",

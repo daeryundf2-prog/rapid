@@ -17,8 +17,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
-from ..evidence_text import plain_text
-from ..run_summary_file import RECEIVED_NAME, RUN_SUMMARY_NAME
+from ..evidence_text import json_text, plain_text
+from ..run_summary_file import RECEIVED_FILES_NAME, RECEIVED_NAME, RUN_SUMMARY_NAME
 from .contents import (
     CASE_NAME,
     CHUNK,
@@ -282,6 +282,8 @@ def received_runs(package: Package, folder: Path, digest: str) -> list[ReceivedR
             raise PackageError("처리 작업의 요약 파일이 없어 받을 수 없습니다")
         here = folder.joinpath(*place.split("/"))
         (here / RECEIVED_NAME).write_text(json.dumps({"case_file_sha256": digest}), encoding="utf-8")
+        own = {name.removeprefix(place + "/"): entry[1] for name, entry in package.entries.items() if name.startswith(place + "/") and name not in package.not_taken}
+        (here / RECEIVED_FILES_NAME).write_text(json_text({"files": own}), encoding="utf-8")
         listed = run.get("earlier")
         earlier = [
             {key: _said(item.get(key), 64) for key in ("run_id", "status", "started_at", "completed_at")}

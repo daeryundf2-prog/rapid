@@ -366,6 +366,11 @@ class CaseWorkspace:
                 self._intake = intake
             return self._intake
 
+    def evidence_places(self) -> list[str]:
+        """Where the evidence of every case lies, without making the list of cases; ``sqlite3.Error`` when it cannot be read."""
+        kept = self._explicit or os.environ.get(CASES_DB_ENV) or self._store.state_path
+        return self.reader().evidence_places() if kept and self.path().is_file() else []
+
     def reader(self) -> CaseIntake:
         """The list of cases for reading a name out of it: it writes nothing and gives up after a second.
 

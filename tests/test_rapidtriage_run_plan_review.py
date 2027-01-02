@@ -322,6 +322,22 @@ class ControlTimingTests(unittest.TestCase):
             self.assertEqual(load_json(output_dir / RUN_PROGRESS_FILE_NAME)["status"], "completed")
             self.assertEqual(load_json(output_dir / "rapidtriage-run-plan.json")["outcome"], "complete")
 
+    def test_files_lost_after_the_extraction_make_the_run_partial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            progress = RunProgress(Path(tmp), heartbeat_interval=0)
+            progress.start(stage="prepare")
+            plan = build_run_plan(mode="hacking")
+            for group in plan["groups"]:
+                for task in group["tasks"]:
+                    if task["status"] == "queued" and task["id"] != "report":
+                        task["status"] = "completed"
+            progress.set_plan(plan)
+            progress.task_lost_results("image-extract", "읽지 못한 파일이 있음")
+            final = progress.finalize_plan()
+        self.assertEqual(final["outcome"], "partial")
+        task = next(task for group in final["groups"] for task in group["tasks"] if task["id"] == "image-extract")
+        self.assertEqual((task["status"], task["reason"]), ("partial", "읽지 못한 파일이 있음"))
+
     def test_finish_writes_final_status_before_leaving_the_active_registry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)

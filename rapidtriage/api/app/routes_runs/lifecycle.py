@@ -25,6 +25,7 @@ from ..helpers import (
     direct_read_stats_payload,
     get_job,
     get_job_payload,
+    remember_source,
     run_progress_payload,
     server_actor,
     validate_run_evidence_source,
@@ -144,6 +145,7 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
             raise HTTPException(status_code=400, detail=str(exc))
         # WHY: an imported run's on-demand E01 tree reads its evidence from the image only while a
         # provider serves it; server startup starts one per stored run, an import starts its own.
+        remember_source(job)
         output_dir = job.output_dir()
         if output_dir is not None and output_dir.is_dir():
             ensure_lazy_trees_below(output_dir)

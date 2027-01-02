@@ -14,6 +14,7 @@ export interface OutputCheckInput {
   mode: string;
   readOnly: boolean;
   overwrite: boolean;
+  readImageOnDemand: boolean;
 }
 
 async function checkOne(root: string, input: OutputCheckInput): Promise<OutputVerdict> {
@@ -24,6 +25,7 @@ async function checkOne(root: string, input: OutputCheckInput): Promise<OutputVe
       mode: input.mode,
       read_only: input.readOnly,
       overwrite: input.overwrite,
+      read_image_on_demand: input.readImageOnDemand,
     });
   } catch (error) {
     if (error instanceof ApiError && (error.status === 400 || error.status === 422))

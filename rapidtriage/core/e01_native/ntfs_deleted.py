@@ -210,25 +210,26 @@ class DeletedFiles:
                 return
             start += step
 
-    def records_not_in_place(self) -> int:
-        """How many records the ``$BITMAP`` of the ``$MFT`` has in use that :meth:`rows` did not find in their place.
+    def records_not_in_place(self) -> tuple[int, bool]:
+        """How many records the ``$BITMAP`` of the ``$MFT`` has in use that :meth:`rows` did not find in their place, and whether it was read whole.
 
         WHY: format: the bitmap is stored apart from the run list, the size and the valid length of the table. When one of those is damaged,
-        records are read as zeros or from another place, and only the bitmap still tells that files are missing. 0 without a bitmap."""
+        records are read as zeros or from another place, and only the bitmap still tells that files are missing."""
         parts = [part for part in self.all_attributes(0, self._volume.mft_record)[0] if part.type_code == _ATTR_BITMAP and not part.named]
         if not parts:
-            return 0
+            return 0, False
         try:
             if parts[0].resident:
                 bitmap = parts[0].value()
+                size = len(bitmap)
             else:
                 parts.sort(key=_Attribute.first_cluster)
                 size = min(parts[0].data_size(), parts[0].valid_data_length(), _MFT_BITMAP_MAX_BYTES)
                 bitmap = self._volume._read_runs([run for part in parts for run in part.runs()], 0, size)
         except (NtfsUnallocError, NativeImageError, OSError):
-            return 0
+            return 0, False
         missing = int.from_bytes(bitmap, "little") & ~int.from_bytes(self._in_place, "little")
-        return (missing >> FIRST_USER_RECORD).bit_count()
+        return (missing >> FIRST_USER_RECORD).bit_count(), len(bitmap) == size
 
     def _record(self, number: int) -> bytes | None:
         self._mft.seek(number * self._record_size)

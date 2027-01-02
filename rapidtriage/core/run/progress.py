@@ -430,6 +430,14 @@ class RunProgress:
             )
             self._write_locked()
 
+    def task_lost_results(self, task_id: str, reason: str) -> None:
+        """A task that had ended completely turns out to have left something out."""
+        with self._lock:
+            task = find_task(self._plan, task_id) if self._plan is not None else None
+            if task is not None and task.get("status") == "completed":
+                task.update(status="partial", reason=reason)
+                self._write_locked()
+
     def task_set_message(self, task_id: str, message: str, *, rows: int | None = None) -> None:
         """Set a task's message (and ``rows_so_far`` when given) in one unthrottled write."""
         with self._lock:

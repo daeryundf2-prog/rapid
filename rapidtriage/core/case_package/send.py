@@ -7,7 +7,6 @@ import json
 import os
 import re
 import sqlite3
-import stat
 import threading
 import uuid
 import zipfile
@@ -21,10 +20,14 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ... import __version__
+from ..e01_extract_engine import E01_CATALOG_FILE_NAME
+from ..e01_lazy import PLAN_FILE_NAME, trees_unreadable
 from ..evidence_text import json_text
 from ..files import MOBILE_INNER_DIR_NAME
+from ..link_safe_walk import info_is_link
 from ..run.output_claim import RUN_LOCK_NAME
 from ..run_summary_file import (
+    RECEIVED_FILES_NAME,
     RECEIVED_NAME,
     RUN_SUMMARY_NAME,
     read_run_summary_bytes,
@@ -69,6 +72,8 @@ _TEMPORARY = re.compile(
 FAT32_LIMIT = 4 * 1024**3 - 1
 _ZERO = "0" * 64
 _OPENED_AHEAD, _OPENERS = 64, 8
+# WHY: evidence: a file that is read from an image on demand takes its size on the drive of the results while it is open.
+_BYTES_AHEAD = 512 * 1024**2
 
 
 class Member(NamedTuple):
@@ -109,11 +114,6 @@ class ExportPlan:
         return sum(member.size for member in (*self.members, *self.databases))
 
 
-def _is_link(entry: os.DirEntry[str]) -> bool:
-    status = entry.stat(follow_symlinks=False)
-    return entry.is_symlink() or bool(getattr(status, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
-
-
 def _files(folder: Path, below: str, stayed: list[dict[str, str]]) -> Iterator[tuple[str, os.DirEntry[str]]]:
     waiting = [(long_path(folder), below)]
     while waiting:
@@ -125,7 +125,7 @@ def _files(folder: Path, below: str, stayed: list[dict[str, str]]) -> Iterator[t
             raise _unreadable(name, exc) from exc
         for entry in entries:
             inside = f"{name}/{entry.name}"
-            if _is_link(entry):
+            if info_is_link(entry.stat(follow_symlinks=False)):
                 stayed.append(left_out(inside, "링크는 담지 않음"))
             elif entry.is_dir(follow_symlinks=False):
                 waiting.append((entry.path, inside))
@@ -176,6 +176,9 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
             raise _unreadable(f"runs/{number}/{RUN_SUMMARY_NAME}", exc) from exc
         except ValueError as exc:
             raise PackageError(f"처리 작업 {run.run_id}의 요약 파일이 손상되어 담을 수 없습니다") from exc
+        if extracted and taken_out and (problem := trees_unreadable(run.folder)):
+            # WHY: evidence: the files of such a run are in its image alone; without it the other PC would get a case whose files are missing.
+            raise PackageError(f"증거에서 꺼낸 파일을 담을 수 없습니다. {problem} 그 항목을 빼고 내보낼 수도 있습니다")
         for name, entry in _files(run.folder, f"runs/{number}", plan.left_out):
             inside = name.split("/", 2)[2]
             found = entry.stat(follow_symlinks=False)
@@ -185,8 +188,9 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
                 if extracted:
                     add(plan.members, name, entry.path, found)
                 continue
-            if only_for_one_pc(inside):
-                if "/" in inside or not inside.startswith((RUN_LOCK_NAME, RECEIVED_NAME)):
+            # WHY: evidence: the list that the plan was made from holds the first 4 KB of every file, also when the files are to stay here.
+            if only_for_one_pc(inside) or entry.name == E01_CATALOG_FILE_NAME and os.path.exists(os.path.join(os.path.dirname(entry.path), PLAN_FILE_NAME)):
+                if "/" in inside or not inside.startswith((RUN_LOCK_NAME, RECEIVED_NAME, RECEIVED_FILES_NAME)):
                     plan.left_out.append(left_out(name, "원본 이미지를 바로 읽는 기록이라 이 PC에서만 씀"))
                 continue
             if _TEMPORARY.fullmatch(entry.name):
@@ -280,11 +284,14 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
                 raise _unreadable(name, exc) from exc
 
     waiting: deque[tuple[Member, Future[tuple[BinaryIO, bytes]]]] = deque()
-    left = iter(members)
+    left = deque(members)
     with ThreadPoolExecutor(_OPENERS, thread_name_prefix="rapidtriage-case-file-read") as openers:
         try:
             while True:
-                while len(waiting) < _OPENED_AHEAD and (member := next(left, None)) is not None:
+                ahead = sum(member.size for member, _opened in waiting)
+                while left and len(waiting) < _OPENED_AHEAD and (not waiting or ahead + left[0].size <= _BYTES_AHEAD):
+                    member = left.popleft()
+                    ahead += member.size
                     waiting.append((member, openers.submit(_open, member.source)))
                 if not waiting:
                     return

@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- On Windows, an E01 or raw image with an NTFS volume can be processed without copying its files out: 이미지의 파일을 꺼내지 않고 처리 in the advanced
+  options, or `--read-image-on-demand`. The image is read once, and the content of a file is read from it when something opens the file,
+  compared with the digest of that first pass and given back after a minute. The results are those of the copied files. The output folder
+  takes less space by about the size of the files in the image, and the run takes somewhat longer. The content of a file can be seen later
+  only while the image is there, and the output folder cannot be copied with Explorer; 사건 내보내기 puts the content into the case file. The
+  files are copied out all the same into a FAT32 or exFAT drive, for a split raw image, for an image with a part that cannot be read, for a FAT,
+  exFAT or UDF volume and without the Rust engine; the report says why. Nothing is ever written below a folder that was given as evidence:
+  when the output folder of such a run lies in one, the files in it do not open until it is moved out.
+- Such a run that was cut off goes on with the files where they are. When the image, the chosen partition or the prepared list does not fit
+  any more, it stops and says why, and deletes nothing. A run with `--overwrite` prepares the image anew when the other way is chosen.
+- A file that the image does not give while such a run reads it is named in 처리 문제 and in the report, and the run ends as partly done.
+
+### Changed
+
+- 파일 추출 of several files goes on past one that cannot be read, and lists it with the reason. One such file stopped it with an error.
+
+- `rapidtriage extract` ends with exit code 1 and says why when a file could not be read, or when every chosen file is missing. It ended with 0.
+
+### Fixed
+
+- `rapidtriage verify` passes the unchanged folder of a case that came from another PC. It failed on the mark that the import puts there.
+- A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
+- A `$MFT` bitmap that cannot be read whole is told: 처리 문제 says that missing files could not be looked for. Nothing was said.
+
 ## 0.2.3
 
 ### What you will notice first

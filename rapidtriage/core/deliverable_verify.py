@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from .audit import AUDIT_HASH_WORKERS
+from .case_package.contents import only_for_one_pc, program_database
 from .case_report import CASE_REPORT_EXPORTS
 from .compare import stable_payload_sha256
 from .deliverable_files import (
@@ -31,9 +32,19 @@ from .deliverable_files import (
     ZipFiles,
     safe_relative,
 )
+from .e01_extract_engine import E01_CATALOG_FILE_NAME
+from .e01_lazy import (
+    FILLED_FILE_NAME,
+    PLAN_FILE_NAME,
+    SERVER_LOG_NAME,
+    STAGE_FOLDERS,
+    STATS_FILE_NAME,
+    TREE_NAMES,
+)
 from .report_run_record import RUN_AUDIT_NAME, mapping, rows
 from .run.persist import CASE_DB_FILE_NAME
 from .run.progress import RUN_PROGRESS_FILE_NAME
+from .run_summary_file import RECEIVED_FILES_NAME, RECEIVED_NAME
 from .source_paths import recorded_path
 
 BUNDLE_MANIFEST_NAME = "rapidtriage-bundle-manifest.json"
@@ -311,6 +322,7 @@ def _verify_folder(target: Path) -> tuple[str, _Verification]:
     check = _Verification(files)
     if files.size(RUN_AUDIT_NAME) is not None:
         _read_run_folder(check)
+        _read_received(check)
         check.compare(extras=True)
         check.items = [_case_db_item(item) for item in check.items]
         if any(item.status in ("extra", "changed") for item in check.items):
@@ -388,6 +400,43 @@ def _read_run_folder(check: _Verification) -> None:
         if check.files.size(name) is not None:
             check.records.setdefault(name, "")
             check.notes.append(f"{name}: 이 파일의 해시는 감사 기록에 없어 바뀌었는지 확인할 수 없습니다")
+    for plan in [name for stage in STAGE_FOLDERS if check.files.size(name := f"{stage}/{PLAN_FILE_NAME}") is not None]:
+        # WHY: provenance: the process that reads the image writes these whenever someone looks at a file, so the audit has no hash of them.
+        for name in (plan.removesuffix(PLAN_FILE_NAME) + own for own in (STATS_FILE_NAME, SERVER_LOG_NAME, FILLED_FILE_NAME)):
+            if check.files.size(name) is not None:
+                check.records.setdefault(name, "")
+                check.notes.append(f"{name}: 이미지에서 파일을 읽을 때마다 바뀌는 실행 기록이라 해시가 없습니다. 증거의 내용은 들어 있지 않습니다")
+
+
+def _read_received(check: _Verification) -> None:
+    """A run from the case file of another PC: what the program wrote or left out on the way is no damage.
+
+    WHY: evidence: the list of the case file stands in for the audit of the sender only where that has no hash, for the files of an image
+    that is read on demand there, and where the export rewrote the file, for the databases. Any other difference stays one."""
+    if check.files.size(RECEIVED_NAME) is None:
+        return
+    check.records.update({RECEIVED_NAME: "", RECEIVED_FILES_NAME: ""})
+    check.notes.append(f"{RECEIVED_NAME}: 다른 PC에서 받은 사건이라는 표시입니다")
+    if check.files.size(RECEIVED_FILES_NAME) is None or (listed := check.load(RECEIVED_FILES_NAME)) is None:
+        return
+    files = {str(name): str(digest) for name, digest in mapping(listed.get("files")).items()}
+    absent = [name for name in check.expected if name not in files and check.files.size(name) is None]
+    on_demand = tuple(f"{stage}/{tree}/" for stage in STAGE_FOLDERS if f"{stage}/{PLAN_FILE_NAME}" in absent for tree in TREE_NAMES)
+    if on_demand and not any(name.startswith(on_demand) for name in files):
+        check.add(on_demand[0], "unverified", "이미지에서 꺼낸 파일을 빼고 내보낸 사건이라 그 파일은 확인할 수 없습니다")
+    for name, digest in files.items():
+        if name not in check.expected and name.startswith(on_demand) or name in check.expected and program_database(name):
+            # WHY: provenance: the clocks of the two PCs may differ; the case file is newer than the audit in it all the same.
+            check.expect(name, {"sha256": digest}, None, record=RECEIVED_FILES_NAME, recorded_at="9999")
+    stayed = []
+    for name in absent:
+        del check.expected[name]
+        if only_for_one_pc(name) or name in [f"{stage}/{E01_CATALOG_FILE_NAME}" for stage in STAGE_FOLDERS]:
+            check.notes.append(f"{name}: 보낸 PC에서만 쓰는 기록이라 사건 파일에 담기지 않습니다")
+        else:
+            stayed.append(name)
+    if stayed:
+        check.add(stayed[0], "unverified", f"보낸 사건 파일에 담기지 않은 파일입니다(모두 {len(stayed):,}개). 꺼낸 파일을 빼고 내보낸 사건이면 정상입니다")
 
 
 def _read_bundle(check: _Verification, prefix: str) -> None:

@@ -270,7 +270,8 @@ export function ExportCaseDialog({ caseId, onClose }: { caseId: string; onClose:
             </label>
             {!extracted && (
               <p className="case-output-check" data-level="warn">
-                빼면 받는 PC에서 원본 보기와 미리보기가 열리지 않습니다. 목록과 검색은 됩니다.
+                빼면 받는 PC에서 원본 보기와 미리보기가 열리지 않습니다. 목록과 검색은 됩니다. 파일 내용을
+                보려면 그 PC에서 원본 이미지로 다시 처리해야 합니다.
               </p>
             )}
             <label className="case-check">
@@ -445,7 +446,8 @@ export function ImportCaseFileDialog({ onClose }: { onClose: () => void }) {
               <LeftOut label="보낸 PC에서 담지 못한 것" items={found.left_out} count={found.left_out_count} />
               {!found.extracted_files && (
                 <p className="case-output-check" data-level="warn">
-                  꺼낸 파일이 들어 있지 않아 원본 보기와 미리보기가 열리지 않습니다.
+                  꺼낸 파일이 들어 있지 않아 원본 보기와 미리보기가 열리지 않습니다. 파일 내용을 보려면 원본
+                  이미지로 다시 처리하세요.
                 </p>
               )}
               {found.same_number && (

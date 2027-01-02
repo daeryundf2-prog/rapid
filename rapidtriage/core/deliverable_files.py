@@ -17,7 +17,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
-from .e01_lazy import PLAN_FILE_NAME as LAZY_PLAN_FILE_NAME
+from .e01_lazy import plans_below
 from .source_paths import recorded_path
 
 MAX_ARCHIVE_BYTES = 2 * 1024**3
@@ -196,7 +196,7 @@ class FolderFiles:
     def _on_demand_roots(self) -> set[str]:
         """Extraction folders served on demand from their image: the run audit lists none of their files."""
         roots: set[str] = set()
-        for plan in (*self.root.glob(LAZY_PLAN_FILE_NAME), *self.root.glob(f"*/{LAZY_PLAN_FILE_NAME}")):
+        for plan in plans_below(self.root):
             extract_dir = _on_demand_folder_name(plan)
             if extract_dir:
                 roots.add((plan.parent / extract_dir).relative_to(self.root).as_posix().casefold())

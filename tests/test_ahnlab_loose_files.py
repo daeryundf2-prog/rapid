@@ -7,13 +7,17 @@ signature 0x89ABCDEF at offset 4 (libesedb format documentation) and Windows kno
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from rapidtriage.artifacts.windows import av_ahnlab as av
+from rapidtriage.core.placeholder_files import PLACEHOLDER_TAG
 from tests.test_r6_s2_ahnlab import PROVIDER, rows_of
 
 INSTANT = "2023-11-14T22:13:20"
@@ -52,6 +56,24 @@ class LooseFileTests(_Temp):
         self.assertEqual((vault["file_count"], vault["total_size"], vault["contents_opened"], vault["relative_path"]), (2, 8, False, "Vault"))
         self.assertEqual([r["file_name"] for r in rows_of(rows, av.PRESENCE_TYPE, presence_kind="log-candidate")], ["detect.log"])
         self.assertEqual({r["user"] for r in rows_of(rows, av.PRESENCE_TYPE)}, {""})
+
+    def test_a_file_whose_content_is_read_on_demand_is_no_link(self) -> None:
+        """Windows marks such a file, one of OneDrive for example, as a reparse point, and its tag says that it stands for no other name."""
+        log = self.write("ProgramData/AhnLab/detect.log", LINE)
+        link = self.write("ProgramData/AhnLab/link.log", LINE)
+        real = os.lstat
+
+        def lstat(path: object, **options: object) -> object:
+            found = real(path, **options)  # type: ignore[call-overload]
+            tag = {str(log): PLACEHOLDER_TAG, str(link): 0xA000000C}.get(os.fspath(path))  # type: ignore[call-overload]
+            return found if tag is None else SimpleNamespace(
+                st_mode=found.st_mode, st_size=found.st_size, st_mtime=found.st_mtime, st_mtime_ns=found.st_mtime_ns, st_file_attributes=0x420, st_reparse_tag=tag
+            )
+
+        with mock.patch.object(os, "lstat", lstat), mock.patch.object(Path, "lstat", lambda path: lstat(path)):
+            rows = self.collect()
+        self.assertEqual([r["file_name"] for r in rows_of(rows, av.PRESENCE_TYPE, presence_kind="log-candidate")], ["detect.log"])
+        self.assertEqual(len(rows_of(rows, av.DETECTION_TYPE)), 1)
 
     def test_per_user_folder_names_its_user_and_look_alikes_are_ignored(self) -> None:
         self.write("Users/kim/AppData/Roaming/AhnLab/V3Lite/history.txt", LINE)

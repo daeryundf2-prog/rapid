@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
+from ..e01_lazy import remember_evidence
 from ..evidence_text import json_text, plain_text
 from .base import CaseDatabaseError, normalize_identifier, now_iso
 from .constants import CITATION_KIND_PREFIXES, CITATION_WIDTH
@@ -692,6 +693,7 @@ class CaseIntake:
 
     def locate_evidence(self, case_id: str, citation_id: str, *, path: str, actor: str, found: Mapping[str, object] | None = None) -> dict[str, object]:
         """Name the place of an evidence item of a received case, or another one; the size and the hashes that came with it stay."""
+        remember_evidence(path)
         with self.connect() as connection:
             _begin_immediate(connection)
             self._case_row(connection, case_id)
@@ -775,6 +777,7 @@ class CaseIntake:
         hash_message: str,
         actor: str,
     ) -> dict[str, object]:
+        remember_evidence(path)
         with self.connect() as connection:
             self._case_row(connection, case_id)
             clash = connection.execute(

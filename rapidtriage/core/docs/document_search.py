@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from .. import collection_index
+from .. import collection_index, on_demand_open
 from ..collector_errors import (
     UNREAD_REASONS,
     classify_collector_error,
@@ -295,9 +295,12 @@ def run_docs_search(
             return None
         return _extract_candidate_text(candidate, archives)
 
-    for done, (candidate, read_text) in enumerate(
-        read_ahead(candidates, read_file, batch_rows=1, batches_ahead=READERS)
-    ):
+    def read_texts() -> Iterator[tuple[DocumentCandidate, CandidateText | None]]:
+        ahead = (item.path for item in candidates if item.size <= READ_AHEAD_MAX_BYTES and not split_member_path(item.path))
+        with on_demand_open.filled_ahead(ahead):
+            yield from read_ahead(candidates, read_file, batch_rows=1, batches_ahead=READERS)
+
+    for done, (candidate, read_text) in enumerate(read_texts()):
         if read_text is None and stage_cancelled():
             candidate.text_status = TEXT_STATUS_CANCELLED
             candidate.text_reason = CANCELLED_TEXT_REASON

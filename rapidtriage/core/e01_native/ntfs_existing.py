@@ -182,11 +182,13 @@ def write_ntfs_file_logs(
             write_deleted_log(stage, SOURCE_MFT, files.rows())
         else:
             deque(files.rows(), maxlen=0)
-        not_in_place = files.records_not_in_place()
+        not_in_place, checked = files.records_not_in_place()
     deleted: dict[str, object] = {"profile_version": "ntfs-deleted-files-v1", "counts": dict(files.counts)}
     listed: dict[str, object] = {"profile_version": EXISTING_FILE_LOG_VERSION, "counts": dict(existing.counts)}
     if not_in_place:
         listed["records_not_in_place"] = not_in_place
+    if not checked:
+        listed["records_in_use_unread"] = True
     return listed, deleted if include_deleted else {}, existing.journal
 
 
@@ -226,6 +228,10 @@ def existing_file_notes(existing: Mapping[str, object], journal: Mapping[str, ob
         notes.append(
             f"파일 목록($MFT)의 기록 {lost:,}개가 사용 중이라고 적혀 있지만 그 자리에 없습니다. 파일 목록이나 사용 중이라는 표시가 손상되었거나, "
             "이미지에 그 부분이 없습니다. 파일이 결과에 빠졌을 수 있습니다. 이미지를 다른 도구로도 확인하세요."
+        )
+    if existing.get("records_in_use_unread"):
+        notes.append(
+            "파일 목록($MFT)의 어느 기록이 사용 중인지 적힌 곳을 끝까지 읽지 못해, 빠진 파일이 있는지 확인하지 못했습니다. 이미지를 다른 도구로도 확인하세요."
         )
     reason = journal.get("reason") or journal.get("incomplete_reason")
     if reason:

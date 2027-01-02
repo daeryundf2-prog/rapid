@@ -10,10 +10,15 @@ import traceback
 from ..artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV
 from ..core import app_log as _app_log
 from ..core import telemetry as _telemetry
+from ..core.e01_lazy import plans_below, remember_evidence, serving_results
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.failures import explain_failure as _explain_failure
 from ..core.failures import failure_text as _failure_text
+from ..core.json_stream import read_member
+from ..core.local_paths import path_within
+from ..core.on_demand_open import noting_refused
 from ..core.rules import RuleConfigError, load_rule_set
+from ..core.run.output_claim import recorded_evidence_path
 from . import (
     analyze,
     benchmark,
@@ -87,9 +92,49 @@ def main(argv=None) -> int:
 
     handler = HANDLERS.get(args.command)
     if handler is not None:
-        return handler(args, parser, rule_set)
+        return _with_result(handler, args, parser, rule_set)
     parser.error(f"unknown command: {args.command}")
     return 2
+
+
+_RESULT_ARGUMENTS = {"source-read": ("run_output",), "source-search": ("run_output",), "extract": ("input_json",), "bundle": ("run_summary", "case_json")}
+"""The commands that hand out content of evidence files, with the arguments that name a result of Rapid, the first one given first."""
+
+
+def _with_result(handler, args, parser, rule_set) -> int:
+    """Run a command; one that hands out evidence reads the files that a run left in its image, and fails when one cannot be read.
+
+    WHY: evidence: only the folder named as a result is served. Nothing else on the command line, and nothing that lies in it, is changed."""
+    if args.command not in (*_RESULT_ARGUMENTS, "compare"):
+        return handler(args, parser, rule_set)
+    named = next(filter(None, (getattr(args, name) for name in _RESULT_ARGUMENTS.get(args.command, ()))), None)
+    folder = None
+    if named is not None:
+        result = resolved_path(named)
+        folder = result if result.is_dir() else result.parent
+        listed = _root_of_listing(result) if args.command == "extract" else None
+        if listed is not None and any(path_within(str(plan.parent), listed) for plan in plans_below(folder)):
+            # WHY: evidence: a run lists the files below the folder that it took out of its image; a list of more than that is one of evidence.
+            remember_evidence(listed)
+        for evidence in (recorded_evidence_path(folder), *map(resolved_path, getattr(args, "allowed_root", None) or ())):
+            if evidence is not None and not path_within(str(evidence), str(folder)):
+                remember_evidence(evidence)
+    with noting_refused() as unread, serving_results(folder):
+        code = handler(args, parser, rule_set)
+    if unread and not code:
+        path, reason = next(iter(unread.items()))
+        print(f"읽지 못한 증거 파일이 {len(unread):,}개 있어 결과가 완전하지 않습니다. {path}: {reason}", file=sys.stderr)
+        return 1
+    return code
+
+
+def _root_of_listing(path) -> str | None:
+    """The evidence of a list of files; what is wrong with the list, the command itself tells."""
+    try:
+        root = read_member(path, "root")
+    except (OSError, ValueError, KeyError):
+        return None
+    return root if isinstance(root, str) and root else None
 
 
 def app_main(argv=None) -> int:

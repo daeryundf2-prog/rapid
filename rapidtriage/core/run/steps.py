@@ -713,7 +713,7 @@ def extract_warning_level(
 ) -> str:
     if not skipped_count:
         return "notice" if selected_count == 0 else "none"
-    if any(reason in skip_reason_counts for reason in ("max-file-count", "max-extract-size", "missing")):
+    if any(reason in skip_reason_counts for reason in ("max-file-count", "max-extract-size", "missing", "unreadable")):
         return "warning"
     return "notice"
 
@@ -742,6 +742,8 @@ def extract_warning_messages(
         messages.append("추출 크기 상한에 걸려 일부만 추출했습니다.")
     if "missing" in skip_reason_counts:
         messages.append("선택한 원본 경로 일부를 찾을 수 없습니다.")
+    if "unreadable" in skip_reason_counts:
+        messages.append("선택한 원본 파일 일부를 읽지 못했습니다. 이유는 추출 목록에 있습니다.")
     if "destination-exists" in skip_reason_counts:
         messages.append("이미 있는 파일은 덮어쓰지 않았습니다.")
     return messages

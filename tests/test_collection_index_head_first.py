@@ -10,8 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core import collection_index as collect
-from rapidtriage.core import files
-from rapidtriage.core.native_engines import E01_MATERIALIZE_ENV
+from rapidtriage.core import files, on_demand_open
+from rapidtriage.core.unread_evidence import watching
 
 DATA = bytes(range(256)) * 40
 HEAD = DATA[:4096]
@@ -69,6 +69,23 @@ class HeadFirstReaderTests(unittest.TestCase):
 
 
 class OnDemandPresenceTests(unittest.TestCase):
+    def test_a_file_whose_stored_head_is_read_counts_as_opened(self) -> None:
+        """The check for files with a damaged start goes through the files that a collector opened."""
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as scratch:
+            root = Path(tmp)
+            (root / "a.log").write_bytes(b"damaged")
+            index = collect.CollectionIndex(root)
+            index.build(lambda _path: False, scan_root=root, known_good_limit=-1, media_hashes=False, files_enabled=True,
+                        scratch_dir=Path(scratch))
+            collect.publish(index)
+            self.addCleanup(collect.remove, root)
+            with watching(root) as watch:
+                stream = collect.head_first_stream(root / "a.log", mock.Mock(side_effect=AssertionError("the file was opened")))
+                self.assertEqual(stream.read(4), b"dama")
+                self.assertEqual(list(watch.unread(lambda _path, head: head == b"damaged")), [])
+            self.assertEqual([path.name for path, _damaged in watch.damaged_starts()], ["a.log"])
+            index.close()
+
     def test_an_indexed_file_is_present_without_an_lstat_only_on_an_on_demand_tree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -87,11 +104,11 @@ class OnDemandPresenceTests(unittest.TestCase):
                 return real_lstat(path, *args, **kwargs)
 
             with mock.patch.object(collect.os, "lstat", counting):
-                with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}):
-                    self.assertTrue(collect.present(root / "a.txt"))
+                index.on_demand = True
+                self.assertTrue(collect.present(root / "a.txt"))
                 self.assertEqual(calls, [])
-                with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}):
-                    self.assertTrue(collect.present(root / "a.txt"))
+                index.on_demand = False
+                self.assertTrue(collect.present(root / "a.txt"))
                 self.assertEqual(len(calls), 1)
 
 
@@ -101,10 +118,12 @@ class OnDemandScopeTests(unittest.TestCase):
             root = Path(tmp)
             (root / "d").mkdir()
             (root / "d" / "a.txt").write_bytes(b"x")
-            env = {E01_MATERIALIZE_ENV: "lazy"}
-            with mock.patch.dict(os.environ, env):
+            with mock.patch.object(on_demand_open, "serves", return_value=True):
                 files.enable_evidence_path_cache(root, scan_root=root, prefetch_hashes=False)
                 self.addCleanup(files.disable_evidence_path_cache, root)
+                index = collect.index_for(root)
+                assert index is not None
+                index.on_demand = True
                 expected = files.sorted_evidence_files(root)
                 lstats: list[str] = []
                 realpaths: list[str] = []

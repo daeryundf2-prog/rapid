@@ -1,7 +1,10 @@
 //! One catalog row: digests, head bytes and its JSON line.
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
 
+use flate2::{write::ZlibEncoder, Compression};
 use md5::Md5;
 use rapid_ntfs::bytes::hex;
 use sha1::Sha1;
@@ -10,20 +13,26 @@ use sha2::{Digest, Sha256};
 use crate::extract::Job;
 use crate::ntfs::RecordTimes;
 
-/// Bytes of each file kept for `head_hex`, before the PE extended-head rule may grow it.
+/// Bytes of each file kept as its head, before the PE extended-head rule may grow it.
 const HEAD_BYTES: usize = 4096;
-/// Largest `head_hex` the PE extended-head rule will grow to (`collection_index.py`'s
+/// Largest head the PE extended-head rule will grow to (`collection_index.py`'s
 /// `_scan_file` read path: `e_lfanew + 4` capped the same way).
 pub(super) const MAX_PE_HEAD: usize = 65540;
 
 /// One row of the output JSON Lines file.
 pub struct Row {
-    pub path: PathBuf,
+    pub path: Arc<Path>,
+    /// The MFT record that holds the file, by which `CatalogImage::read` finds it again.
+    pub record: u64,
     pub size: i128,
+    /// The recorded size, when the file's runs end before it.
+    pub declared: Option<i128>,
     pub md5: String,
     pub sha1: String,
     pub sha256: String,
-    pub head_hex: String,
+    /// The head bytes: `head_len` is their number, `head_z` their zlib stream in Base64. A volume
+    /// holds millions of heads, most of them of files that compress well.
+    pub head: Vec<u8>,
     pub error: Option<String>,
     /// The times extraction would restore on the written file (`Job::times`): `None` where it
     /// would leave the copy's own times.
@@ -40,19 +49,25 @@ impl Row {
         out.push_str(&json_string(
             &self.path.to_string_lossy().replace('\\', "/"),
         ));
-        out.push_str(&format!(",\"size\":{}", self.size));
+        out.push_str(&format!(
+            ",\"record\":{},\"size\":{}",
+            self.record, self.size
+        ));
+        if let Some(declared) = self.declared {
+            out.push_str(&format!(",\"declared_size\":{declared}"));
+        }
         out.push_str(",\"md5\":");
         out.push_str(&json_string(&self.md5));
         out.push_str(",\"sha1\":");
         out.push_str(&json_string(&self.sha1));
         out.push_str(",\"sha256\":");
         out.push_str(&json_string(&self.sha256));
-        out.push_str(",\"head_hex\":");
-        out.push_str(&json_string(&self.head_hex));
-        // A version marker: collection_index.py's `_catalog_content` trusts an MZ row's head only
-        // once it sees this field, so a stale catalog JSONL (written before this PE extended-head
-        // rule existed) keeps falling through to the read path for its MZ rows.
-        out.push_str(",\"pe_head\":true");
+        out.push_str(&format!(",\"head_len\":{}", self.head.len()));
+        if !self.head.is_empty() {
+            out.push_str(",\"head_z\":\"");
+            push_base64(&mut out, &zlib(&self.head));
+            out.push('"');
+        }
         if self.hash_skipped {
             out.push_str(",\"hash_skipped\":true");
         }
@@ -71,6 +86,32 @@ impl Row {
         out.push('}');
         out
     }
+}
+
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn push_base64(out: &mut String, bytes: &[u8]) {
+    for part in bytes.chunks(3) {
+        let word = part
+            .iter()
+            .chain([0, 0].iter())
+            .take(3)
+            .fold(0u32, |word, byte| word << 8 | u32::from(*byte));
+        for place in 0..4 {
+            out.push(if place <= part.len() {
+                BASE64[(word >> (18 - 6 * place) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+}
+
+fn zlib(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    // Writing to a Vec cannot fail.
+    let _ = encoder.write_all(bytes);
+    encoder.finish().unwrap_or_default()
 }
 
 fn json_string(value: &str) -> String {
@@ -95,7 +136,7 @@ fn json_string(value: &str) -> String {
 /// file never needs to be held whole in memory: [`HEAD_BYTES`] by default, grown once (as soon
 /// as that many bytes are in hand) to the PE extended-head rule's `e_lfanew + 4` when the file
 /// starts with the MZ signature and that end lands in (HEAD_BYTES, [`MAX_PE_HEAD`]] -- exactly
-/// `collection_index.py`'s `_scan_file` read-path rule, so a catalog row's `head_hex` matches it
+/// `collection_index.py`'s `_scan_file` read-path rule, so a catalog row's head matches it
 /// byte for byte.
 pub(super) struct Hashers {
     md5: Md5,
@@ -147,12 +188,12 @@ impl Hashers {
         }
     }
 
-    fn finish(self) -> (String, String, String, String) {
+    fn finish(self) -> (String, String, String, Vec<u8>) {
         (
             hex(&self.md5.finalize()),
             hex(&self.sha1.finalize()),
             hex(&self.sha256.finalize()),
-            hex(&self.head),
+            self.head,
         )
     }
 }
@@ -166,11 +207,13 @@ pub(super) fn finish_row(
 ) -> Row {
     let row = Row {
         path: job.key.0.clone(),
+        record: job.key.1,
         size: job.size,
+        declared: None,
         md5: String::new(),
         sha1: String::new(),
         sha256: String::new(),
-        head_hex: String::new(),
+        head: Vec::new(),
         error: None,
         times: job.times,
         hash_skipped: false,
@@ -181,12 +224,12 @@ pub(super) fn finish_row(
             ..row
         };
     }
-    let (md5, sha1, sha256, head_hex) = hashers.finish();
+    let (md5, sha1, sha256, head) = hashers.finish();
     // A head read that stopped short read the record's every byte (its runs end there, past the
     // volume): its digests are complete, so it is an ordinary row of the bytes produced.
     if skipped && produced >= job.size.min(MAX_PE_HEAD as i128) {
         return Row {
-            head_hex,
+            head,
             hash_skipped: true,
             ..row
         };
@@ -195,10 +238,11 @@ pub(super) fn finish_row(
         // The bytes actually produced, same as `extract::copy_into`'s return value: a run
         // past the volume's end truncates the file short of the attribute's declared size.
         size: produced,
+        declared: (produced < job.size).then_some(job.size),
         md5,
         sha1,
         sha256,
-        head_hex,
+        head,
         ..row
     }
 }
@@ -217,8 +261,8 @@ mod tests {
         }
         let mut hashers = Hashers::new();
         hashers.feed(&head);
-        let (.., head_hex) = hashers.finish();
-        assert_eq!(head_hex, hex(&head));
+        let (.., kept) = hashers.finish();
+        assert_eq!(kept, head);
     }
 
     #[test]
@@ -232,7 +276,21 @@ mod tests {
         };
         let mut hashers = Hashers::new();
         hashers.feed(&data);
-        let (.., head_hex) = hashers.finish();
-        assert_eq!(head_hex, hex(&data));
+        let (.., kept) = hashers.finish();
+        assert_eq!(kept, data);
+    }
+
+    #[test]
+    fn base64_matches_rfc_4648() {
+        for (bytes, text) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            let mut out = String::new();
+            push_base64(&mut out, bytes.as_bytes());
+            assert_eq!(out, text);
+        }
     }
 }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ from ..artifacts.windows.antiforensics import file_holds_recovery_secret
 from ..artifacts.windows.system_extras import file_holds_store_secret
 from .audit import compute_sha256
 from .docs.archive_members import split_member_path
+from .e01_lazy import left_without_content
 from .files import (
     ALL_FILE_CATEGORIES,
     normalize_extensions,
@@ -144,6 +146,15 @@ def run_extract(
             reason = "destination-exists"
         if reason:
             skipped_entries.append({"original_path": str(source_path), "reason": reason})
+            continue
+        try:
+            with source_path.open("rb") as stream:
+                stream.read(1)
+            if problem := left_without_content(source_path):
+                raise OSError(errno.EIO, problem)
+        except OSError as exc:
+            # WHY: evidence: one file that does not open does not keep the others from the examiner; it is listed with its reason.
+            skipped_entries.append({"original_path": str(source_path), "reason": "unreadable", "detail": exc.strerror or type(exc).__name__})
             continue
         if holds_secret(source_path):
             skipped_entries.append(

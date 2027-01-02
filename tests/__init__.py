@@ -1,11 +1,7 @@
 import functools
 import importlib.abc
 import importlib.util
-import os
 import sys
-
-# WHY: E01 extraction tests compare copied evidence files; on-demand trees are opted into by the tests that cover them.
-os.environ.setdefault("RAPIDTRIAGE_E01_MATERIALIZE", "full")
 
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
