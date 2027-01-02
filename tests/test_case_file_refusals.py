@@ -292,6 +292,21 @@ def test_a_file_that_was_named_just_before_a_stop_gets_its_entry_in_the_audit(pc
     assert json.loads(row[0])["sha256"] == digest
 
 
+def test_a_different_file_of_the_same_size_is_not_recorded_as_exported(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
+    here = pc("sender")
+    case = here.post("/api/cases", json={"case_number": "1"}).json()["case"]["case_id"]
+    target = _usb(tmp_path) / "a.rapidcase"
+    target.write_bytes(b"other")
+    digest = hashlib.sha256(b"first").hexdigest()
+    leaving = {"case_id": case, "actor": "", "params": {"path": str(target), "size_bytes": 5, "sha256": digest}}
+    moves = here.app.state.case_moves  # type: ignore[attr-defined]
+    moves._note_folder("export", target.parent / ".rapidcase-0123456789ab", leaving)
+    again = pc("sender")
+    assert digest not in _ended(again, "failed")["error"]  # type: ignore[index]
+    assert not moves._workspace.intake.export_recorded(case, digest)
+    assert target.read_bytes() == b"other"
+
+
 @pytest.mark.parametrize("with_a_run", [False, True])
 def test_what_a_stop_left_behind_is_removed_at_the_next_start(sent: Sent, pc: Pc, tmp_path: Path, with_a_run: bool) -> None:  # noqa: F811
     there = pc("receiver")
