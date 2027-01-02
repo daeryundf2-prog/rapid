@@ -84,7 +84,7 @@ def time_to_first_tag(events: Sequence[Event]) -> dict[str, object]:
         if key is None:
             continue
         if event.get("event") == "run_finished":
-            finished.setdefault(key, event)
+            finished[key] = event
         elif event.get("event") == "review_tag_applied" and prop(event, "is_first_in_run") is True and key in finished:
             spans.append(_ms_between(event, finished[key]))
     return {"n": len(spans), "median_ms": quantile(spans, 0.5)}
@@ -160,13 +160,19 @@ def truncation_rate(events: Sequence[Event]) -> dict[str, object]:
 
 
 def time_to_triage(events: Sequence[Event]) -> dict[str, object]:
-    input_kind = {run_key(e): prop(e, "input_kind") for e in by_name(events, "run_started")}
+    input_kind: dict = {}
     durations: dict[str, list[float]] = defaultdict(list)
     run_total = 0
-    for event in by_name(events, "run_finished"):
+    for event in by_name(events, "run_started", "run_finished", "run_failed"):
+        key = run_key(event)
+        if event["event"] == "run_started":
+            if key is not None:
+                input_kind[key] = prop(event, "input_kind")
+            continue
+        kind = input_kind.pop(key, "unknown")
         value = int_prop(event, "duration_ms")
-        if value is not None:
-            durations[str(input_kind.get(run_key(event), "unknown"))].append(value)
+        if event["event"] == "run_finished" and value is not None:
+            durations[str(kind)].append(value)
             run_total += value
     stage_ms: Counter[str] = Counter()
     for event in by_name(events, "run_stage_completed"):
@@ -235,31 +241,30 @@ def active_installs(events: Sequence[Event], cases: Mapping) -> dict[str, object
 def time_to_result(events: Sequence[Event]) -> dict[str, object]:
     """median(run_finished.ts - run_started.ts), overall and split by run_resources.source_disk
     and e01_extract_finished.engine (metric:ttr, H-B1)."""
-    started: dict[tuple[object, object], Event] = {}
-    disk_of: dict[tuple[object, object], object] = {}
-    engine_of: dict[tuple[object, object], object] = {}
+    active: dict[tuple[object, object], dict[str, Event]] = {}
+    spans: list[float] = []
+    by_disk: dict[str, list[float]] = defaultdict(list)
+    by_engine: dict[str, list[float]] = defaultdict(list)
     for event in events:
         key = run_key(event)
         if key is None:
             continue
         name = event.get("event")
         if name == "run_started":
-            started.setdefault(key, event)
-        elif name == "run_resources":
-            disk_of.setdefault(key, prop(event, "source_disk"))
-        elif name == "e01_extract_finished":
-            engine_of.setdefault(key, prop(event, "engine"))
-    spans: list[float] = []
-    by_disk: dict[str, list[float]] = defaultdict(list)
-    by_engine: dict[str, list[float]] = defaultdict(list)
-    for event in by_name(events, "run_finished"):
-        key = run_key(event)
-        if key is None or key not in started:
-            continue
-        span = _ms_between(event, started[key])
-        spans.append(span)
-        by_disk[str(disk_of.get(key, "unknown"))].append(span)
-        by_engine[str(engine_of.get(key, "none"))].append(span)
+            active[key] = {"start": event}
+        elif key in active:
+            if name in ("run_resources", "e01_extract_finished"):
+                active[key].setdefault(name, event)
+            elif name == "run_failed":
+                del active[key]
+            elif name == "run_finished":
+                attempt = active.pop(key)
+                span = _ms_between(event, attempt["start"])
+                spans.append(span)
+                disk = prop(attempt.get("run_resources", {}), "source_disk")
+                engine = prop(attempt.get("e01_extract_finished", {}), "engine")
+                by_disk[str(disk or "unknown")].append(span)
+                by_engine[str(engine or "none")].append(span)
     if not spans:
         return {"n": 0, "median_ms": NOT_COLLECTED, "by_source_disk": {}, "by_engine": {}}
     return {

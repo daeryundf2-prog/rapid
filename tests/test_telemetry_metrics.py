@@ -72,6 +72,27 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(self.metrics["search_latency"]["by_backend_script"]["fts|latin"]["by_bucket"], {"<0.5s": 1})
         self.assertEqual(self.metrics["search_latency"]["by_backend_script"]["fts|hangul"]["share_under_2s"], 1.0)
 
+    def test_a_resumed_run_uses_its_own_start_resources_and_finish(self) -> None:
+        events = [
+            ev("run_started", 0, {"input_kind": "e01"}, run_hid="r"),
+            ev("run_resources", 0, {"source_disk": "ssd"}, run_hid="r"),
+            ev("e01_extract_finished", 0.5, {"engine": "rust"}, run_hid="r"),
+            ev("run_finished", 1, {"duration_ms": 60000}, run_hid="r"),
+            ev("run_started", 120, {"input_kind": "folder", "resume": True}, run_hid="r"),
+            ev("run_resources", 120, {"source_disk": "hdd"}, run_hid="r"),
+            ev("run_finished", 121, {"duration_ms": 60000}, run_hid="r"),
+            ev("review_tag_applied", 122, {"is_first_in_run": True}, run_hid="r"),
+        ]
+        metrics = build_report(events)["metrics"]
+        self.assertEqual(metrics["ttr"]["median_ms"], 60000)
+        self.assertEqual(metrics["ttft"]["median_ms"], 60000)
+        for group, labels in ((metrics["ttr"]["by_source_disk"], {"ssd", "hdd"}),
+                              (metrics["ttr"]["by_engine"], {"rust", "none"}),
+                              (metrics["time_to_triage"]["by_input_kind"], {"e01", "folder"})):
+            self.assertEqual({label: row["n"] for label, row in group.items()}, dict.fromkeys(labels, 1))
+        unmatched = [events[3], *events[4:], ev("run_finished", 125, run_hid="r")]
+        self.assertEqual(build_report(unmatched)["metrics"]["ttr"]["n"], 1)
+
     def test_completeness_and_guard_metrics(self) -> None:
         self.assertEqual(self.metrics["full_scope_share"]["sort_server_share"], 0.5)
         self.assertEqual(self.metrics["truncation_rate"]["search"], 0.5)
