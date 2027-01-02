@@ -77,6 +77,50 @@ NESTED = (
 
 
 class BodyTests(unittest.TestCase):
+    def test_each_message_names_its_omitted_mime_content(self) -> None:
+        for part, label in (
+            (b"message/delivery-status\n\nReporting-MTA: dns; host.invalid\n\nAction: failed", "message/delivery-status"),
+            (b'message/partial; id="id"; number=1; total=2\n\nfragment', "message/partial"),
+            (b'message/external-body; access-type=local-file\n\nContent-Type: text/plain\n\n', "message/external-body"),
+            (b"multipart/mixed\n\nunsplit", "boundary"),
+        ):
+            raw = (b"Content-Type: multipart/report; boundary=B\n\n--B\nContent-Type: text/plain\n\nkept\n"
+                   b"--B\nContent-Type: " + part + b"\n--B--\n")
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "message.eml"
+                path.write_bytes(raw)
+                row = next(iter(sources.collect_eml(path))).details
+                self.assertIn(label, " ".join(row.get("mime_warnings", [])))
+                source = read_email_messages_with_diagnostics(path, ".eml")[0][0]
+                viewer = summarize_email_message(source, 1, source_path=path)
+                self.assertIn(label, viewer["message_incomplete_note_ko"])
+                cloud = normalize_cloud_mail(mbox_message_row(raw), source_path="mail.mbox")
+                self.assertIn(label, " ".join(cloud["mime_warnings"]))
+                self.assertEqual(row["body_preview"], "kept")
+                self.assertEqual(row["body_sha256"], hashlib.sha256(b"kept").hexdigest())
+
+    def test_missing_boundary_warning_stays_with_the_attached_mail(self) -> None:
+        raw = (b"Content-Type: multipart/mixed; boundary=M\n\n \n--M\nContent-Type: message/rfc822\n\n"
+               b"Subject: inner\nContent-Type: multipart/mixed\n\nunsplit\n--M--\n \n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nested.eml"
+            path.write_bytes(raw)
+            row = next(iter(sources.collect_eml(path))).details
+            self.assertNotIn("mime_warnings", row)
+            nested = row["attachments"][0]["enclosed_message"]
+            self.assertIn("boundary", " ".join(nested.get("mime_warnings", [])))
+
+    def test_multipart_notes_are_reported_only_on_their_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mail.mbox"
+            path.write_bytes(b"From a\n" + NESTED + b"\nFrom b\nSubject: second\n\nplain\n")
+            first, second = [record.details for record in sources.collect_mbox(path) if "body_preview" in record.details]
+            warnings = " ".join(first.get("mime_warnings", []))
+            self.assertIn("preamble", warnings)
+            self.assertIn("epilogue", warnings)
+            self.assertEqual(first["body_preview"], "한글 web part")
+            self.assertNotIn("mime_warnings", second)
+
     def test_korean_charsets(self) -> None:
         """KS X 1001: 한 is C7D1, 글 is B1DB. RFC 1557 (ISO-2022-KR): ESC $ ) C, then SO, the same codes without
         their high bits (47 51 31 5B) and SI."""

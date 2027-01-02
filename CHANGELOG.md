@@ -38,6 +38,7 @@
 
 ### Fixed
 
+- Each email now warns when delivery details, message fragments, external content, unsplit parts or text before or after the parts are left out.
 - Phone messages and calls now appear from tab- and semicolon-separated tables, including .tsv files. The results flag tables whose separator could not be identified.
 
 - On a Mac, reading a folder leaves the last access times of its files as they were. Every file that was read got the time of the analysis.
