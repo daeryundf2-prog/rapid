@@ -631,8 +631,9 @@ class RunProgress:
         telemetry.record("provider_finished", props, run_id=self.run_id)
 
     def provider_reused(
-        self, kind: str, *, artifact_count: int, parser_error_count: int = 0, output: Mapping[str, object] | None = None
+        self, kind: str, *, status: str, artifact_count: int, parser_error_count: int = 0, output: Mapping[str, object] | None = None
     ) -> None:
+        """Record a stored output taken over; ``status`` is ``partial`` when it left evidence unread."""
         with self._lock:
             entry = self._providers.setdefault(str(kind), self._new_entry())
             if entry["status"] in PROVIDER_TERMINAL_STATUSES:
@@ -643,10 +644,11 @@ class RunProgress:
             entry["artifact_count"] = int(artifact_count)
             self._task_finished_locked(
                 str(kind),
-                status="completed",
+                status=status,
                 artifact_count=int(artifact_count),
                 output=output,
                 parser_error_count=parser_error_count,
+                reason=REASON_SOURCE_NOT_READ if status == "partial" else None,
                 reused=True,
                 message="이전 처리 작업 출력 재사용",
             )

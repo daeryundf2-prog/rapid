@@ -10,6 +10,7 @@ from rapidtriage.artifacts.mobile.collector import MobileExportProvider
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.plan import unfinished_tasks
 from rapidtriage.core.run.steps import _artifact_step
+from rapidtriage.core.schema_validation import load_schema, validate
 
 
 class PhoneExportTests(unittest.TestCase):
@@ -247,9 +248,18 @@ class PhoneExportTests(unittest.TestCase):
             connection.execute("CREATE TABLE sms (body)")
         connection.close()
         output = self.root / "out"
-        run_triage_mode(self.root / "evidence", mode="fraud", output_dir=output)
-        plan = json.loads((output / "rapidtriage-run-plan.json").read_text(encoding="utf-8"))
-        self.assertEqual((plan["outcome"], [task["reason"] for task in unfinished_tasks(plan)]), ("partial", ["읽지 못한 자료가 있음"]))
+        self.put("evidence/폰/sms.csv", "date,address,type,body\n2024-05-01 10:00:00,01000000000,1,hi\n")
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                run_triage_mode(self.root / "evidence", mode="fraud", output_dir=output, resume=resume)
+                plan = json.loads((output / "rapidtriage-run-plan.json").read_text(encoding="utf-8"))
+                unfinished = unfinished_tasks(plan)
+                self.assertEqual((plan["outcome"], [task["reason"] for task in unfinished]), ("partial", ["읽지 못한 자료가 있음"]))
+                self.assertEqual([task["reused"] for task in unfinished], [resume])
+        phone = json.loads((output / "artifacts/rapidtriage-artifacts-mobile-export.json").read_text(encoding="utf-8"))
+        self.assertGreater(phone["summary"]["artifact_count"], 0)
+        # WHY: evidence: a bookmark on a row is refused when the output does not fit this schema.
+        validate(phone, load_schema("artifacts.schema.json"))
 
 
 if __name__ == "__main__":

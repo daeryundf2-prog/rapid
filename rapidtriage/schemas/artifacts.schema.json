@@ -104,6 +104,13 @@
         "collection_notes": {
           "type": "array"
         },
+        "not_read": {
+          "type": "array",
+          "description": "Evidence sources whose content no reader opened",
+          "items": {
+            "type": "string"
+          }
+        },
         "opened_in_passing": {
           "type": "array",
           "description": "WHY: provenance: evidence files that another collector needs and that this one could not read",
