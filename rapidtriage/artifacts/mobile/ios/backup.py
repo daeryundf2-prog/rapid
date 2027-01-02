@@ -26,7 +26,6 @@ from ..constants import (
 from ..helpers import (
     _mobile_vendor_export_validation_command,
     compute_file_sha256,
-    first_truthy,
     ios_backup_file_risk_flags,
     is_message_store_name,
     normalize_timestamp,
@@ -88,14 +87,10 @@ def build_ios_backup_root_profile(
     keychain_profile, _ = companions["keychain-2.db"]
     # WHY: An unreadable Manifest.plist leaves the encryption state of the backup evidence unknown.
     manifest_profile, manifest_metadata = companions["Manifest.plist"]
-    encrypted_hint = first_truthy(
-        manifest_profile.get("read_error"),
-        manifest_profile.get("metadata_error"),
-        *(
-            metadata.get(key)
-            for metadata in (manifest_metadata, info_metadata, status_metadata)
-            for key in ("is_encrypted", "encrypted")
-        ),
+    encrypted_hint = manifest_profile.get("read_error") or manifest_profile.get("metadata_error") or any(
+        metadata[key] is not False
+        for metadata in (manifest_metadata, info_metadata, status_metadata)
+        for key in ("is_encrypted", "encrypted") if key in metadata
     )
     domain_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
@@ -128,7 +123,7 @@ def build_ios_backup_root_profile(
         "product_version": optional_text(info_metadata.get("product_version")),
         "last_backup_date": normalize_timestamp(info_metadata.get("last_backup_date", "")),
         "snapshot_state": optional_text(status_metadata.get("snapshot_state")),
-        "is_full_backup": bool(status_metadata["is_full_backup"]) if "is_full_backup" in status_metadata else None,
+        "is_full_backup": status_metadata.get("is_full_backup"),
         "encrypted_backup_state": "encrypted-or-unknown" if encrypted_hint else "not-indicated",
         "encrypted_backup_unlock": "authority-required-if-encrypted",
         "validation_status": "inventory-ready"
@@ -604,7 +599,9 @@ def sanitize_ios_plist(payload: Mapping[str, object]) -> dict[str, object]:
     for source_key, output_key in allowed.items():
         if source_key in payload:
             value = payload[source_key]
-            if isinstance(value, dt.datetime):
+            if output_key in {"is_full_backup", "is_encrypted", "encrypted"}:
+                sanitized[output_key] = {"true": True, "1": True, "false": False, "0": False}.get(plist_text(value).strip().lower())
+            elif isinstance(value, dt.datetime):
                 sanitized[output_key] = plist_date_text(value)
             else:
                 sanitized[output_key] = value if isinstance(value, bool) else plist_text(value)

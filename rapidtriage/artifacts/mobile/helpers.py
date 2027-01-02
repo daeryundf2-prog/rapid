@@ -405,13 +405,6 @@ def timestamp_order(value: str) -> float | None:
     return (moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)).timestamp()
 
 
-def first_truthy(*values: object) -> object:
-    for value in values:
-        if value:
-            return value
-    return None
-
-
 def csv_message_timestamp(value: object) -> dict[str, str]:
     """Read compact wall-clock dates used in message CSV exports, without guessing a zone.
 

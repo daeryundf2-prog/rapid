@@ -160,6 +160,16 @@ class BackupCollectionTests(unittest.TestCase):
         self.assertEqual(profile["snapshot_state"], "finished")
         self.assertEqual(profile["validation_status"], "review-required")
 
+    def test_backup_flags_require_a_known_boolean_value(self):
+        root = self.backup("Backup")
+        for value, expected in ((0, False), ("false", False), (1, True), (True, True), ("?", None), ([], None)):
+            with self.subTest(value=value):
+                (root / "Status.plist").write_bytes(plistlib.dumps({"IsFullBackup": value}))
+                (root / "Manifest.plist").write_bytes(plistlib.dumps({"IsEncrypted": value}))
+                profile = self.source(root)["ios_backup_root_profile"]
+                self.assertIs(profile["is_full_backup"], expected)
+                self.assertEqual(profile["encrypted_backup_state"], "not-indicated" if expected is False else "encrypted-or-unknown")
+
     def test_unreadable_encryption_flag_cannot_clear_authority_check(self):
         root = self.backup("B")
         (root / "Manifest.plist").write_bytes(b"<plist>")
