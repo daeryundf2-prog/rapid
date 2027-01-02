@@ -221,6 +221,7 @@ def check_run_output(
     read_image_on_demand: bool = False,
     measure_space: bool = True,
     place: str | None = None,
+    fingerprint_root: Path | None = None,
 ) -> OutputCheck:
     """Check the folder a run of ``source`` would write to; nothing is left behind and nothing is written in evidence.
 
@@ -236,7 +237,7 @@ def check_run_output(
         if problem is not None:
             return blocked(output_dir, problem)
         notes: list[str] = []
-        problem = other_evidence_problem(source, output_dir, notes)
+        problem = other_evidence_problem(source, output_dir, notes, fingerprint_root=fingerprint_root)
         if problem is not None:
             return blocked(output_dir, problem)
         if notes:

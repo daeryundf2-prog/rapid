@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from rapidtriage.api.app import create_app
 from rapidtriage.api.app.case_access import _snapshot_binds_run
 from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.input_root import derive_child_input_root, resolve_input_root
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run import RunModeError, run_triage_mode
 from rapidtriage.core.run.output_check import check_run_output
@@ -41,6 +42,33 @@ class OutputFolderCase(unittest.TestCase):
 
 
 class SecondEvidenceTests(OutputFolderCase):
+    def test_a_derived_input_can_resume_only_with_the_same_child_folder(self) -> None:
+        parent = resolve_input_root(self.first)
+        child = derive_child_input_root(parent, self.first / "one")
+        other = derive_child_input_root(parent, self.first / "two")
+        for folder in (child.root_path, other.root_path):
+            folder.mkdir()
+            (folder / "file.txt").write_bytes(b"content")
+        run = partial(run_triage_mode, mode="fraud", output_dir=self.output, case_db=False)
+        run(child)
+        run(child, resume=True)
+        with self.assertRaisesRegex(RunModeError, "원본 폴더"):
+            run(other, resume=True)
+
+    def test_one_missing_volume_number_does_not_bypass_content_comparison(self) -> None:
+        run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        record = self.output / "rapidtriage-run-fingerprint.json"
+        listing = json.loads(record.read_bytes())
+        listing.pop("volume_serial", None)
+        record.write_text(json.dumps(listing), encoding="utf-8")
+        source = self.first / "A.txt"
+        stamp = source.stat().st_mtime_ns
+        with mock.patch("rapidtriage.core.run.output_claim.volume_serial", return_value="BBBB0002"):
+            self.assertEqual(check_run_output(self.first, self.output).level, "ok")
+            source.write_bytes(source.read_bytes()[::-1])
+            os.utime(source, ns=(stamp, stamp))
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+
     def test_damaged_records_do_not_allow_a_run_to_mix_results(self) -> None:
         run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
         summary = self.output / "rapidtriage-run-summary.json"

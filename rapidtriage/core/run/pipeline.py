@@ -204,7 +204,8 @@ def run_triage_mode(
     if not carve:
         refuse_unreadable_file(Path(root.root_path) if isinstance(root, InputRoot) else source_path)
     output_check = check_run_output(
-        source_path, output_dir, allow_in_evidence=allow_output_in_evidence, read_only=read_only, measure_space=False
+        source_path, output_dir, allow_in_evidence=allow_output_in_evidence, read_only=read_only, measure_space=False,
+        fingerprint_root=root.root_path if isinstance(root, InputRoot) else None,
     )
     if output_check.level == BLOCK:
         raise OutputFolderRefused(output_check.message)

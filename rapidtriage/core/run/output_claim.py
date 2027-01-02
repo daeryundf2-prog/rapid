@@ -121,10 +121,11 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
         if not row["relative_path"].lower().startswith(_SYSTEM_FOLDERS):
             files.append(row)
     serial, recorded_serial = volume_serial(source), members.get("volume_serial")
-    known = serial is not None and recorded_serial is not None
-    if serial == recorded_serial if known else not os.path.ismount(source):
+    # A missing serial on only one side cannot establish that this is still the same Windows volume.
+    compare_content = serial is not None or recorded_serial is not None
+    if compare_content and serial == recorded_serial:
         return False
-    if not known and not files:
+    if not compare_content and (not files or not os.path.ismount(source)):
         return False
     other_times: list[tuple[int, Path, str]] = []
     same_times: list[tuple[int, Path, str]] = []
@@ -134,7 +135,7 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
             found = os.stat(path)
         except (OSError, ValueError):
             found = None
-        if not known:
+        if not compare_content:
             if found is not None:
                 return False
             continue
@@ -148,7 +149,7 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
             group.append((found.st_size, path, str(row["sha256"])))
         elif difference > _COARSEST_FILE_TIME_NS:
             return True
-    if not known:
+    if not compare_content:
         return True
     not_compared = _files_not_compared(other_times, same_times)
     if not_compared is None:
@@ -159,7 +160,8 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
             f"기록한 파일 {len(files):,}개 중 {not_compared + without_hash:,}개는 내용을 비교하지 못했습니다."
             if not_compared or without_hash else "앞서 기록한 파일 목록이 비었거나 일부만 있습니다."
         )
-        notes.append(f"볼륨 번호가 이전 처리 때와 다릅니다. {reason} 결과가 섞이지 않게 새 출력 폴더를 지정하세요.")
+        volume = "볼륨 번호를 확인할 수 없습니다." if None in (serial, recorded_serial) else "볼륨 번호가 이전 처리 때와 다릅니다."
+        notes.append(f"{volume} {reason} 결과가 섞이지 않게 새 출력 폴더를 지정하세요.")
         LOGGER.warning("evidence %s: %s", source, notes[-1])
     return False
 
@@ -195,7 +197,7 @@ def _sha256(path: Path) -> str | None:
     return digest.hexdigest()
 
 
-def other_evidence_problem(source: Path, output_dir: Path, notes: list[str]) -> str | None:
+def other_evidence_problem(source: Path, output_dir: Path, notes: list[str], *, fingerprint_root: Path | None = None) -> str | None:
     """Why ``source`` may not be processed into ``output_dir``: the folder holds another evidence source.
 
     ``notes`` receives what the comparison left open when it found no other evidence."""
@@ -210,7 +212,8 @@ def other_evidence_problem(source: Path, output_dir: Path, notes: list[str]) -> 
                     return None
         return "이전 처리 결과의 원본 경로를 확인할 수 없습니다. 새 출력 폴더를 지정하세요."
     if _same_path(recorded, str(source)):
-        if not _exchanged_evidence(source, output_dir, notes):
+        # A derived InputRoot keeps its parent's source path but lists files relative to the child.
+        if not _exchanged_evidence(fingerprint_root or source, output_dir, notes):
             return None
         return (
             f"출력 폴더의 처리 결과는 같은 경로({source})에 있던 다른 증거의 것입니다: {output_dir}. "
