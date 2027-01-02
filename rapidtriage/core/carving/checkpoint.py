@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .candidates import _sqlite_wal_frame
 from .publication import _atomic_output, _sync_directory, _verify_extract
 from .scan import SCAN_OVERLAP_BYTES
 from .signatures import (
@@ -254,10 +255,13 @@ def _load_checkpoint(
     _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
         _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
-    if result_revision(state) == 3 and not any(
-        row["kind"] == "sqlite" and row["status"] != STATUS_REJECTED for row in state["entries"]
-    ):
-        state["result_revision"] = 4
+    # Only page-one frames changed in revision 4. Check old hits while verifying
+    # their sources, so ordinary databases keep their extracts and can resume in place.
+    sqlite_offsets: dict[str, list[int]] = {}
+    if result_revision(state) == 3:
+        for row in state["entries"]:
+            if row["kind"] == "sqlite" and row["status"] != STATUS_REJECTED:
+                sqlite_offsets.setdefault(row["source_path"], []).append(row["offset"])
     if missing:
         unreadable = {
             row["path"] for row in state.get("skipped", [])
@@ -284,7 +288,12 @@ def _load_checkpoint(
             continue
         try:
             with _open_source(path, stamp) as handle:
-                actual = _hash_window(handle, min(stamp["size"], max_scan_bytes))
+                limit = min(stamp["size"], max_scan_bytes)
+                actual = _hash_window(handle, limit)
+                if sqlite_offsets and actual == expected:
+                    offsets = sqlite_offsets.get(str(path), ())
+                    if not any(_sqlite_wal_frame(handle, offset, None, limit) for offset in offsets):
+                        sqlite_offsets.pop(str(path), None)
         except FileNotFoundError:
             found.gone.append(path)
         except OSError as exc:
@@ -301,6 +310,8 @@ def _load_checkpoint(
     found.raise_changed(state, root)
     if found.unverified:
         raise CarvingError(f"cannot resume: {found.unverified}")
+    if result_revision(state) == 3 and not sqlite_offsets:
+        state["result_revision"] = 4
     # WHY: evidence extracts of another revision are moved aside, not reused; an interrupted start may have moved them already.
     for entry in state.get("entries", []) if result_revision(state) == CARVE_RESULT_REVISION else ():
         if entry.get("extracted_path"):

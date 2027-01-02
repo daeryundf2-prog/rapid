@@ -144,11 +144,20 @@ def carved_family(kind: str) -> dict[str, object]:
     return fields
 
 
-def _sqlite_wal_frame(handle, offset: int, probe: bytes, file_size: int) -> bool:
+def _sqlite_wal_frame(handle, offset: int, probe: bytes | None, file_size: int) -> bool:
     """Check page one's salt and rolling checksum against the WAL header or the immediately preceding frame."""
     start = offset - SQLITE_WAL_FRAME_HEADER_SIZE
+    if start < SQLITE_WAL_HEADER_SIZE:
+        return False
+    if probe is None:
+        if offset + 32 > file_size:
+            raise OSError("SQLite header outside carving window")
+        handle.seek(offset)
+        probe = handle.read(32)
+        if len(probe) != 32:
+            raise OSError("short read in SQLite header")
     page_size = _sqlite_page_size(probe)
-    if page_size is None or start < SQLITE_WAL_HEADER_SIZE or offset + page_size > file_size:
+    if page_size is None or offset + page_size > file_size:
         return False
     handle.seek(start - SQLITE_WAL_HEADER_SIZE)
     header = handle.read(SQLITE_WAL_HEADER_SIZE)
