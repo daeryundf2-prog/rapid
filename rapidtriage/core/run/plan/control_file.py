@@ -237,7 +237,7 @@ class RunControlWatcher:
                 if seq <= self._last_seq:
                     continue
                 self._last_seq = seq
-                # A web request names its run even if the clock changed while it was queued.
+                # WHY: A clock change can put a valid request before the job’s queue timestamp.
                 if self._run_id and request.get("run_id"):
                     if request["run_id"] != self._run_id:
                         continue

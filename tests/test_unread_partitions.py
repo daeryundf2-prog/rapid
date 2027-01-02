@@ -327,7 +327,6 @@ class UnreadPartitionTests(unittest.TestCase):
         )
         found = unread_partitions(result, None)
         self.assertEqual([(row["number"], row["filesystem"]) for row in found["rows"]], [(2, "fat16")])
-        # Earlier checkpoints kept the names printed by mmls and no verified types.
         checkpoint = self.base / "out" / "rapidtriage-raw-image-stage-status.json"
         saved = json.loads(checkpoint.read_bytes())
         for row in saved["partition_table"]:

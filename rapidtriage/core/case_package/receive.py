@@ -129,7 +129,7 @@ class Package:
             if not actual or first not in actual or not citation or citation in citations:
                 raise PackageError(error)
             citations.add(citation)
-            # Older packages had no parts list and were read in filename order.
+            # WHY: The earlier package format ordered image parts by filename.
             parts = image["parts"] if "parts" in image else sorted(actual)
             if not isinstance(parts, list) or len(parts) != len(actual) or not all(isinstance(part, str) for part in parts):
                 raise PackageError(error)
@@ -329,7 +329,6 @@ def received_runs(package: Package, folder: Path, digest: str) -> list[ReceivedR
     seen: set[str] = set()
 
     def take_id(item: object) -> str:
-        # Both the snapshot lookup and the audit need the original ID, without truncation.
         value = item.get("run_id") if isinstance(item, Mapping) else None
         if not isinstance(value, str) or not value.strip() or _said(value, 64) != value or value in seen:
             raise PackageError("처리 작업 번호가 올바르지 않거나 겹칩니다")

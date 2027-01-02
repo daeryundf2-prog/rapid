@@ -52,7 +52,6 @@ class RunRerunOutputTests(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), Path(row["original_path"]).read_bytes())
                     self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), row["sha256"])
                     if not options and Path(row["original_path"]).name == MANIFEST:
-                        # Reproduce the old manifest on disk before resuming.
                         target.unlink()
                         row.update(relative_path=MANIFEST, extracted_path=str(manifest))
                 if not options:

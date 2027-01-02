@@ -308,7 +308,7 @@ class CaseMoves:
             }  # fmt: skip
 
             def complete(sha256: str, size: int) -> None:
-                # A worker can take over after planning, between reads of otherwise stable files.
+                # WHY: A folder can change owners between reads without changing any of the planned file timestamps.
                 for run in plan.runs:
                     try:
                         self._store.get_for_outputs(run.run_id)

@@ -321,7 +321,6 @@ def staged_files(targets: Sequence[Path], *, metadata_from: Mapping[Path, Path] 
             with path.open("rb+") as handle:
                 os.fsync(handle.fileno())
             if metadata_from and target in metadata_from:
-                # The original may be read-only. Finish the writable flush before copying its permissions.
                 shutil.copystat(metadata_from[target], path)
                 if not path.stat().st_mode & stat.S_IWRITE:
                     readonly[target] = path
@@ -329,7 +328,6 @@ def staged_files(targets: Sequence[Path], *, metadata_from: Mapping[Path, Path] 
         for target in parents.values():
             _flush_folder_entry(target)
     finally:
-        # An unpublished read-only copy also prevents Windows from removing the stage.
         for path in readonly.values():
             with suppress(OSError):
                 path.chmod(stat.S_IREAD | stat.S_IWRITE)
@@ -349,7 +347,7 @@ def _replace_together(staged: Sequence[Path], targets: Sequence[Path], folder: P
         for target, kept in reversed(replaced):
             try:
                 if target in readonly:
-                    # Windows refuses to delete or replace the new read-only copy. Never chmod the backup.
+                    # WHY: Changing permissions on a hard-linked backup also changes the original evidence copy.
                     target.chmod(stat.S_IREAD | stat.S_IWRITE)
                 if kept is None:
                     target.unlink()
@@ -365,7 +363,6 @@ def _keep_aside(path: Path, kept: Path) -> Path | None:
     if not os.path.lexists(path):
         return None
     if os.name == "nt" and not path.is_symlink() and not path.stat().st_mode & stat.S_IWRITE:
-        # Windows cannot replace this target or remove a hard-linked backup of it.
         raise PermissionError(errno.EACCES, "read-only output", str(path))
     try:
         if path.is_symlink():

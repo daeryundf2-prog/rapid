@@ -189,7 +189,7 @@ def _reuse_disabled_gates(fingerprint: Mapping[str, object]) -> object:
 
 def _only_state_differs(previous: Mapping[str, object] | None, current: Mapping[str, object]) -> bool:
     """Whether the image has the path, size and time of the earlier run and was written to since."""
-    # A different comparison method cannot prove a write or invalidate an otherwise identical fingerprint.
+    # WHY: Digests from different comparison methods cannot establish an evidence change.
     if not previous or previous.get("files_method") != current.get("files_method"):
         return False
     before, now = previous.get("evidence_identity"), current.get("evidence_identity")

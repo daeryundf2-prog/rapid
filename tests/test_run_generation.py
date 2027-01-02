@@ -84,7 +84,6 @@ def test_an_import_cannot_replace_a_newer_revision_with_a_stale_read(tmp_path, m
     store = RunJobStore()
     first = store.import_completed_run(tmp_path)
     if coarse_clock:
-        # Simulate a volume where two in-place writes share a timestamp.
         monkeypatch.setattr("rapidtriage.core.jobs.store.file_revision", lambda stat: (stat.st_dev, stat.st_ino, stat.st_size))
 
     def read_then_replace(path):

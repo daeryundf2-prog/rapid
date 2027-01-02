@@ -121,7 +121,6 @@ def _exchanged_evidence(source: Path, output_dir: Path, notes: list[str]) -> boo
         if not row["relative_path"].lower().startswith(_SYSTEM_FOLDERS):
             files.append(row)
     serial, recorded_serial = volume_serial(source), members.get("volume_serial")
-    # A missing serial on only one side cannot establish that this is still the same Windows volume.
     compare_content = serial is not None or recorded_serial is not None
     if compare_content and serial == recorded_serial:
         return False
@@ -172,7 +171,6 @@ def _files_not_compared(*groups: list[tuple[int, Path, str]]) -> int | None:
     skipped = 0
     for files in groups:
         ordered = sorted(files)
-        # Start with the largest file that fits, then read from the smallest.
         for index in reversed(range(len(ordered))):
             if ordered[index][0] <= left:
                 ordered.insert(0, ordered.pop(index))
@@ -212,7 +210,7 @@ def other_evidence_problem(source: Path, output_dir: Path, notes: list[str], *, 
                     return None
         return "이전 처리 결과의 원본 경로를 확인할 수 없습니다. 새 출력 폴더를 지정하세요."
     if same_path(recorded, str(source)):
-        # A derived InputRoot keeps its parent's source path but lists files relative to the child.
+        # WHY: A derived root names its parent evidence but records file paths relative to the child.
         if not _exchanged_evidence(fingerprint_root or source, output_dir, notes):
             return None
         return (

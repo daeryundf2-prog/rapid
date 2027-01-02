@@ -256,7 +256,7 @@ def tree_resume_problem(extract_dir: Path, recorded_files: object, added: Sequen
         if recorded_files not in (None, files) or catalog.stat().st_size < heads_end:
             return "준비한 파일 목록이 끝까지 적히지 않았습니다"
         if meta["version"] == "e01-lazy-tree-v4":
-            # v4 did not count files left out by the Windows path limit. The catalog still lists them.
+            # WHY: The v4 catalog lists evidence files omitted by the Windows path limit, but its counts exclude them.
             readable = 0
             for row in catalog_rows(catalog):
                 if not isinstance(row.fields, dict) or not row.fields.get("path"):
@@ -383,7 +383,6 @@ def plan_entries(
             if not failed:
                 counts["long_path_skips"] += 1
                 if not deleted and limited_root is not None:
-                    # A parent can reach the mkdir limit while the file name still fits MAX_PATH.
                     if windows_path_length(os.path.join(limited_root, relpath)) >= WINDOWS_MAX_PATH:
                         key, units = "shortest_skipped_path_units", windows_path_length(relpath)
                     else:

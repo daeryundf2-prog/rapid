@@ -51,7 +51,6 @@ class EwfAdapter:
         )
         readable = e01_intake_profile["processing_decision"]["can_continue_to_dependency_preflight"]
         whole = segment_set_profile is not None and segment_set_profile["contiguous"]
-        # Only the built-in reader reports missing segments.
         direct_ewf_read = readable and whole and missing == ["ewfmount"] and _sleuthkit_reads_ewf(source)
         external = whole and (not missing or direct_ewf_read)
         native_decode = readable and not external and native_e01_available()

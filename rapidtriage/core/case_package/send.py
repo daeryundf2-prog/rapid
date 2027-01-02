@@ -279,7 +279,6 @@ def _open(source: Path) -> tuple[BinaryIO, os.stat_result, bytes]:
     stream = source.open("rb")
     try:
         initial = os.fstat(stream.fileno())
-        # Ask for one byte past a small file's end so its first read also checks EOF.
         return stream, initial, stream.read(min(CHUNK, initial.st_size + 1))
     except BaseException:
         stream.close()
@@ -350,7 +349,7 @@ def write_package(
     package: _Package | None = None
     try:
         members = list(plan.members)
-        # Private copies have their own write times. Only the manifest uses the original times.
+        # WHY: The manifest needs the original timestamps even when the package uses private copies.
         original_times: dict[str, int] = {}
         pictures = attachments = 0
         # WHY: each byte is counted once for every time that it is read: to take the pictures out, to copy, to pack and to hash.
@@ -441,7 +440,6 @@ def write_package(
         package = _Package(temporary, manifest())
         for _piece in package.add(CASE_NAME, [case], packed=False):
             pass
-        # Count the work already done, then use actual sizes after removing pictures and copying WAL pages.
         packed_bytes = sum(member.size for member in members)
         hash_work = packed_bytes // 3
         total = done + packed_bytes + hash_work

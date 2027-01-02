@@ -96,7 +96,7 @@ def changed_since(summary: Mapping[str, object]) -> bool:
         return False
     now = evidence_state(path, hashed_bytes_max=0)
     if sys.platform == "darwin" and now.digest and now.digest != before and not recorded.get("files_method"):
-        # Earlier macOS runs used content hashes even on APFS. Compare like with like.
+        # WHY: Earlier macOS runs recorded a content digest even on APFS.
         now = evidence_state(path, content_only=True)
     return bool(now.digest) and now.digest != before
 
@@ -253,7 +253,7 @@ if sys.platform == "darwin":
 
     _getattrlist = ctypes.CDLL(None).getattrlist
     _getattrlist.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong)
-    # sys/attr.h: ATTR_BIT_MAP_COUNT, ATTR_VOL_INFO | ATTR_VOL_FSTYPENAME.
+    # WHY: Darwin sys/attr.h specifies ATTR_VOL_INFO | ATTR_VOL_FSTYPENAME in the volume attribute bitmap format.
     _VOLUME_TYPE = struct.pack("=HH5I", 5, 0, 0, 0x80100000, 0, 0, 0)
 
 
@@ -263,7 +263,7 @@ def _volume_type(path: Path, device: int) -> str:
     data = ctypes.create_string_buffer(64)
     if _getattrlist(os.fsencode(path), _VOLUME_TYPE, data, len(data), 0):
         return ""
-    # The offset in an attrreference is relative to the reference itself, after the length word.
+    # WHY: Darwin attrreference offsets start at the reference, after the length word.
     _, offset, size = struct.unpack_from("=IiI", data)
     return data.raw[4 + offset : 4 + offset + size].rstrip(b"\0").decode("ascii", "replace").upper()
 

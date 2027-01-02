@@ -125,7 +125,7 @@ def queue_case_run(store: RunJobStore, workspace: CaseWorkspace, submit_lock: th
         except RunOutputDirBusy as exc:
             raise HTTPException(status_code=409, detail=str(exc))
     telemetry.link_run_case(job.run_id, case_id)
-    # A reused folder still identifies the previous case until the worker claims it.
+    # WHY: Until the first write, the report and its evidence still belong to the previous case.
     snapshot_dir = workspace.linked_snapshot_dir(job.run_id) if reuse else job_output_dir(job)
     file_path, file_error = _write_snapshot_file(snapshot_dir, snapshot)
     try:

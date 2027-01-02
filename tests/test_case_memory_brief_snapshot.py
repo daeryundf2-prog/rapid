@@ -103,7 +103,7 @@ class CaseMemoryBriefTests(unittest.TestCase):
                     f"INSERT INTO {ANSWER_TABLE} VALUES ('sample', 'file_record', ?, 'confirmed', ?, 'operator', '')",
                     [(str(i), str(i + 10000)) for i in range(2, 10002)],
                 )
-                # A full scan takes more than 10,000 VM instructions even before reading the verdict.
+                # WHY: A full SQLite scan exceeds 10,000 VM instructions before reaching the verdict.
                 writer.set_progress_handler(lambda: 1, 10000)
                 try:
                     result = get_entry(writer, "sample", entry["citation_id"])

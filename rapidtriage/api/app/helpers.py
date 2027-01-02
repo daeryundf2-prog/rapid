@@ -307,7 +307,6 @@ def run_not_finished_message(job: RunJob) -> str:
 
 def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) -> str:
     # The full evidence identification report hashes and inventories the path.
-    # Submission needs only the header and tool readiness. Check segment identities around the probes.
     if is_e01_path(path):
         from ...core.e01_native import native_e01_available
 

@@ -57,7 +57,7 @@ def _clean_interrupted(parent: Path) -> None:
 
 @contextmanager
 def copy_stage(output_dir: Path) -> Iterator[Path]:
-    # A 247-unit Windows folder leaves eleven units for the folder, separator and file.
+    # WHY: At the Windows directory limit only eleven UTF-16 encoding units remain for the temporary path suffix.
     parent = Path(extended_length_path(output_dir))
     _clean_interrupted(parent)
     with tempfile.TemporaryDirectory(dir=parent, prefix=".") as directory:
@@ -69,7 +69,7 @@ def copy_stage(output_dir: Path) -> Iterator[Path]:
         except OSError as exc:
             if exc.errno not in {errno.ENOTSUP, errno.ENOSYS} and getattr(exc, "winerror", None) != 50:
                 raise
-            # A share without locks can still publish a private copy. Never let a retry reap it.
+            # WHY: Without a lock, cleanup cannot distinguish a live evidence copy from an interrupted one.
             owner.unlink(missing_ok=True)
             yield staged
             return

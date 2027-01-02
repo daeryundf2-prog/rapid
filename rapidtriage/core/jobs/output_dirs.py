@@ -22,13 +22,11 @@ if TYPE_CHECKING:
 
 def job_uses_output_dir(job: RunJob, folder: Path, target: os.stat_result | None) -> bool:
     """Compare a resolved target with a job's folder, including aliases and not-yet-created folders."""
-    # One stat follows aliases without resolving every path component under the queue lock.
     raw = (job.summary or {}).get("output_dir") or job.request.output_dir
     if target is not None and target.st_ino and isinstance(raw, str) and raw:
         try:
             return os.path.samestat(target, os.stat(os.path.expanduser(raw)))
         except FileNotFoundError:
-            # realpath can resolve missing/../output even when stat of the raw path fails.
             if ".." not in raw:
                 return False
         except ValueError:

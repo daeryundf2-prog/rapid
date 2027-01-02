@@ -54,8 +54,7 @@ def _records_reference(path: Path, revision: Revision) -> dict[str, object]:
             raise ValueError(CUT_OFF)
         return {key: head[key] for key in keys if key in head}
 
-    # Both keys are ASCII. Only \u00xx can escape their letters, not a Windows path
-    # such as C:\\users or escaped Korean text. Check chunk boundaries without copying the full chunk.
+    # WHY: Only \u00xx can hide an ASCII key byte in JSON. Other escapes are common in paths.
     prefix = b'"records_'
     tail = b""
     with path.open("rb") as stream:

@@ -34,7 +34,6 @@ def create_sample_run(store: RunJobStore, request: SampleCaseRunRequest) -> dict
     else:
         output_dir = Path.home() / ".rapidtriage" / "sample-case"
     try:
-        # Rebuilding a sample replaces its whole folder, before the import check.
         busy = store.busy_output_dir_job(output_dir / "run-output")
         if busy:
             raise RunOutputDirBusy(busy)

@@ -193,7 +193,6 @@ class RunJob:
     transition_log: list[dict[str, object]] = field(default_factory=list)
     retry_of_run_id: str | None = None
     retry_attempt: int = 0
-    # A retry may write elsewhere. Only a run taking over this folder supersedes it.
     retried_by: str | None = None
     superseded_by: str | None = None
     # Who created the run, as the server names them (per-user token or RAPIDTRIAGE_REVIEWER);
@@ -202,7 +201,6 @@ class RunJob:
     # WHY: evidence: the SHA-256 of the case file that a run came in from another PC with; such a run reads only its own folder.
     received_sha256: str | None = None
     resume_pending: bool = False
-    # A deferred write (the case snapshot) must survive cancellation until a worker makes it.
     preparation_pending: bool = False
 
     def __post_init__(self) -> None:

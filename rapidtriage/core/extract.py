@@ -129,7 +129,7 @@ def run_extract(
         if key in published:
             raise ExtractError(f"목록의 여러 파일이 같은 위치에 복사됩니다. {target}")
         if protected is None:
-            # Filters decide what to copy, never which originals may be replaced.
+            # WHY: Even a filtered-out evidence file can be the destination of another copy.
             protected = set()
             if listing and (identity := _file_key(listing)):
                 protected.add(identity)
@@ -175,7 +175,6 @@ def run_extract(
             if manifest_name and root and destination_relative.parts:
                 top, *rest = destination_relative.parts
                 if top.casefold() == manifest_name.casefold():
-                    # The run writes its manifest here after copying. Keep a whole same-named folder together too.
                     if top not in renamed:
                         number = len(renamed) + 1
                         while (name := f"copy-{number}.json") in renamed.values() or (root.root_path / name).exists():
@@ -231,7 +230,6 @@ def run_extract(
                 )
                 continue
 
-            # Publication must stay on the destination volume, including mounts below the output folder.
             parent = destination_path.parent
             device = output_device if parent == output_dir else parent.stat().st_dev
             if device not in stages:
@@ -297,7 +295,7 @@ def _publish_copy(staged: Path, destination: Path, overwrite: bool) -> None:
         replace_path(staged, destination)
         return
     if os.name != "nt":
-        # A POSIX rename replaces a concurrent export. Use a link where supported.
+        # WHY: POSIX rename can overwrite an evidence copy published concurrently.
         try:
             os.link(staged, destination)
             return
@@ -328,7 +326,6 @@ def _copy_entry(
                 f"복사한 크기가 원본과 달라 저장하지 않았습니다. {source_path} "
                 f"(원본 {source_stat.st_size:,}바이트, 사본 {info.st_size:,}바이트)"
             )
-        # Windows needs a writable handle to flush even a copy of a read-only file.
         if not info.st_mode & stat.S_IWUSR:
             staged.chmod(info.st_mode | stat.S_IWUSR)
         checksum = hashlib.sha256()

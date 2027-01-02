@@ -80,7 +80,6 @@ def test_a_replaced_run_cannot_download_the_next_runs_results(tmp_path):
     current = client.get(path.format(second))
     assert current.status_code == 200
     assert "나.txt" in str(current.json())
-    # An import ID depends on the path. Re-importing cannot make that old ID serve the new files.
     again = client.post("/api/runs/import", json={"output_dir": str(out)})
     assert again.status_code == 409 and second in again.json()["detail"]
     rows = {row["run_id"]: row for row in client.get("/api/runs").json()["runs"]}
@@ -167,7 +166,6 @@ def test_a_queued_folder_matches_before_and_after_it_is_created(tmp_path):
     out.mkdir()
     assert store.busy_output_dir_job(out) == "writer"
     assert store.busy_output_dir_job(tmp_path / "elsewhere") is None
-    # A later takeover must agree with both queue checks even when stat("missing/../…") fails.
     store.get("writer").status = "completed"
     store._claim_outputs("next", out)
     assert store.get("writer").superseded_by == "next"

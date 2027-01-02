@@ -334,7 +334,6 @@ if sys.platform == "darwin":
 def read_or_map_source(path: Path, handle: BinaryIO) -> bytes | mmap.mmap:
     """On APFS even a read-only mapping changes the source access time. Read small files or map a private clone."""
     if sys.platform == "darwin":
-        # Avoid making a temporary directory and clone for every small media file.
         size = os.fstat(handle.fileno()).st_size
         if size <= BUFFER_BYTES:
             return handle.read(size)
@@ -346,7 +345,6 @@ def read_or_map_source(path: Path, handle: BinaryIO) -> bytes | mmap.mmap:
                     if _clone(handle.fileno(), _AT_FDCWD, os.fsencode(copy), _CLONE_NOOWNERCOPY) == 0:
                         with copy.open("rb") as view:
                             return mmap.mmap(view.fileno(), 0, access=mmap.ACCESS_READ)
-    # The scratch drive may differ or the clone may not be readable. The original handle is still open.
     return mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
 
 

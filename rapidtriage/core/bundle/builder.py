@@ -125,8 +125,7 @@ def _check_bundle_paths(
     if zip_path.is_dir() or sidecar_path.is_dir():
         raise BundleError("번들 파일 자리에 폴더가 있습니다. 다른 출력 폴더를 지정하세요.")
     targets = {zip_path, sidecar_path, *(output_dir / name for name, _ in BUNDLE_MEMBERS)}
-    # Writing through a link can change a file anywhere inside a selected evidence folder.
-    # With history, the old links themselves are moved away before writing.
+    # WHY: A link in the existing bundle can point back into the evidence tree.
     existing = []
     for target in targets:
         try:
@@ -146,7 +145,6 @@ def _check_bundle_paths(
         ):
             raise BundleError("증거 폴더 안에 번들을 저장할 수 없습니다. 다른 출력 폴더를 지정하세요.")
     if history_dir is not None and output_dir.exists():
-        # The move takes every file below the old folder, including files outside the bundle.
         if any(path_within(str(parent), str(output_dir)) for parent in {source.parent for source in sources}):
             raise BundleError("이전 번들을 옮기면 사건 기록이나 증거도 이동합니다. 다른 출력 폴더를 지정하세요.")
     for source in sources:

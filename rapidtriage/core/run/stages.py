@@ -664,7 +664,6 @@ def _set_aside_earlier_copies(directory: Path, manifest: Path) -> None:
     try:
         payload = _moved_manifest(directory, manifest, aside)
         if payload is not None:
-            # Any fixed name here can already belong to a copy listed by the manifest.
             with tempfile.NamedTemporaryFile(dir=directory, prefix=".", suffix=".moved", delete=False) as temporary:
                 rewritten = Path(temporary.name)
             write_result(payload, rewritten)

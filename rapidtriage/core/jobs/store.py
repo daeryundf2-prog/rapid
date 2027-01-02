@@ -242,7 +242,6 @@ class RunJobStore:
                     if previous.superseded_by not in self._jobs:
                         raise ValueError(f"이 폴더를 이어받은 처리 작업({previous.superseded_by})이 목록에서 지워졌습니다. 새 폴더에서 다시 실행하세요.")
                     raise ValueError(SUPERSEDED_MESSAGE.format(previous.superseded_by))
-            # The worker needs this lock before it can start. Publish the queue entry and both links together.
             worker = functools.partial(self._execute, prepare_output=prepare_output) if prepare_output else self._execute
             future = self._executor.submit(worker, run_id)
             if previous is not None:
@@ -440,7 +439,6 @@ class RunJobStore:
         return self._state_path.with_name(IMPORT_REVISIONS_LOG_NAME) if self._state_path is not None else None
 
     def _retired_import_locked(self, run_id: str) -> str | None:
-        # Only a superseded import loses its path ID permanently. Index the removal log once per store.
         if self._retired_imports is None:
             path = self.removed_runs_log_path
             records = read_jsonl(path) if path is not None else self._removed
@@ -515,12 +513,10 @@ class RunJobStore:
         with self._lock:
             self._raise_if_output_dir_busy_locked(job)
             existing = self._jobs.get(run_id)
-            # The import ID follows the path. A different writer must not inherit the old case links.
             replacement = existing.superseded_by if existing is not None else self._retired_import_locked(run_id)
             if replacement:
                 raise RunControlConflict(SUPERSEDED_MESSAGE.format(replacement))
-            # A same-size rewrite can keep the file stamp on a coarse clock.
-            # Another import of identical bytes is still idempotent.
+            # WHY: A same-size rewrite can preserve the timestamp on a coarse clock.
             if file_revision(summary_path.stat()) != revision or (
                 existing is not at_start and (existing is None or imported_summary_sha256(existing) != digest)
             ):
@@ -684,7 +680,6 @@ class RunJobStore:
         future = self._futures.get(job.run_id)
         if job.status == "queued" and future is not None:
             future.cancel()
-        # A resume reserved the folder but never reached its first write.
         previous = self._jobs.get(job.retry_of_run_id) if job.retry_of_run_id else None
         if previous is not None and previous.superseded_by == job.run_id:
             previous.superseded_by = None
@@ -889,7 +884,6 @@ class RunJobStore:
                 job for job in self._jobs.values()
                 if job.run_id != run_id and not job.superseded_by and job_uses_output_dir(job, folder, target)
             ]
-            # A resume reserves its predecessor at submission. Only this save makes the transfer final.
             writer = self._jobs.get(run_id)
             pending = writer if writer and writer.resume_pending else None
             if not earlier and pending is None:
@@ -911,7 +905,7 @@ class RunJobStore:
         with self._lock:
             job = self._jobs.get(run_id)
             if job is None or job.status != "queued":
-                return {}  # The run left the queue before this worker got the lock.
+                return {}
             job.status = "running"
             job.started_at = now_iso()
             job.updated_at = job.started_at
@@ -945,7 +939,6 @@ class RunJobStore:
         except Exception as exc:
             with self._lock:
                 if not claimed:
-                    # An atomic snapshot replacement that failed left the earlier files intact.
                     if job.preparation_pending:
                         for earlier in self._jobs.values():
                             if earlier.superseded_by == run_id:
@@ -1058,7 +1051,7 @@ class RunJobStore:
             except (AttributeError, TypeError, ValueError, OverflowError) as exc:
                 problems.append(f"record {index}: {type(exc).__name__}: {exc}")
                 continue
-            # A legacy record gets fresh timestamps and a creation event on each read.
+            # WHY: Each read of a legacy record generates fresh timestamps.
             if job.run_id in jobs and originals[job.run_id] != record and jobs[job.run_id] != job:
                 problems.append(f"record {index}: conflicting run id")
                 conflicts.add(job.run_id)
@@ -1073,7 +1066,6 @@ class RunJobStore:
         legacy_removed = [dict(record) for record in removed if isinstance(record, Mapping)] if isinstance(removed, list) else []
         # runs.json written before the removal log: move its records to the log (once; the
         # rewrite below drops them from runs.json).
-        # After a successful backup, save the usable rows once, even if none was running.
         changed = bool(legacy_removed or (problems and jobs))
         if legacy_removed:
             with self._lock:

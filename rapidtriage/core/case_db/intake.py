@@ -597,7 +597,7 @@ class CaseIntake:
                     raise CaseDatabaseError("어느 증거를 처리했는지 알 수 없는 처리 작업이 있습니다")
                 citation_id = named[run.evidence_there]
                 evidence = self._evidence_payload(connection.execute(f"{_EVIDENCE_SELECT} WHERE e.citation_id = ?", (citation_id,)).fetchone())
-                # A different snapshot could drop or misattribute the examiner's forced-link reason.
+                # WHY: The original snapshot ties the forced link to the examiner’s evidence record.
                 row = fixed.get(run.run_id_there)
                 if row is None or row.get("evidence_citation_id") != run.evidence_there:
                     raise CaseDatabaseError("처리 작업의 번호나 증거가 사건 기록과 다릅니다")

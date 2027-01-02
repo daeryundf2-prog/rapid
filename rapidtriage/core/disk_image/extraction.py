@@ -521,7 +521,7 @@ def extract_raw_image_to_directory(
                     command_history=list(checkpoint.get("command_history") or ()),
                 )
             )
-        # Earlier mmls checkpoints guessed from names. Correct the report without rewriting that checkpoint.
+        # WHY: Older mmls checkpoints inferred the partition format from its name.
         table = [dict(row) for row in checkpoint.get("partition_table") or ()]
         if mapping_or_empty(checkpoint, "tool_inputs").get("recovery_tool") == "tsk_recover" and any(
             RECOGNIZED_KEY not in row for row in table

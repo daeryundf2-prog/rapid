@@ -268,7 +268,7 @@ class UnreadImageTests(unittest.TestCase):
 
     def test_the_run_is_partial_and_says_what_is_missing(self) -> None:
         at = self.fat_image() + 6000
-        # A separate tsk_recover process would read the intact file without the simulated I/O failure.
+        # WHY: An external tsk_recover process would read the intact evidence without the simulated failure.
         with (
             patch("rapidtriage.core.disk_image.extraction.missing_raw_image_tools", return_value=["mmls", "tsk_recover"]),
             patch.object(RawMediaHandle, "_open", lambda _self, part, buffering=-1: _Failing(part, range(at, at + 100), buffering)),
