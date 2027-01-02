@@ -379,6 +379,14 @@ class SetupApiTests(unittest.TestCase):
                 self.assertEqual(last.details["setupapi_line_numbers"], [6])
                 self.assertEqual(last.details["serial_number"], "UNIT2")
 
+    def test_summary_sample_does_not_limit_device_rows(self) -> None:
+        self.log.write_bytes("".join(setupapi_section(i) for i in range(101)).encode("ascii"))
+        summary, *devices = system.collect_setupapi_usb_artifacts(self.log.parent)
+        profile = summary.details["usb_device_review_profile"]
+        self.assertEqual((profile["device_count"], len(profile["devices"])), (101, 100))
+        self.assertTrue(profile["devices_truncated"])
+        self.assertCountEqual([row.details["serial_number"] for row in devices], [f"UNIT{i}" for i in range(101)])
+
     def test_sections_past_the_500th_keep_their_times(self) -> None:
         for count in (499, 500, 501):
             with self.subTest(count=count):

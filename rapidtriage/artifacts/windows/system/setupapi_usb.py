@@ -40,6 +40,7 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         device_ids = sorted({str(entry["device_id"]) for entry in entries if entry.get("device_id")})
         usb_review_profile = setupapi_usb_review_profile(entries)
+        sample = usb_review_profile["devices"][:SETUPAPI_DEVICE_SAMPLE_LIMIT]
         validation_checks = {
             "setupapi_log_readable": True,
             "usb_device_ids_present": bool(device_ids),
@@ -73,7 +74,12 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "reportability": "triage",
                 "device_id_candidates": device_ids[:SETUPAPI_DEVICE_SAMPLE_LIMIT],
                 "device_id_count": len(device_ids),
-                "usb_device_review_profile": usb_review_profile,
+                "usb_device_review_profile": {
+                    **usb_review_profile,
+                    "devices": sample,
+                    "devices_listed": len(sample),
+                    "devices_truncated": len(sample) < usb_review_profile["device_count"],
+                },
                 "install_entries": entries[:SETUPAPI_DEVICE_SAMPLE_LIMIT],
                 "install_entry_count": len(entries),
                 "risk_flags": setupapi_usb_risk_flags(usb_review_profile),
@@ -270,16 +276,12 @@ def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict
                 existing["first_timestamp_hint"] = timestamp
             if not existing.get("last_timestamp_hint") or timestamp > str(existing.get("last_timestamp_hint")):
                 existing["last_timestamp_hint"] = timestamp
-    # Totals cover every device read; only the listed sample stops at 100.
-    all_devices = sorted(device_profiles.values(), key=lambda item: str(item.get("device_id") or "").lower())
-    devices = all_devices[:SETUPAPI_DEVICE_SAMPLE_LIMIT]
-    serial_count = sum(1 for device in all_devices if device.get("serial_number_candidate"))
-    storage_count = sum(1 for device in all_devices if device.get("contains_storage_hint"))
+    devices = sorted(device_profiles.values(), key=lambda item: str(item.get("device_id") or "").lower())
+    serial_count = sum(1 for device in devices if device.get("serial_number_candidate"))
+    storage_count = sum(1 for device in devices if device.get("contains_storage_hint"))
     return {
         "profile_version": "setupapi-usb-review-profile-v1",
-        "device_count": len(all_devices),
-        "devices_listed": len(devices),
-        "devices_truncated": len(all_devices) > len(devices),
+        "device_count": len(devices),
         "storage_device_count": storage_count,
         "serial_number_count": serial_count,
         "first_timestamp_hint": min(timestamps) if timestamps else "",
@@ -293,9 +295,7 @@ def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict
 def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Iterable[ArtifactRecord]:
     """One ``usb-setupapi-device`` row per device SetupAPI installed, in the USB family's own keys.
 
-    The summary row keeps the log-level numbers and the whole profile; these rows are what the
-    examiner reads next to the registry's ``windows-usb-device``. Only the listed sample is turned
-    into rows (the summary says how many were seen and whether the list was cut).
+    Only the summary row limits the sample.
     """
     devices = profile.get("devices") if isinstance(profile.get("devices"), Sequence) else []
     for device in devices:
