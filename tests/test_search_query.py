@@ -626,6 +626,17 @@ class FileQueryBoundaryTests(unittest.TestCase):
         self.assertEqual([bucket["count"] for bucket in result["histogram"]["buckets"]], [2, 2])
         self.assertEqual([row["ts_kinds"] for row in result["rows"]], [["created", "modified"]] * 4)
 
+    def test_count_lookahead_follows_scan_order_even_when_ids_decrease(self) -> None:
+        self.index_files(*[dict(path=f"note{i}.txt") for i in range(4)])
+        with engine.session.SearchIndex(self.index, self.meta, budget=Budget(15)) as index, mock.patch.object(engine.session, "TOTAL_CAP", 2):
+            db = index.connection
+            db.execute("PRAGMA reverse_unordered_selects = ON")
+            where = "d.collection = 'files'"
+            first = [row[0] for row in db.execute(f"SELECT d.doc_id FROM search_doc d WHERE {where} LIMIT 2")]
+            self.assertGreater(first[0], first[1])
+            self.assertEqual(index.materialize(where, []), (2, True))
+            self.assertCountEqual([row[0] for row in db.execute("SELECT doc_id FROM temp.m")], first)
+
     def test_size_filter_distinguishes_adjacent_byte_counts_above_2_to_53(self) -> None:
         self.index_files({"path": "small.bin", "size": 2**53}, {"path": "large.bin", "size": 2**53 + 1})
         self.assertEqual(self.files(f"size:{2**53 + 1}"), ["large.bin"])

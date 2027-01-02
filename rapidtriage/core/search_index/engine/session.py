@@ -317,16 +317,17 @@ class SearchIndex:
         )
         try:
             # ``first``: the group's representative row in this result (the primary row when it matched).
-            connection.execute(
+            inserted = connection.execute(
                 f"INSERT INTO temp.{table} (doc_id, group_id, ts, domain, collection, artifact_type, ts_kind, ts_labels, actor, computer, first) "
                 "SELECT d.doc_id, d.group_id, d.ts, d.domain, d.collection, d.artifact_type, d.ts_kind, d.ts_labels, d.actor, d.computer, d.doc_id = d.group_id "
                 f"FROM search_doc d WHERE {where} LIMIT ?",
                 [*params, TOTAL_CAP + 1],
             )
-            count = int(connection.execute(f"SELECT COUNT(*) FROM temp.{table}").fetchone()[0])
+            count = inserted.rowcount
             capped = count > TOTAL_CAP
             if capped:
-                connection.execute(f"DELETE FROM temp.{table} WHERE doc_id = (SELECT MAX(doc_id) FROM temp.{table})")
+                # An index scan can visit doc_ids out of order. The last insert is the lookahead.
+                connection.execute(f"DELETE FROM temp.{table} WHERE doc_id = ?", (inserted.lastrowid,))
                 count -= 1
             connection.execute(f"CREATE INDEX temp.{table}_group ON {table}(group_id)")
             # Groups whose primary row did not match (a time window hit only a repeated row): their smallest row.
