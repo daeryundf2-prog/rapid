@@ -78,13 +78,19 @@ class CellFormats:
             return f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}"
         if kind == "clock":
             return f"{seconds // 3600 % 24:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
-        # WHY: format: day 60 of the 1900 system is a 29 February that never was, so the days before it count from one day later.
-        start = dt.datetime(1904, 1, 1) if self.since_1904 else dt.datetime(1899, 12, 30 if number >= 60 else 31)
+        days, clock = divmod(seconds, 86400)
+        start = dt.datetime(1904, 1, 1) if self.since_1904 else dt.datetime(1899, 12, 31)
+        if not self.since_1904:
+            # The 1900 calendar inserts a fictitious leap day. Keep its raw value instead of dating it February 28.
+            if days == 60:
+                return ""
+            if days > 60:
+                days -= 1
         try:
-            moment = start + dt.timedelta(seconds=seconds)
+            moment = start + dt.timedelta(days=days, seconds=clock)
         except OverflowError:
             return ""
-        return f"{moment:%Y-%m-%d}" if seconds % 86400 == 0 else f"{moment:%Y-%m-%d %H:%M:%S}"
+        return f"{moment:%Y-%m-%d}" if not clock else f"{moment:%Y-%m-%d %H:%M:%S}"
 
 
 def _number(number: Decimal, known: _Format) -> str:

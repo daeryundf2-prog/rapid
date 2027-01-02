@@ -106,6 +106,12 @@ class TextTests(_Folder):
         preview = str(build_source_preview("r", path)["text"])
         self.assertIn("B1: 50,000,000 [50000000]", preview)
 
+    def test_the_1900_calendar_does_not_assign_two_serial_days_to_february_28(self) -> None:
+        formats = {"0": _format_of("yyyy-mm-dd")}
+        days = CellFormats(formats)
+        self.assertEqual([days.shown(day, None) for day in ("59", "60", "60.5", "61")], ["1900-02-28", "", "", "1900-03-01"])
+        self.assertEqual(CellFormats(formats, since_1904=True).shown("60", None), "1904-03-01")
+
     def test_a_negative_amount_does_not_use_the_percentage_section(self) -> None:
         formats = CellFormats({"0": _format_of('0%"금리;";[Red]-#,##0.00;0.0%')})
         self.assertEqual([formats.shown(value, None) for value in ("0.25", "-2500", "0")], ["25%", "-2,500.00", "0.0%"])
